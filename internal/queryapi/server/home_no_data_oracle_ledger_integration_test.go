@@ -98,6 +98,13 @@ func chaos8169GraphQLHomeBody(t *testing.T, body string) string {
 	return string(home)
 }
 
+// chaos8169GraphQLPythonHomeBody is chaos8169GraphQLHomeBody for the recorded Python body, which the GraphQL transport
+// wrote with & < > as escapes; the pins hold the characters. The Go body and every REST body stay exact.
+func chaos8169GraphQLPythonHomeBody(t *testing.T, body string) string {
+	t.Helper()
+	return string(jsonraw.LiteralTransportEscapes([]byte(chaos8169GraphQLHomeBody(t, body))))
+}
+
 // chaos8169HomeRaw is the exact bytes of the value at a ledger path (/a/b/0), read from the body as written.
 func chaos8169HomeRaw(t *testing.T, body, path string) string {
 	t.Helper()

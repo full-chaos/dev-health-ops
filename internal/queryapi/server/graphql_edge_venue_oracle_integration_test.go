@@ -731,13 +731,13 @@ func edgeCompare(t *testing.T, goBase string, cs []edgeCase, python []venueoracl
 					c.request.Name, differing, python[i].Headers, goResponse.Headers)
 			}
 			if chaos8509HomeCaptureAllowed(statusEqual, headersEqual) {
-				captureCHAOS8509HomePair(t, key, chaos8169GraphQLHomeBody(t, python[i].Body), chaos8169GraphQLHomeBody(t, venueGoBody(goResponse.Body)))
+				captureCHAOS8509HomePair(t, key, chaos8169GraphQLPythonHomeBody(t, python[i].Body), chaos8169GraphQLHomeBody(t, venueGoBody(goResponse.Body)))
 			}
 			policy, ok := chaos8509HomeCapturePolicies[key]
 			if !ok {
 				t.Fatalf("CHAOS-8509 has no GraphQL Home policy for %s", c.request.Name)
 			}
-			assertCHAOS8509HomeCapturePolicy(t, key, policy, chaos8169GraphQLHomeBody(t, python[i].Body), chaos8169GraphQLHomeBody(t, venueGoBody(goResponse.Body)))
+			assertCHAOS8509HomeCapturePolicy(t, key, policy, chaos8169GraphQLPythonHomeBody(t, python[i].Body), chaos8169GraphQLHomeBody(t, venueGoBody(goResponse.Body)))
 			fmt.Fprintf(&receipt, "%-58s python=%d go=%d D4840 Home ledger validated\n", c.request.Name, python[i].Status, goResponse.Status)
 			continue
 		}

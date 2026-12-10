@@ -444,4 +444,3 @@ func TestCompareTierBCountsAsUsedWhenValuesAgree(t *testing.T) {
 		t.Fatalf("a stable Tier-B field must not read as stale, got %v", result.UnusedTierB)
 	}
 }
-

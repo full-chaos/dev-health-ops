@@ -2391,7 +2391,7 @@ func analyticsBatchVariants(series []analyticsSeries, breakdowns []analyticsBrea
 func securityAlertsEchoVariant(name string, filters map[string]any, field string, anyOf ...string) Variant {
 	v := securityAlertsVariant(name, filters, nil)
 	v.Parity = Options{
-		ScopeEcho:       []ScopeEcho{{List: "data.securityAlerts.edges", Fields: []string{field}, AnyOf: anyOf}},
+		ScopeEcho: []ScopeEcho{{List: "data.securityAlerts.edges", Fields: []string{field}, AnyOf: anyOf}},
 	}
 	return v
 }

@@ -84,7 +84,7 @@ type readyFinalizeOutcome struct {
 // eligible only after those terminal facts are committed. The outbox lock
 // prevents a new delivery while their readiness is checked, and a present
 // River row is locked before its completed state can license recovery.
-// See .github/docs-legacy/architecture/go-worker-cutover-trd.md §9.
+// See the retired docs archive (architecture/go-worker-cutover-trd.md) §9.
 func (repair *TerminalDeliveryRepair) repairReadyFinalizers(
 	ctx context.Context, tx pgx.Tx, now time.Time, limit int,
 ) (readyFinalizeOutcome, error) {

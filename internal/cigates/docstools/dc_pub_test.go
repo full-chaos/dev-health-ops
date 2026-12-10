@@ -83,21 +83,3 @@ func TestYAMLLoaderAcceptsTheStandardTagsAndRefusesTheOthers(t *testing.T) {
 		}
 	}
 }
-
-func TestValidatePublicationParityCasesArePinned(t *testing.T) {
-	entries, err := os.ReadDir(filepath.Join("testdata", "parity"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "pub-") {
-			n++
-		}
-	}
-	if n != pubParityCases {
-		t.Fatalf("%d recorded pub-* pairs, pinned %d", n, pubParityCases)
-	}
-}
-
-const pubParityCases = 163

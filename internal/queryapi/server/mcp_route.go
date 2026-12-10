@@ -30,7 +30,7 @@ package server
 //     mcpRoutingDigests) is not canary/primary.
 //
 // Which state governs this route, and which governs the named-operation route acr's run_operation uses:
-// .github/docs-legacy/architecture/mcp-class-vs-document-routing-rows.md (CHAOS-7833).
+// the retired docs archive (architecture/mcp-class-vs-document-routing-rows.md) (CHAOS-7833).
 //
 // What passes runs on its OWN gqlgen server (same explicit options as
 // CHAOS-7078, re-checking the operation type and allowlist) over its OWN

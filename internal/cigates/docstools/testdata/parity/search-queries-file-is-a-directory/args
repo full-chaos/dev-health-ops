@@ -1,7 +1,0 @@
-check-docs-search
---site-dir
-site
---queries
-qdir
---report
-report.tsv

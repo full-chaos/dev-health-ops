@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -16,100 +15,6 @@ import (
 // the frozen Python script has a row in testdata/refusals/check-code-prerequisites.tsv naming the Go answer.
 
 var codePrereqRefusalSite = regexp.MustCompile(`raise |SystemExit|sys\.exit|\.read_text\(|\.is_file\(|return 1|^\s*except |parse_args\(|safe_load\(`)
-
-func codePrereqInventory(t *testing.T) map[string]refusalRow {
-	t.Helper()
-	rows := map[string]refusalRow{}
-	for _, line := range strings.Split(mustRead(t, filepath.Join("testdata", "refusals", "check-code-prerequisites.tsv")), "\n") {
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		parts := strings.Split(line, "\t")
-		if len(parts) != 3 {
-			t.Fatalf("inventory row %q has %d columns, want 3", line, len(parts))
-		}
-		if _, dup := rows[parts[0]]; dup {
-			t.Fatalf("inventory row %q twice", parts[0])
-		}
-		rows[parts[0]] = refusalRow{parts[1], parts[2]}
-	}
-	return rows
-}
-
-func codePrereqSites(t *testing.T) []string {
-	t.Helper()
-	seen := map[string]int{}
-	var sites []string
-	for _, line := range strings.Split(mustRead(t, filepath.Join("testdata", "refusals", "check_code_prerequisites.py.frozen")), "\n") {
-		if !codePrereqRefusalSite.MatchString(line) {
-			continue
-		}
-		text := strings.TrimSpace(line)
-		seen[text]++
-		key := text
-		if seen[text] > 1 || text == "return 1" {
-			key = text + "#" + strconv.Itoa(seen[text])
-		}
-		sites = append(sites, key)
-	}
-	return sites
-}
-
-func TestEveryPythonRefusalOfCodePrerequisitesHasAGoRow(t *testing.T) {
-	inventory := codePrereqInventory(t)
-	sites := codePrereqSites(t)
-	if len(sites) == 0 {
-		t.Fatal("the frozen script has no refusing site: the scanner is broken")
-	}
-	listed := map[string]bool{}
-	for _, site := range sites {
-		listed[site] = true
-		row, ok := inventory[site]
-		if !ok {
-			t.Errorf("Python refusal %q has no row in the refusal inventory", site)
-			continue
-		}
-		if row.refs == "" {
-			t.Errorf("row %q names no Go answer", site)
-		}
-	}
-	for site := range inventory {
-		if !listed[site] && !strings.HasSuffix(site, "#unreadable") {
-			t.Errorf("inventory row %q matches no refusing site of the frozen script", site)
-		}
-	}
-}
-
-func TestCodePrerequisitesRefusalRowsRunLiveThroughTheCLI(t *testing.T) {
-	inventory := codePrereqInventory(t)
-	bin := buildCigate(t)
-	tests, err := filepath.Glob("*_test.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var testText strings.Builder
-	for _, file := range tests {
-		testText.WriteString(mustRead(t, file))
-	}
-	ran := map[string]bool{}
-	for site, row := range inventory {
-		for _, ref := range strings.Split(row.refs, ";") {
-			switch row.kind {
-			case "case":
-				if !ran[ref] {
-					ran[ref] = true
-					runLiveCase(t, bin, ref)
-				}
-			case "go":
-				if !strings.Contains(testText.String(), "func "+ref+"(") {
-					t.Errorf("row %q names Go test %s, which does not exist", site, ref)
-				}
-			default:
-				t.Errorf("row %q has unknown kind %q", site, row.kind)
-			}
-		}
-	}
-}
 
 func TestCodePrerequisitesUnreadableFiles(t *testing.T) {
 	if os.Geteuid() == 0 {

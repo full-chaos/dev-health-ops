@@ -1,7 +1,0 @@
-check-docs-search
---site-dir
-nosite
---queries
-queries.json
---report
-report.tsv

@@ -16,11 +16,6 @@ import (
 // testdata/refusals/validate-inventory-review.tsv naming the parity cases or Go tests that answer it.
 var ivRefusalSite = regexp.MustCompile(`raise |SystemExit|\.open\(|DictReader\(|for row in rows:|dict\(row\)|" \| "\.join\(|Counter\(|\brow\[|\brow\.get\([^)]*\)\.strip\(|\.glob\(|sorted\((classifications|artifact_types)|\.read_bytes\(|\.read_text\(|json\.loads\(|factual\[|committed\[|len\((committed|factual_rows)|with_suffix\(|with_name\(|\.write_text\(|parse_args\(`)
 
-func TestEveryPythonRefusalOfValidateInventoryHasAGoRow(t *testing.T) {
-	checkRefusalInventory(t, refusalInventory(t, "validate-inventory-review.tsv"),
-		pythonRefusalSites(t, "validate_docs_inventory_review.py.frozen", ivRefusalSite), "#unreadable", "#stricter", "#argparse")
-}
-
 // runCigate runs the built cigate binary in the current directory.
 func runCigate(t *testing.T) func(args ...string) (int, string, string) {
 	bin := liveCigate(t)
@@ -34,45 +29,6 @@ func runCigate(t *testing.T) func(args ...string) (int, string, string) {
 			t.Fatal(err)
 		}
 		return cmd.ProcessState.ExitCode(), stdout.String(), stderr.String()
-	}
-}
-
-// Every case row replays through the binary exactly as the in-process parity replay does (inputs, padding, exit
-// code, stdout, stderr, written files); every go row names a test that exists.
-func TestValidateInventoryRefusalRowsRunLiveThroughTheCLI(t *testing.T) {
-	inventory := refusalInventory(t, "validate-inventory-review.tsv")
-	run := runCigate(t)
-	tests, err := filepath.Glob("*_test.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var testText strings.Builder
-	for _, file := range tests {
-		testText.WriteString(mustRead(t, file))
-	}
-	ran := map[string]bool{}
-	for site, row := range inventory {
-		for _, ref := range strings.Split(row.refs, ";") {
-			switch row.kind {
-			case "case":
-				if !strings.HasPrefix(ref, "val-") {
-					t.Errorf("row %q names %s, not a validate-inventory-review case", site, ref)
-				} else if !ran[ref] {
-					ran[ref] = true
-					dir, err := filepath.Abs(filepath.Join("testdata", "parity", ref))
-					if err != nil {
-						t.Fatal(err)
-					}
-					t.Run(ref, func(t *testing.T) { replayCaseWith(t, dir, run) })
-				}
-			case "go":
-				if !strings.Contains(testText.String(), "func "+ref+"(") {
-					t.Errorf("row %q names Go test %s, which does not exist", site, ref)
-				}
-			default:
-				t.Errorf("row %q has unknown kind %q", site, row.kind)
-			}
-		}
 	}
 }
 

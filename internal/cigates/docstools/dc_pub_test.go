@@ -83,4 +83,3 @@ func TestYAMLLoaderAcceptsTheStandardTagsAndRefusesTheOthers(t *testing.T) {
 		}
 	}
 }
-

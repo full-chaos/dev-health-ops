@@ -204,7 +204,6 @@ func TestSetGeneratedBuildsTheScanTablesFromTheReads(t *testing.T) {
 	}
 }
 
-
 // The table loader read each row as one bufio.Scanner line: it refused a line over the scanner's 64 KiB limit and
 // skipped a line that began with "#" as a comment, so either row failed the drift check. setGenerated refuses both.
 func TestSetGeneratedKeepsTheLoaderLineRefusals(t *testing.T) {

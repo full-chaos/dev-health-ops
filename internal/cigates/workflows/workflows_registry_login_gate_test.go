@@ -272,3 +272,18 @@ func TestRegistryLoginGateRefusesOtherCiScriptsThatCallTheLoginScript(t *testing
 		})
 	}
 }
+
+func TestRegistryLoginCensusReadsTheFallbackLikeTheRetryGuard(t *testing.T) {
+	root := rootOf(t)
+	const wf = ".github/workflows/go-quality.yml"
+	const line = "        run: bash ci/lib/ghcr_login.sh\n"
+	logged := "        run: |\n          echo retrying the ghcr login\n          bash ci/lib/ghcr_login.sh\n"
+	tmp := registryLoginTree(t, root, nil, mutation{wf, line, logged})
+	expectNoViolations(t, registryLoginDefects(t, tmp, jobLoginCensus))
+	if got := ghcrRetryOffenders(jobsAsMaps(loadWf(t, tmp, "go-quality.yml"))["go-quality-leg"]); len(got) != 0 {
+		t.Fatalf("the retry guard refuses the logged fallback: %v", got)
+	}
+	heredoc := "        run: |\n          echo 'Dry run' <<'# EOF'\n          bash ci/lib/ghcr_login.sh\n          # EOF\n"
+	tmp = registryLoginTree(t, root, nil, mutation{wf, line, heredoc})
+	expectViolation(t, registryLoginDefects(t, tmp, jobLoginCensus), "ghcr_login.sh")
+}

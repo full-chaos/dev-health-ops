@@ -125,17 +125,6 @@ func TestResolve_EmptyRepoIDsIsNoScope(t *testing.T) {
 	}
 }
 
-func TestResolve_BlankOnlyRepoIDsStillFilter(t *testing.T) {
-	c := &recordClient{}
-	f := &model.CompoundingRiskFilterInput{Breakout: model.CompoundingRiskScopeRepo, RepoIds: []string{""}, TrendDays: 30}
-	if _, err := Resolve(context.Background(), c, "o", f, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if len(c.statements) == 0 || !strings.Contains(c.statements[0], "{repo_ids:Array(String)}") {
-		t.Fatalf("a blank-only repoIds is a filter: %v", c.statements)
-	}
-}
-
 // Severity buckets of a derived team point are ">=" against the first row's
 // thresholds; the expected buckets were produced by the Python
 // _aggregate_repo_rows_to_team on the same rows.

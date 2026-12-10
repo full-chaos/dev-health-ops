@@ -440,8 +440,8 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 		breakout, trendDays = filter.Breakout, filter.TrendDays
 		repoIDs, teamIDs = filter.RepoIds, filter.TeamIds
 		// An empty teamIds or repoIds means the same as an absent one: no scope.
-		// Without this an empty list reaches excludesEverything. A repoIds of
-		// only blank ids is not empty and stays a filter.
+		// A repoIds of only blank ids reads no rows (below); blank ids beside
+		// real ids are dropped.
 		if len(teamIDs) == 0 {
 			teamIDs = nil
 		}
@@ -473,11 +473,25 @@ func Resolve(ctx context.Context, client QueryClient, orgID string, filter *mode
 	if trendDays < 1 {
 		trendDays = 1
 	}
+	blankRepoIDs := teamscope.BlankOnly(repoIDs)
+	if len(repoIDs) > 0 {
+		kept := make([]string, 0, len(repoIDs))
+		for _, id := range repoIDs {
+			if strings.TrimSpace(id) != "" {
+				kept = append(kept, id)
+			}
+		}
+		repoIDs = kept
+	}
 	endDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	startDay := endDay.AddDate(0, 0, -(trendDays - 1))
 
 	empty := func() *model.CompoundingRiskResult {
 		return &model.CompoundingRiskResult{OrgID: orgID, Breakout: breakout, Rows: []model.CompoundingRiskPoint{}, Trend: []model.CompoundingRiskTrendPoint{}, GeneratedAt: now}
+	}
+
+	if blankRepoIDs {
+		return empty(), nil
 	}
 
 	var fallbackRepoIDs repoFilter = idList(repoIDs)

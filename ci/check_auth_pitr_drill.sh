@@ -23,12 +23,22 @@ want_password='AUTH PASSWORD on the restored copy: old password accepted=0 of 1,
 want_attempt_names='["auth-old","auth-new"]'
 want_hash_null=1
 
-# leak_shapes: a JWT (any claims segment), a postgres DSN that carries a password, and a password= keyword or query value.
-leak_shapes='eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{8,}\.|postgres(ql)?://[^[:space:]/@]+:[^[:space:]@]+@|(^|[^A-Za-z0-9_])password[[:space:]]*=[[:space:]]*[^[:space:]&;]'
+# leak_shapes: a JWT (any claims segment, also one padded with spaces after the dot), a postgres DSN that carries a password, and a password= keyword or query value.
+leak_shapes='eyJ[A-Za-z0-9_-]+\.[[:space:]]*[A-Za-z0-9_-]{8,}\.|postgres(ql)?://[^[:space:]/@]+:[^[:space:]@]+@|(^|[^A-Za-z0-9_])password[[:space:]]*=[[:space:]]*[^[:space:]&;]'
 
 # end_record closes every private NUL list: a reader that did not reach it stopped early (a read error looks like EOF to read).
 # A path record always starts with its directory and "/", so this record is never a path.
 end_record=':end'
+
+# leak_jq (CHAOS-14970) lists every string of a *secrets*.json document at any depth, array elements included, except a string
+# held under the key email, principal_id, credential_id or name (identifiers and names, not secrets). The rule is "every other
+# non-empty string is a secret, at any length": the drill writes only drill-made secrets (attempt-secrets.json: value;
+# drill-password-secrets.json: old, new) beside those four keys, so no short non-secret field exists to false-positive, and a
+# future secret of any length or shape is covered without a list of its key. A key of the four that holds an object or an array
+# is still searched (fail closed). The empty string is dropped: an empty line in the values file would match every file.
+# shellcheck disable=SC2016 # a jq program, not shell text
+leak_jq='def vals: if type == "object" then to_entries[] | (.key | IN("email", "principal_id", "credential_id", "name")) as $skip | .value | if $skip and type == "string" then empty else vals end elif type == "array" then .[] | vals elif type == "string" and length > 0 then . else empty end;
+  if length != 1 then error("want exactly one JSON document") else .[0] | vals end'
 
 # leak_values writes the secret values to look for into a 0600 file (never echoed, never in argv): the values the drill
 # wrote to its own file (the Postgres passwords) and the values of every *secrets*.json of the evidence directory, except
@@ -57,7 +67,7 @@ leak_values() { # output file, the drill's own values file (may be missing), evi
       fi
       [[ "$f" == "$evidence"/* ]] || return 1
       before="$(wc -l <"$out")" || return 1
-      jq -r -s 'if length != 1 then error("want exactly one JSON document") else .[0] | .. | objects | to_entries[] | select(.key | IN("email", "principal_id", "credential_id", "name") | not) | .value | strings | select(length >= 12) end' "$f" >>"$out" || return 1
+      jq -r -s "$leak_jq" "$f" >>"$out" || return 1
       after="$(wc -l <"$out")" || return 1
       if [[ "${f##*/}" == drill-password-secrets.json ]]; then n_pw=$((after - before)); fi
     done <"$list"

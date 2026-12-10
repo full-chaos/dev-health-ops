@@ -358,6 +358,7 @@ plant_case "a JWT whose claims segment starts with spaces" "token $jwt_lit"
 mkdir -p "$root/leakev2" "$root/leak2"
 printf '{"list":["array-held-value-0123456789","x"],"auth":{"email":"a@b","principal_id":"p1","old":"short-old","new":"n3w"},"cred":[{"name":"c1","value":"tiny","credential_id":"id1"}]}\n' >"$root/leakev2/attempt-secrets.json"
 : >"$root/leak2-extra"
+# shellcheck disable=SC1090
 (source "$ci"; leak_values "$root/leak2-values" "$root/leak2-extra" "$root/leakev2") >/dev/null 2>&1 || true
 grep -qxF -- "array-held-value-0123456789" "$root/leak2-values" 2>/dev/null && r=ok || r=bad
 check "leak_values collects a string held directly in an array of a secrets file" "$r"
@@ -373,7 +374,10 @@ done
 ! grep -qx '' "$root/leak2-values" 2>/dev/null || r=bad
 check "leak_values still leaves out the e-mail, ids and names and holds no empty line" "$r"
 printf 'ok line\nthe value short-old is here\n' >"$root/leak/evidence/x.txt"
-o="$( (source "$ci"; leak_scan "$root/leak" "$root/leak2-values") 2>&1 )" && rc=0 || rc=$?
+# shellcheck disable=SC1090
+printf 'short-old\n' >"$root/leak2-one"
+# shellcheck disable=SC1090
+o="$( (source "$ci"; leak_scan "$root/leak" "$root/leak2-one") 2>&1 )" && rc=0 || rc=$?
 rm -f "$root/leak/evidence/x.txt"
 [[ "$o" == "evidence/x.txt" && "$rc" -eq 1 ]] && r=ok || r=bad
 check "the leak scan catches a registered value shorter than 12 characters, names the file and prints no line" "$r"

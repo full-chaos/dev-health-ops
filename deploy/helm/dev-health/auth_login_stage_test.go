@@ -9,7 +9,7 @@ import (
 
 // CHAOS-12532: phase 3 rolls in two stages. Stage authService: auth-service mounts the login route (the lockout key and
 // the social client env) while go-api still logs in locally. Stage goApi: go-api forwards login and social. Phase 3
-// needs a stage and the stage exists only at phase 3 (the usersOwnedStage rules at phase 4).
+// needs a stage and the stage exists only at phase 3 (phase 4 has no stage).
 
 func loginStageArgs(phase, stage string, extra ...string) []string {
 	sets := []string{"--set", "authService.phase=" + phase}
@@ -75,11 +75,7 @@ func TestLoginStageIsRefusedOutsidePhase3(t *testing.T) {
 
 	for _, phase := range []string{"0", "1", "2", "4"} {
 		for _, stage := range []string{"authService", "goApi"} {
-			extra := []string{}
-			if phase == "4" {
-				extra = append(extra, "--set", "authService.usersOwnedStage=goApi")
-			}
-			_, out, err := renderAuthRaw(t, loginStageArgs(phase, stage, extra...)...)
+			_, out, err := renderAuthRaw(t, loginStageArgs(phase, stage)...)
 			if err == nil || !strings.Contains(out, "authService.loginStage") {
 				t.Errorf("phase %s with loginStage=%s rendered: err=%v out=%.300s", phase, stage, err, out)
 			}
@@ -106,7 +102,6 @@ func TestNoRenderForwardsLoginToAnAuthServiceWithoutTheLoginRoute(t *testing.T) 
 		phase, stage string
 		extra        []string
 	}{
-		{"4", "", []string{"--set", "authService.usersOwnedStage=goApi"}},
 		{"4", "", []string{"--set", "authService.usersOwnedStage=owned"}},
 	}
 	for _, c := range cases {

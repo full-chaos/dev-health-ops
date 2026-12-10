@@ -18,8 +18,8 @@ webImage:
 # The Go api that takes over the Python api's REST routes one area at a time.
 # It mounts no business route yet and nothing routes to it: the ingress path
 # table that sends a ported path here is a deploy-repo change made per ported
-# area. Off by default. On needs authService.phase 4 with authService.usersOwnedStage
-# owned: go-api always runs users-owned (CHAOS-13357), and the render refuses
+# area. Off by default. On needs authService.phase 4:
+# go-api always runs users-owned (CHAOS-13357), and the render refuses
 # goApi.enabled=true at phase 0 to 3.
 goApi:
   enabled: false
@@ -230,13 +230,8 @@ authService:
   #    docs/operate/runbooks/auth-users-owned-flip-and-rollback.md. The chart refuses the keys this replaces (goApi.authProxy,
   #    authService.enabled, authService.usersOwned, authService.orgsOwned).
   phase: 0
-  # -- Phase 4 only (CHAOS-11606), required there and refused elsewhere: the roll order of users owned.
-  #      goApi  go-api forwards the credential routes and carries AUTH_USERS_OWNED; auth-service, the auth
-  #             Jobs and the grants stay in their phase 3 form (credential stubs, nothing owned). Release this
-  #             first, run deploy/scripts/auth-users-owned-barrier.sh up-go-api, then the users-backfill.
-  #      owned  auth-service owns users (AUTH_USERS_OWNED, the pod label, the widened grants). Run the
-  #             barrier (up-owned) first. Rollback runs the other way: goApi, barrier down-auth, then phase 3.
-  #    Runbook: docs/operate/runbooks/auth-users-owned-flip-and-rollback.md.
+  # -- Retired no-op (CHAOS-13360): phase 4 alone is users owned. Accepts owned (or empty, the same) at every phase; any
+  #    other value fails the render. Remove it from values files.
   usersOwnedStage: ""
   # -- Phase 3 only (CHAOS-12532), required there and refused elsewhere: the roll order of login and social sign-in.
   #      authService  auth-service mounts the login route and the social clients (the lockout key and SOCIAL_* env);
@@ -249,7 +244,7 @@ authService:
   loginStage: ""
   # -- Platform roles owned: renders AUTH_PLATFORM_ROLES_OWNED=true on auth-service, go-api, query-api and the
   #    auth-migrate, auth-grants and auth-backfill Jobs, so platform authority moves from public.users.is_superuser
-  #    to auth.platform_role_assignments. Refused unless users are owned (phase 4, usersOwnedStage owned).
+  #    to auth.platform_role_assignments. Refused unless users are owned (phase 4).
   #    Runbook: docs/operate/runbooks/auth-platform-roles-flip-and-rollback.md.
   platformRolesOwned: false
   # -- SSO providers owned: renders AUTH_SSO_PROVIDERS_OWNED=true on the auth-migrate and auth-grants Jobs, so the grants
@@ -282,8 +277,8 @@ authService:
     queryApi: []
     queryApiHeaders: []
   # -- Federated sign-in join: renders AUTH_SSO_JIT=true on auth-service, so an OIDC, OAuth or SAML sign-in can join a
-  #    known account to the provider's organization and create a new account. true needs users owned (authService.phase 4
-  #    with usersOwnedStage=owned): below it go-api's own sign-in join still writes, and two writers would race.
+  #    known account to the provider's organization and create a new account. true needs users owned (authService.phase 4):
+  #    below it go-api's own sign-in join still writes, and two writers would race.
   ssoJit: false
   # -- Revision feed: renders AUTH_REVISION_FEED=on on auth-service, so its audit outbox publisher sends each
   #    committed revision to the rate-limit store (database 1) and every replica subscribes to the feed. It needs

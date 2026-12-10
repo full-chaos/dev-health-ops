@@ -230,7 +230,7 @@ default); the default render of the chart is byte-identical to a chart without i
 (the golden tests in `deploy/helm/dev-health/auth_phase_test.go` pin it), and
 rollback is the phase minus 1. go-api renders only at phase 4: it
 always runs users-owned, so `goApi.enabled=true` with phase 0 to 3 fails at
-`helm template` and names phase 4 with `authService.usersOwnedStage: owned`.
+`helm template` and names phase 4.
 Phases 1 to 3 render with go-api off.
 
 | Phase | Meaning | What the chart renders |
@@ -239,7 +239,7 @@ Phases 1 to 3 render with go-api off.
 | 1 | auth-service dark | auth-service, its migrate and grants Jobs and policies; `AUTH_DATABASE_SCHEMA` on query-api and the River hooks. No route reaches the service. go-api is refused. |
 | 2 | Sessions | Phase 1 plus `AUTH_PROXY_SESSIONS` on query-api, the migrate Job and the River hooks and the session keys on auth-service. Needs the session readers, the successor key and the rate-limit store. go-api is refused. |
 | 3 | Login and social sign-in | Phase 2 plus, on auth-service, `AUTH_LOGIN_LOCKOUT_KEY` (`authService.sessionKeys.loginLockout`) and the six optional `SOCIAL_<PROVIDER>_CLIENT_ID` / `_CLIENT_SECRET` keys (`authService.social.secretName`). Two stages, `authService.loginStage` (`authService` first, then `goApi`); with go-api refused here they render the same. go-api is refused. |
-| 4 | Users owned | Phase 3 plus go-api with `AUTH_DATABASE_SCHEMA`, `AUTH_PROXY_URL`, `AUTH_SESSION_ISSUE_CREDENTIAL=workload` and every `AUTH_PROXY_*` flag as `"true"` or `"false"` (an env entry beats `goApi.envFrom`): `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN`, `AUTH_PROXY_SOCIAL` and `AUTH_PROXY_CREDENTIALS` on; `AUTH_USERS_OWNED` (go-api, auth-service, the migrate, grants and backfill Jobs); the auth-service API port open to go-api only. Needs `authService.usersOwnedStage`: `goApi` (go-api only) first, then `owned` (everything else), with the barrier script between them ([runbook](../../operate/runbooks/auth-users-owned-flip-and-rollback.md)). |
+| 4 | Users owned | Phase 3 plus go-api with `AUTH_DATABASE_SCHEMA`, `AUTH_PROXY_URL`, `AUTH_SESSION_ISSUE_CREDENTIAL=workload` and every `AUTH_PROXY_*` flag as `"true"` or `"false"` (an env entry beats `goApi.envFrom`): `AUTH_PROXY_SESSIONS`, `AUTH_PROXY_LOCAL_LOGIN`, `AUTH_PROXY_SOCIAL` and `AUTH_PROXY_CREDENTIALS` on; `AUTH_USERS_OWNED` (go-api, auth-service, the migrate, grants and backfill Jobs); the auth-service API port open to go-api only. Phase 4 alone is users owned: `authService.usersOwnedStage` is a retired no-op (`owned` or empty; any other value fails the render) ([runbook](../../operate/runbooks/auth-users-owned-flip-and-rollback.md)). |
 | 5 | Orgs owned | **Cancelled.** Refused at render. `AUTH_ORGS_OWNED` is removed. |
 
 Phase 4 means that auth-service owns the user write path and writes `public.users` in the same
@@ -290,20 +290,18 @@ than 3:
 2. Stage `goApi`: change `authService.loginStage` to `goApi`. Only go-api changes: it forwards login and social, and
    every auth-service pod already serves them.
 
-Rollback goes in the reverse order. Stage `goApi` to stage `authService` first (go-api logs in locally again), wait until
+Rollback goes in the reverse order. Go from stage `goApi` to stage `authService` first (go-api logs in locally again), wait until
 the go-api pods are Ready, then phase 2 with no stage and the two Secret names removed (auth-service drops the login
 route last). The step from phase 3 to phase 4 drops the value too (the phase 4 release carries no `loginStage`; both login
-flags are on at phase 4). A release that returns from phase 4 to phase 3 (the users flip-back) sets
-`authService.loginStage: goApi`, which keeps go-api forwarding login.
+flags are on at phase 4). A rollback does not return from phase 4 to phase 3: go-api renders only at phase 4.
 
 The chart cannot read the running image, so check it before the upgrade.
 
 A go-api image without local users writes has no flip-back: roll it back by
-reverting the go-api image. Rolling back phase 4 is not one `helm upgrade`. The order is: stage `goApi` (D1), the barrier script
-`down-auth`, then phase 3 (D2), then a later narrowing release (D3). Follow the steps in
-[the users-owned flip and rollback runbook](../../operate/runbooks/auth-users-owned-flip-and-rollback.md#rollback-owned-to-phase-3).
-D1 and D2 defer the grant narrowing: the auth runtime role keeps its users-owned grants until D3, after no
-owned auth-service pod is left. The grants ratchet still refuses a narrowing without an acknowledgement; the digest is
+reverting the go-api image. Phase 4 has no stage and no flip back to not-owned: roll it back by reverting the go-api,
+auth-service and `auth-migrate` images together and rolling the same values, as in
+[the users-owned flip and rollback runbook](../../operate/runbooks/auth-users-owned-flip-and-rollback.md#rollback).
+The grants ratchet still refuses a narrowing without an acknowledgement; the digest is
 the 16 hex characters it prints when it refuses (not a secret), and the
 [flip-back grants runbook](../../operate/runbooks/auth-users-flip-back-grants.md) says how to read it. The key renders as
 `-ack-grant-narrowing=<digest>` on the auth-migrate and auth-grants Jobs only while it is set; clear it in the next

@@ -22,8 +22,8 @@ func authServicePodLabels(t *testing.T, phase string, sets ...string) map[string
 }
 
 // The auth-service pods say whether users are owned, so an operator or a probe can tell the owned pods from the
-// not-owned pods in a mixed window. The label follows real ownership: stage owned only, never stage goApi.
-func TestAuthServicePodCarriesTheUsersOwnedLabelAtStageOwnedOnly(t *testing.T) {
+// not-owned pods in a mixed window. The label follows real ownership: phase 4 only.
+func TestAuthServicePodCarriesTheUsersOwnedLabelAtPhase4Only(t *testing.T) {
 	t.Parallel()
 
 	for _, phase := range []string{"1", "2", "3"} {
@@ -31,10 +31,7 @@ func TestAuthServicePodCarriesTheUsersOwnedLabelAtStageOwnedOnly(t *testing.T) {
 			t.Errorf("phase %s: pod label %s=%v; want it absent", phase, usersOwnedLabel, value)
 		}
 	}
-	if value, set := authServicePodLabels(t, "4", "--set", "authService.usersOwnedStage=goApi")[usersOwnedLabel]; set {
-		t.Errorf("phase 4 stage goApi: pod label %s=%v; want it absent", usersOwnedLabel, value)
-	}
 	if value := authServicePodLabels(t, "4", "--set", "authService.usersOwnedStage=owned")[usersOwnedLabel]; value != "true" {
-		t.Errorf("phase 4 stage owned: pod label %s=%v; want \"true\"", usersOwnedLabel, value)
+		t.Errorf("phase 4: pod label %s=%v; want \"true\"", usersOwnedLabel, value)
 	}
 }

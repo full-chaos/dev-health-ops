@@ -65,13 +65,12 @@ func TestPlatformRolesOwnedTrueRendersOnEverySite(t *testing.T) {
 	}
 }
 
-// True needs users owned: below phase 4 and at stage goApi the render fails.
+// True needs users owned: below phase 4 the render fails.
 func TestPlatformRolesOwnedTrueNeedsUsersOwned(t *testing.T) {
 	t.Parallel()
 
 	for name, args := range map[string][]string{
 		"phase 3":       phaseArgs(3, "--set", "authService.platformRolesOwned=true"),
-		"phase 4 goApi": phaseArgs(4, "--set", "authService.usersOwnedStage=goApi", "--set", "authService.platformRolesOwned=true"),
 		"phase 0":       {"--set", "authService.phase=0", "--set", "authService.platformRolesOwned=true"},
 		"not a boolean": phaseArgs(4, "--set", "authService.platformRolesOwned=yes"),
 	} {

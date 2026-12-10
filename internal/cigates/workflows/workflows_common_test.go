@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -205,14 +206,15 @@ func plantDoc(t *testing.T, wf string, doc yamlMap) string {
 	return out
 }
 
-// replaceInRun replaces from with to on the first non-comment line of each step run that holds it.
+// replaceInRun replaces from with to in the code (not a comment or a heredoc body) of the first line of each step run
+// that runs it.
 func replaceInRun(from, to string) func(yamlMap) {
 	return func(j yamlMap) {
 		for _, s := range stepsOf(j) {
 			lines := strings.Split(asString(s["run"]), "\n")
-			for i, l := range lines {
-				if !strings.HasPrefix(strings.TrimLeft(l, " \t"), "#") && strings.Contains(l, from) {
-					lines[i] = strings.Replace(l, from, to, 1)
+			for i, code := range execLines(asString(s["run"])) {
+				if strings.Contains(code, from) {
+					lines[i] = strings.Replace(code, from, to, 1) + lines[i][len(code):]
 					s["run"] = strings.Join(lines, "\n")
 					break
 				}
@@ -375,11 +377,30 @@ func ifWellFormed(expr string) bool {
 			stack = stack[:len(stack)-1]
 		}
 	}
-	return !inQuote && len(stack) == 0 && !ifSplitToken.MatchString(ifUnquoted(s)) && ifOperandsNonEmpty(s)
+	return !inQuote && len(stack) == 0 && !ifSplitToken.MatchString(ifQuotesAsWords(s)) && ifOperandsNonEmpty(s)
 }
 
-// ifSplitToken finds a blank inside a name or an operator outside quotes: `a.b c`, `= =`, `& &`.
-var ifSplitToken = regexp.MustCompile(`[\w.\])][ \t]+[\w.(\[]|[=!<>][ \t]+=|&[ \t]+&|\|[ \t]+\|`)
+// ifSplitToken finds a blank inside a name or an operator outside quotes: `a.b c`, `go- x`, `= =`, `& &`.
+var ifSplitToken = regexp.MustCompile(`[\w.\])-][ \t]+[\w.(\[-]|[=!<>][ \t]+=|&[ \t]+&|\|[ \t]+\|`)
+
+// ifQuotesAsWords replaces each single-quoted string of s with one word, so a string is an operand, never a gap.
+func ifQuotesAsWords(s string) string {
+	var b strings.Builder
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\'' {
+			if !inQuote {
+				b.WriteByte('S')
+			}
+			inQuote = !inQuote
+			continue
+		}
+		if !inQuote {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
 
 // ifOperandsNonEmpty walks the && / || tree (and groups) of a balanced expression for an empty operand.
 func ifOperandsNonEmpty(s string) bool {
@@ -402,8 +423,41 @@ func ifOperandsNonEmpty(s string) bool {
 		}
 		return true
 	}
-	if strings.HasPrefix(s, "!(") && ifCloseOf(s, 1) == len(s)-1 {
-		return ifOperandsNonEmpty(s[1:])
+	if t := strings.TrimLeft(s, "! \t"); t != s {
+		return ifOperandsNonEmpty(t)
+	}
+	return ifGroupsNonEmpty(s)
+}
+
+// ifGroupsNonEmpty checks each ( ) and [ ] of an atom: an index or a group needs an operand, a call may take none,
+// and every comma-separated argument needs one.
+func ifGroupsNonEmpty(s string) bool {
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\'':
+			inQuote = !inQuote
+		case inQuote || c != '(' && c != '[':
+		default:
+			end := ifCloseOf(s, i)
+			if end < 0 {
+				return false
+			}
+			inner := strings.TrimSpace(s[i+1 : end])
+			call := c == '(' && i > 0 && (s[i-1] == '_' || unicode.IsLetter(rune(s[i-1])) || unicode.IsDigit(rune(s[i-1])))
+			if inner == "" && !call {
+				return false
+			}
+			if inner != "" {
+				for _, p := range ifSplit(inner, ",") {
+					if !ifOperandsNonEmpty(p) {
+						return false
+					}
+				}
+			}
+			i = end
+		}
 	}
 	return true
 }
@@ -561,7 +615,10 @@ func ifCanonNode(n *ifNode) string {
 			terms[i] = "(" + terms[i] + ")"
 		}
 	}
-	sort.Strings(terms)
+	// A term that can fail (fromJSON) keeps its place: the short-circuit decides whether it runs.
+	if !strings.Contains(strings.ToLower(strings.Join(terms, " ")), "fromjson(") {
+		sort.Strings(terms)
+	}
 	return strings.Join(terms, " "+n.op+" ")
 }
 
@@ -594,21 +651,23 @@ func ifValueSame(got, want string) bool {
 	if !strings.HasPrefix(got, "${{") || !strings.HasSuffix(got, "}}") || !ifSame(got, want) {
 		return false
 	}
-	return ifValueShape(ifParseNorm(ifStripExpr(got))) == ifValueShape(ifParseNorm(ifStripExpr(want)))
+	return ifValueShape(ifParseNorm(ifStripExpr(got)), true) == ifValueShape(ifParseNorm(ifStripExpr(want)), true)
 }
 
-func ifValueShape(n *ifNode) string {
-	switch n.op {
-	case "":
+// ifValueShape renders what decides a node's value: every || term in order; for an && whose falsy term can be the
+// value (exact), every term in order, else only its last term (an || before it tests it for truth only).
+func ifValueShape(n *ifNode, exact bool) string {
+	switch {
+	case n.op == "":
 		return n.atom
-	case "&&":
-		return "&&(" + ifValueShape(n.kids[len(n.kids)-1]) + ")"
+	case n.op == "&&" && !exact && !strings.Contains(strings.ToLower(ifCanonNode(n)), "fromjson("):
+		return "&&(" + ifValueShape(n.kids[len(n.kids)-1], false) + ")"
 	}
 	terms := make([]string, len(n.kids))
 	for i, k := range n.kids {
-		terms[i] = ifValueShape(k)
+		terms[i] = ifValueShape(k, n.op == "&&" || i == len(n.kids)-1 && exact)
 	}
-	return "||(" + strings.Join(terms, ", ") + ")"
+	return n.op + "(" + strings.Join(terms, ", ") + ")"
 }
 
 // gatedJobSame reads a GATED_JOB_n value job|mode|expr with expr compared by ifValueSame.
@@ -617,9 +676,80 @@ func gatedJobSame(got, job, mode, expr string) bool {
 	return len(p) == 3 && p[0] == job && p[1] == mode && ifValueSame(p[2], expr)
 }
 
+// execLines returns each line of a shell text as the code Bash runs from it: "" for a comment line or a heredoc body
+// line, else the line without its trailing comment.
+func execLines(text string) []string {
+	lines := strings.Split(text, "\n")
+	out := make([]string, len(lines))
+	end, tabs := "", false
+	for i, l := range lines {
+		if end != "" {
+			if t := l; t == end || tabs && strings.TrimLeft(t, "\t") == end {
+				end = ""
+			}
+			continue
+		}
+		out[i] = shellCode(l)
+		if d, t := heredocDelim(out[i]); d != "" {
+			end, tabs = d, t
+		}
+	}
+	return out
+}
+
+// heredocDelim returns the delimiter of the first heredoc a code line opens outside quotes (<<WORD, <<-WORD, <<'WORD',
+// <<"WORD" or <<\WORD; a <<< here-string opens none) and whether its body may indent the delimiter with tabs.
+func heredocDelim(code string) (string, bool) {
+	blank := shellBlank(code)
+	for i := 0; i+1 < len(blank); i++ {
+		if blank[i] != '<' || blank[i+1] != '<' {
+			continue
+		}
+		if i+2 < len(blank) && blank[i+2] == '<' {
+			i += 2
+			continue
+		}
+		rest := code[i+2:]
+		tabs := strings.HasPrefix(rest, "-")
+		if m := heredocWord.FindStringSubmatch(strings.TrimLeft(strings.TrimPrefix(rest, "-"), " \t")); m != nil {
+			return m[1] + m[2] + m[3] + m[4], tabs
+		}
+		return "", false
+	}
+	return "", false
+}
+
+var heredocWord = regexp.MustCompile(`^(?:\\([A-Za-z_]\w*)|'([^']+)'|"([^"]+)"|([A-Za-z_]\w*))`)
+
+// shellBlank returns code with each quoted character and each backslash-escaped character turned into x, so only
+// unquoted shell syntax is left, at the same offsets.
+func shellBlank(code string) string {
+	b := []byte(code)
+	var q byte
+	for i := 0; i < len(b); i++ {
+		switch c := b[i]; {
+		case q == '\'' && c != '\'':
+			b[i] = 'x'
+		case q == '"' && c == '\\' && i+1 < len(b):
+			b[i], b[i+1] = 'x', 'x'
+			i++
+		case q == '"' && c != '"':
+			b[i] = 'x'
+		case q != 0:
+			q = 0
+		case c == '\\' && i+1 < len(b):
+			b[i], b[i+1] = 'x', 'x'
+			i++
+		case c == '\'' || c == '"':
+			q = c
+		}
+	}
+	return string(b)
+}
+
 // runHasLine reports whether one code line of run, read with Bash blanks and not joined to a line by a backslash, is want.
 func runHasLine(run, want string) bool {
-	lines := strings.Split(shellCode(run), "\n")
+	lines := execLines(run)
 	for i, l := range lines {
 		joined := strings.HasSuffix(l, "\\") || i > 0 && strings.HasSuffix(lines[i-1], "\\")
 		if !joined && squash(l) == squash(want) {

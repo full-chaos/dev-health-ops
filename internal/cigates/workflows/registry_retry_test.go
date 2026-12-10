@@ -414,10 +414,14 @@ func buildPushRetryDefects(t *testing.T, root string) []string {
 			if !strings.HasPrefix(asString(s["uses"]), "docker/build-push-action@") {
 				continue
 			}
-			if strings.Contains(ifCanon(asString(s["if"])), ".outcome == 'failure'") {
+			if failureGateID(asString(s["if"])) != "" {
 				if !paired[i] {
 					out = append(out, fmt.Sprintf("%s step %q (id %s): a retry with no first try right before it", jn, asString(s["name"]), asString(s["id"])))
 				}
+				continue
+			}
+			if strings.Contains(strings.ToLower(ifCanon(asString(s["if"]))), "outcome") {
+				out = append(out, fmt.Sprintf("%s step %q (id %s): a first try must not depend on a step outcome, if: %s", jn, asString(s["name"]), asString(s["id"]), asString(s["if"])))
 				continue
 			}
 			seen++
@@ -433,7 +437,7 @@ func buildPushRetryDefects(t *testing.T, root string) []string {
 			n := steps[i+1]
 			paired[i+1] = true
 			if !strings.HasPrefix(asString(n["uses"]), "docker/build-push-action@") || asString(n["uses"]) != asString(s["uses"]) ||
-				!ifHoldsGate(asString(n["if"]), "steps."+id+".outcome == 'failure'") || boolish(n["continue-on-error"]) {
+				!ifWellFormed(asString(n["if"])) || failureGateID(asString(n["if"])) != id || boolish(n["continue-on-error"]) {
 				out = append(out, fmt.Sprintf("%s step %q: the next step is not the same action gated on steps.%s.outcome == 'failure' without continue-on-error", jn, asString(s["name"]), id))
 				continue
 			}
@@ -448,6 +452,18 @@ func buildPushRetryDefects(t *testing.T, root string) []string {
 		out = append(out, fmt.Sprintf("want 4 docker/build-push-action first tries in docker-images.yml, found %d", seen))
 	}
 	return out
+}
+
+var failureGate = regexp.MustCompile(`^(?:steps\.([\w-]+)\.outcome == 'failure'|'failure' == steps\.([\w-]+)\.outcome)$`)
+
+// failureGateID returns the step id of a top-level && term steps.<id>.outcome == 'failure', in either operand order.
+func failureGateID(expr string) string {
+	for _, t := range ifAndTerms(expr) {
+		if m := failureGate.FindStringSubmatch(t); m != nil {
+			return m[1] + m[2]
+		}
+	}
+	return ""
 }
 
 func TestDockerImagesBuildPushStepsRetryOnce(t *testing.T) {

@@ -10,6 +10,33 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
 )
 
+func canonicalDigest(payload []byte) string {
+	digest, ok := payloadDigest(payload)
+	if !ok {
+		panic("fixture payload is not valid JSON")
+	}
+	return digest
+}
+
+// TestValidWebhookAcceptsStoredJSONBTextWithCanonicalDigest pins the stored
+// row shape: the json column holds jsonb output text (spaced, jsonb key
+// order) while payload_sha256 is sha256 of the compact sorted-key form.
+func TestValidWebhookAcceptsStoredJSONBTextWithCanonicalDigest(t *testing.T) {
+	stored := []byte(`{"action": "completed", "repository": {"owner": {"login": "acme"}, "full_name": "acme/repo"}, "organization": {"login": "acme"}}`)
+	sum := sha256.Sum256([]byte(`{"action":"completed","organization":{"login":"acme"},"repository":{"full_name":"acme/repo","owner":{"login":"acme"}}}`))
+	delivery := WebhookDelivery{
+		ID: webhookID, Provider: "github", DeliveryKey: "delivery-1", EventType: "check_run",
+		Payload: stored, PayloadSHA256: hex.EncodeToString(sum[:]),
+	}
+	if !validWebhook(delivery) {
+		t.Fatal("validWebhook rejected a stored row whose digest matches its decoded payload")
+	}
+	delivery.Payload = []byte(`{"action": "created", "repository": {"owner": {"login": "acme"}, "full_name": "acme/repo"}, "organization": {"login": "acme"}}`)
+	if validWebhook(delivery) {
+		t.Fatal("validWebhook accepted a stored row whose decoded payload differs from its digest")
+	}
+}
+
 // TestWebhookHandlerIgnoresEventWithNoNativeHandler covers CHAOS-5320's
 // replacement for the deleted HTTP fallback: a valid, digest-verified
 // delivery whose EventType matches no native branch is explicitly ignored
@@ -17,10 +44,9 @@ import (
 // dropped without a trace.
 func TestWebhookHandlerIgnoresEventWithNoNativeHandler(t *testing.T) {
 	payload := []byte(`{"repository":{"full_name":"full-chaos/dev-health"}}`)
-	sum := sha256.Sum256(payload)
 	store := &fakeStore{webhook: WebhookDelivery{
 		ID: webhookID, Provider: "github", DeliveryKey: "delivery-1", EventType: "check_run",
-		Payload: payload, PayloadSHA256: hex.EncodeToString(sum[:]),
+		Payload: payload, PayloadSHA256: canonicalDigest(payload),
 	}}
 	handler, err := NewWebhookHandler(store)
 	if err != nil {

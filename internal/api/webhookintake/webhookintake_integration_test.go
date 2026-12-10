@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/jobcontract"
 	"github.com/full-chaos/dev-health-ops/internal/joboutbox"
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
+	"github.com/full-chaos/dev-health-ops/internal/jobs/operational"
 	"github.com/full-chaos/dev-health-ops/internal/platform/secrets"
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 	"github.com/full-chaos/dev-health-ops/internal/storage/valkey"
@@ -231,6 +233,66 @@ func TestGitHubWebhookRedeliveryIsIdempotent(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM worker_job_outbox`).Scan(&outboxRows)
 	if deliveryRows != 1 || outboxRows != 1 {
 		t.Fatalf("deliveryRows=%d outboxRows=%d, want 1 and 1", deliveryRows, outboxRows)
+	}
+}
+
+// TestGitHubWebhookDeliveryPassesWorkerDigestCheck stores a delivery through
+// the real intake handler and hands the persisted row to the webhook worker:
+// the worker's payload digest check must accept a row the intake wrote.
+func TestGitHubWebhookDeliveryPassesWorkerDigestCheck(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	instance, err := containers.StartPostgres(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = instance.Close(ctx) })
+	pool, err := pgxpool.New(ctx, instance.URI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	createWebhookIntakeTables(t, ctx, pool)
+
+	deps := Deps{Pool: pool, Producer: newTestProducer(t, pool), Secrets: Secrets{GitHub: "s3cr3t"}}
+	handler := deps.handleGitHubWebhook()
+	body := []byte(`{"action":"completed","repository":{"full_name":"acme/repo","owner":{"login":"acme"}},"organization":{"login":"acme"}}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/github", bytesReader(body))
+	req.Header.Set("X-GitHub-Event", "check_run")
+	req.Header.Set("X-GitHub-Delivery", "delivery-digest-1")
+	req.Header.Set("X-Hub-Signature-256", githubSign("s3cr3t", body))
+	recorder := httptest.NewRecorder()
+	handler(recorder, req)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		EventID string `json:"event_id"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := operational.NewPostgresStore(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := operational.NewWebhookHandler(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := &jobruntime.Execution[jobruntime.WebhookDeliveryArgs]{
+		Args: jobruntime.WebhookDeliveryArgs{EnvelopeArgs: jobruntime.EnvelopeArgs[jobcontract.WebhookDeliveryPayload]{
+			Payload: jobcontract.WebhookDeliveryPayload{DeliveryID: response.EventID},
+		}},
+		Envelope: jobcontract.Envelope{Domain: jobcontract.DomainLink{Type: "webhook_delivery", ID: response.EventID}},
+	}
+	err = worker.Work(ctx, execution)
+	if errors.Is(err, operational.ErrDeliveryInvalid) {
+		t.Fatalf("worker rejected an intake-written delivery as invalid: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("worker.Work = %v, want nil (check_run is an explicit ignore)", err)
 	}
 }
 

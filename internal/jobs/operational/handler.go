@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
 )
 
@@ -138,6 +139,22 @@ func validWebhook(delivery WebhookDelivery) bool {
 		len(delivery.Payload) == 0 || len(delivery.PayloadSHA256) != 64 {
 		return false
 	}
-	sum := sha256.Sum256(delivery.Payload)
-	return strings.EqualFold(hex.EncodeToString(sum[:]), delivery.PayloadSHA256)
+	digest, ok := payloadDigest(delivery.Payload)
+	return ok && strings.EqualFold(digest, delivery.PayloadSHA256)
+}
+
+// payloadDigest is the intake's payload_sha256 form: sha256 of the canonical
+// encoding of the decoded payload. The stored column text never matches it
+// byte for byte (the json column holds Postgres's jsonb output form).
+func payloadDigest(payload []byte) (string, bool) {
+	value, err := pyjson.Decode(payload)
+	if err != nil {
+		return "", false
+	}
+	canonical, err := pyjson.MarshalCanonical(value)
+	if err != nil {
+		return "", false
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:]), true
 }

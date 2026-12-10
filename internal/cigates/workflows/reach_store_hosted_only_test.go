@@ -2,6 +2,7 @@ package workflows_test
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -22,6 +23,36 @@ const reachKeyOutput = "${{ steps.reach-key.outputs.key }}"
 
 const reachStorePath = "${{ runner.temp }}/plan-reads-reach"
 
+const reachStoreArtifact = "reach-store"
+
+// envExpr is an artifact name part that reads an env variable.
+var envExpr = regexp.MustCompile(`\$\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}`)
+
+// artifactName resolves each ${{ env.X }} of an upload's artifact name from the step, job and workflow env (in that
+// order; a literal value only), and reports whether the name is reach-store or may be. A name with no expression left is
+// compared exactly (reach-store-debug is another name). A name that still holds an expression may be reach-store unless
+// its literal text before the first ${{ is not a prefix of reach-store, or its text after the last }} is not a suffix.
+func artifactName(raw string, envs ...yamlMap) (string, bool) {
+	name := envExpr.ReplaceAllStringFunc(raw, func(m string) string {
+		key := envExpr.FindStringSubmatch(m)[1]
+		for _, env := range envs {
+			if v, ok := env[key]; ok {
+				if s := asString(v); !strings.Contains(s, "${{") {
+					return s
+				}
+				return m
+			}
+		}
+		return m
+	})
+	first := strings.Index(name, "${{")
+	if first < 0 {
+		return name, name == reachStoreArtifact
+	}
+	before, after := name[:first], name[strings.LastIndex(name, "}}")+2:]
+	return name, strings.HasPrefix(reachStoreArtifact, before) && strings.HasSuffix(reachStoreArtifact, after)
+}
+
 // The save and the upload run on one exact condition: a push to main that passed so far, on the GitHub-hosted plan-reads
 // leg of this repository. A census of its parts would pass an added "|| always()" or "&& false".
 const reachStorePushIf = "success() && " + reachStoreHostedIf + " && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops'"
@@ -31,7 +62,8 @@ func reachStoreViolations(t *testing.T, root string) []string {
 	var out []string
 	add := func(f string, a ...any) { out = append(out, "go-quality.yml: "+fmt.Sprintf(f, a...)) }
 	steps := stepsOf(jobsOf(loadWf(t, root, "go-quality.yml"))["go-quality-leg"])
-	var restore, save, hash yamlMap
+	var restores, saves []yamlMap
+	var hash yamlMap
 	exports, hashes, uploads := 0, 0, 0
 	for _, s := range steps {
 		w := asMap(s["with"])
@@ -44,9 +76,9 @@ func reachStoreViolations(t *testing.T, root string) []string {
 			}
 			switch {
 			case usesAction(s, "actions/cache/restore"):
-				restore = s
+				restores = append(restores, s)
 			case usesAction(s, "actions/cache/save"):
-				save = s
+				saves = append(saves, s)
 			default:
 				add("the reach store must use actions/cache/restore and actions/cache/save, not %q", asString(s["uses"]))
 			}
@@ -64,7 +96,7 @@ func reachStoreViolations(t *testing.T, root string) []string {
 				add("the reach store %s path %q must be %s", kind, path, reachStorePath)
 			}
 		}
-		if usesAction(s, "actions/upload-artifact") && (strings.Contains(path, "plan-reads-reach") || strings.Contains(asString(w["name"]), "reach-store")) {
+		if usesAction(s, "actions/upload-artifact") && (strings.Contains(path, "plan-reads-reach") || asString(w["name"]) == reachStoreArtifact) {
 			uploads++
 			if path != reachStorePath {
 				add("the reach store upload path %q must be %s", path, reachStorePath)
@@ -114,17 +146,27 @@ func reachStoreViolations(t *testing.T, root string) []string {
 	if _, ok := asMap(asMap(jobsOf(loadWf(t, root, "go-quality.yml"))["go-quality-leg"])["env"])["PLAN_READS_REACH_CACHE"]; ok {
 		add("PLAN_READS_REACH_CACHE is set at job level: every leg, the self-hosted ones too, would use a store")
 	}
-	// Exactly one step of all workflows uploads an artifact named reach-store: the go-quality-leg upload above.
+	// Exactly one step of all workflows uploads an artifact named reach-store: the go-quality-leg upload above. Names are
+	// read by artifactName: an expression that cannot be shown to avoid reach-store needs a literal prefix or suffix.
 	producers := 0
 	for _, name := range workflowNames(t, root) {
-		for job, jv := range jobsOf(loadWf(t, root, name)) {
+		wf := loadWf(t, root, name)
+		for job, jv := range jobsOf(wf) {
 			for _, st := range stepsOf(jv) {
-				if !usesAction(st, "actions/upload-artifact") || !strings.Contains(asString(asMap(st["with"])["name"]), "reach-store") {
+				if !usesAction(st, "actions/upload-artifact") {
 					continue
 				}
-				producers++
-				if name != "go-quality.yml" || job != "go-quality-leg" {
-					add("step %q of %s:%s uploads an artifact named reach-store: only the go-quality-leg upload may", asString(st["name"]), name, job)
+				raw := asString(asMap(st["with"])["name"])
+				resolved, reserved := artifactName(raw, asMap(st["env"]), asMap(asMap(jv)["env"]), asMap(wf["env"]))
+				switch {
+				case !reserved:
+				case strings.Contains(resolved, "${{"):
+					add("step %q of %s:%s: its artifact name %q may be reach-store: give it a literal prefix or suffix that reach-store does not have", asString(st["name"]), name, job, raw)
+				default:
+					producers++
+					if name != "go-quality.yml" || job != "go-quality-leg" {
+						add("step %q of %s:%s uploads an artifact named reach-store: only the go-quality-leg upload may", asString(st["name"]), name, job)
+					}
 				}
 			}
 		}
@@ -132,14 +174,52 @@ func reachStoreViolations(t *testing.T, root string) []string {
 	if producers != 1 {
 		add("want one step that uploads an artifact named reach-store in all workflows, got %d", producers)
 	}
-	if restore == nil || save == nil || hash == nil || exports != 1 || hashes != 1 || uploads != 1 {
-		add("want one key/export step, one restore, one save and one artifact upload of the reach store (got restore=%v save=%v export=%v exports=%d keys=%d uploads=%d)", restore != nil, save != nil, hash != nil, exports, hashes, uploads)
-		return out
-	}
+	// Every restore and save of the store is checked, and then exactly one of each is required: a second copy with another
+	// condition cannot hide behind the one that holds.
 	// A merge-queue run and a push to main must not read a store: the restore is pull_request only, and the tool is told to
 	// compute fresh on every other event.
-	if ifc := strings.Join(strings.Fields(asString(restore["if"])), " "); !ifSame(ifc, reachStoreHostedIf+" && github.event_name == 'pull_request'") {
-		add("the reach store restore must run on pull_request only, if: %q + \" && github.event_name == 'pull_request'\", got %q", reachStoreHostedIf, ifc)
+	for _, restore := range restores {
+		if ifc := strings.Join(strings.Fields(asString(restore["if"])), " "); !ifSame(ifc, reachStoreHostedIf+" && github.event_name == 'pull_request'") {
+			add("the reach store restore must run on pull_request only, if: %q + \" && github.event_name == 'pull_request'\", got %q", reachStoreHostedIf, ifc)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		steps []yamlMap
+	}{{"restore", restores}, {"save", saves}} {
+		for _, st := range c.steps {
+			if got := asString(asMap(st["with"])["key"]); got != reachKeyOutput {
+				add("the reach store %s key %q must be %s", c.name, got, reachKeyOutput)
+			}
+			want := "actions/cache/" + c.name + "@" + cacheActionSHA
+			if got := asString(st["uses"]); got != want {
+				add("the reach store %s step must be pinned to %s (got %q)", c.name, want, got)
+			}
+		}
+	}
+	for _, save := range saves {
+		cond := asString(save["if"])
+		if got := strings.Join(strings.Fields(cond), " "); !ifSame(got, reachStorePushIf) {
+			add("the reach store save condition must be exactly %q, got %q", reachStorePushIf, got)
+		}
+		for _, part := range []string{"success()", "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "runner.environment == 'github-hosted'"} {
+			if !strings.Contains(cond, part) {
+				add("the reach store save condition %q does not hold %s", cond, part)
+			}
+		}
+		if strings.Contains(cond, "pull_request") || strings.Contains(cond, "merge_group") {
+			add("the reach store save condition %q lets a pull request or the merge queue write it", cond)
+		}
+		if strings.Contains(cond, "reach-store") {
+			add("the reach store save condition %q must not read the restore step: a push to main never restores", cond)
+		}
+		if !strings.Contains(cond, "github.repository == 'full-chaos/dev-health-ops'") {
+			add("the reach store save condition %q does not name the repository", cond)
+		}
+	}
+	if len(restores) != 1 || len(saves) != 1 || hash == nil || exports != 1 || hashes != 1 || uploads != 1 {
+		add("want one key/export step, one restore, one save and one artifact upload of the reach store (got restores=%d saves=%d export=%v exports=%d keys=%d uploads=%d)", len(restores), len(saves), hash != nil, exports, hashes, uploads)
+		return out
 	}
 	run := asString(hash["run"])
 	if !strings.Contains(run, `if [ "${EVENT_NAME}" != "pull_request" ]; then`) || !strings.Contains(run, `echo "PLAN_READS_REACH_FRESH=1" >> "${GITHUB_ENV}"`) {
@@ -150,33 +230,6 @@ func reachStoreViolations(t *testing.T, root string) []string {
 	}
 	if got := asString(asMap(hash["env"])["REACH_KEY"]); !strings.HasPrefix(got, "plan-reads-reach-v") || !strings.Contains(got, "hashFiles(") {
 		add("the coarse key %q must be plan-reads-reach-v<N>-${{ hashFiles(...) }}", got)
-	}
-	for name, st := range map[string]yamlMap{"restore": restore, "save": save} {
-		if got := asString(asMap(st["with"])["key"]); got != reachKeyOutput {
-			add("the reach store %s key %q must be %s", name, got, reachKeyOutput)
-		}
-		want := "actions/cache/" + name + "@" + cacheActionSHA
-		if got := asString(st["uses"]); got != want {
-			add("the reach store %s step must be pinned to %s (got %q)", name, want, got)
-		}
-	}
-	cond := asString(save["if"])
-	if got := strings.Join(strings.Fields(cond), " "); !ifSame(got, reachStorePushIf) {
-		add("the reach store save condition must be exactly %q, got %q", reachStorePushIf, got)
-	}
-	for _, part := range []string{"success()", "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "runner.environment == 'github-hosted'"} {
-		if !strings.Contains(cond, part) {
-			add("the reach store save condition %q does not hold %s", cond, part)
-		}
-	}
-	if strings.Contains(cond, "pull_request") || strings.Contains(cond, "merge_group") {
-		add("the reach store save condition %q lets a pull request or the merge queue write it", cond)
-	}
-	if strings.Contains(cond, "reach-store") {
-		add("the reach store save condition %q must not read the restore step: a push to main never restores", cond)
-	}
-	if !strings.Contains(cond, "github.repository == 'full-chaos/dev-health-ops'") {
-		add("the reach store save condition %q does not name the repository", cond)
 	}
 	// Only the key/export step, the restore and the save may name the store: no other step of any workflow writes there.
 	for _, name := range workflowNames(t, root) {
@@ -209,6 +262,17 @@ func TestReachStorePlantedDefectsAreCaught(t *testing.T) {
 	const looseHosted = "steps.relevance.outputs.relevant == 'true' && matrix.name == 'plan-reads'"
 	const uploadIf = "          success() && steps.relevance.outputs.relevant == 'true' && runner.environment == 'github-hosted' && matrix.name == 'plan-reads'\n          && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops'\n        continue-on-error: true\n        uses: actions/upload-artifact"
 	const restoreTail = "          key: ${{ steps.reach-key.outputs.key }}\n\n      - name: Set up Helm"
+	// extraUpload is a pinned upload step of go.mod with the artifact name and an optional step env line.
+	extraUpload := func(name, env string) string {
+		s := "      - name: extra\n"
+		if env != "" {
+			s += "        env:\n          " + env + "\n"
+		}
+		return s + "        uses: actions/upload-artifact@" + uploadActionSHA + "\n        with:\n          name: " + name + "\n          path: go.mod\n\n"
+	}
+	const planStep = "      - name: Save the Go module and build caches (main pushes and the merge queue only)\n"
+	const restoreStep = "      - name: Restore the plan-reads call-graph result (pull requests, GitHub-hosted plan-reads leg)\n"
+	const saveStep = "      - name: Save the plan-reads call-graph result (main pushes, GitHub-hosted plan-reads leg)\n"
 	cases := []struct {
 		name string
 		m    mutation
@@ -245,12 +309,30 @@ func TestReachStorePlantedDefectsAreCaught(t *testing.T) {
 		{"the save of another directory", mutation{gq, "          path: ${{ runner.temp }}/plan-reads-reach\n          key: ${{ steps.reach-key.outputs.key }}\n\n      - name: Upload the plan-reads", "          path: ${{ runner.temp }}/plan-reads-reach-old\n          key: ${{ steps.reach-key.outputs.key }}\n\n      - name: Upload the plan-reads"}, "save path"},
 		{"a second reach-store upload in the leg", mutation{gq, "        run: bash ci/check_go.sh ci-leg ${{ matrix.args }}\n", "        run: bash ci/check_go.sh ci-leg ${{ matrix.args }}\n\n      - name: extra\n        uses: actions/upload-artifact@" + uploadActionSHA + "\n        with:\n          name: reach-store\n          path: go.mod\n"}, "artifact named reach-store"},
 		{"a reach-store upload in another job", mutation{gq, "      - name: Save the Go module and build caches (main pushes and the merge queue only)\n", "      - name: extra\n        uses: actions/upload-artifact@" + uploadActionSHA + "\n        with:\n          name: reach-store\n          path: go.mod\n\n      - name: Save the Go module and build caches (main pushes and the merge queue only)\n"}, "artifact named reach-store"},
+		{"an earlier save copy for the merge queue", mutation{gq, saveStep, "      - name: Save a copy\n        if: success() && " + reachStoreHostedIf + " && github.event_name == 'merge_group' && github.repository == 'full-chaos/dev-health-ops'\n        uses: actions/cache/save@" + cacheActionSHA + "\n        with:\n          path: ${{ runner.temp }}/plan-reads-reach\n          key: ${{ steps.reach-key.outputs.key }}\n\n" + saveStep}, "save condition must be exactly"},
+		{"an earlier restore copy for the merge queue", mutation{gq, restoreStep, "      - name: Restore a copy\n        id: reach-store\n        if: " + reachStoreHostedIf + " && (github.event_name == 'pull_request' || github.event_name == 'merge_group')\n        uses: actions/cache/restore@" + cacheActionSHA + "\n        with:\n          path: ${{ runner.temp }}/plan-reads-reach\n          key: ${{ steps.reach-key.outputs.key }}\n\n" + restoreStep}, "must run on pull_request only"},
+		{"an upload named only by an expression", mutation{gq, planStep, extraUpload("${{ matrix.x }}", "") + planStep}, "may be reach-store"},
+		{"an upload named reach-store through the step env", mutation{gq, planStep, extraUpload("${{ env.ARTIFACT_NAME }}", "ARTIFACT_NAME: reach-store") + planStep}, "uploads an artifact named reach-store"},
+		{"an upload named reach- and an expression", mutation{gq, planStep, extraUpload("reach-${{ matrix.x }}", "") + planStep}, "may be reach-store"},
 		{"the variable at job level", mutation{gq, "      # The default 600 s per-package go test timeout is too small for the pool.\n", "      PLAN_READS_REACH_CACHE: /mnt/go-cache/plan-reads\n      # The default 600 s per-package go test timeout is too small for the pool.\n"}, "set at job level"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			planted := plantTree(t, root, files, c.m)
 			expectViolation(t, reachStoreViolations(t, planted), c.want)
+		})
+	}
+	// Artifact names the census lets through: one that only starts with reach-store, and a current matrix name.
+	for _, c := range []struct {
+		name string
+		m    mutation
+	}{
+		{"an upload named reach-store-debug", mutation{gq, planStep, extraUpload("reach-store-debug", "") + planStep}},
+		{"an upload named by the matrix after a literal prefix", mutation{gq, planStep, extraUpload("go-junit-part-${{ matrix.name }}", "") + planStep}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			planted := plantTree(t, root, files, c.m)
+			expectNoViolations(t, reachStoreViolations(t, planted))
 		})
 	}
 }

@@ -136,6 +136,7 @@ internal/cigates/scripts	test	contracts
 internal/cigates/scripts	test	deploy
 internal/cigates/scripts	test	docker
 internal/cigates/scripts	test	docs
+internal/cigates/scripts	test	lefthook.yml
 internal/cigates/splitshards	test	.github
 internal/cigates/splitshards	test	ci
 internal/cigates/splitshards	test	contracts

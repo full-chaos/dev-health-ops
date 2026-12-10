@@ -108,8 +108,8 @@ func TestRegistryCheckMatchesTheRecordedShellCheck(t *testing.T) {
 func TestRegistryCheckPassesOnTheRealTree(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	count := func(sub string) int {
-		files, _ := filepath.Glob(filepath.Join(root, "ci", sub, "*.tsv"))
+	count := func(glob string) int {
+		files, _ := filepath.Glob(glob)
 		n := 0
 		for _, f := range files {
 			b, err := os.ReadFile(f)
@@ -124,7 +124,8 @@ func TestRegistryCheckPassesOnTheRealTree(t *testing.T) {
 		}
 		return n
 	}
-	rows, triggers := count("venue_oracle_registry.d"), count("venue_oracle_triggers.d")
+	rows := count(filepath.Join(root, "ci", "venue_oracle_registry.d", "*.tsv"))
+	triggers := count(filepath.Join(root, "ci", "venue_oracle_triggers.d", "*.tsv"))
 	if rows < 45 {
 		t.Fatalf("only %d registry rows: an empty or truncated registry cannot read as covered", rows)
 	}

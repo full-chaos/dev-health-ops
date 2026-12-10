@@ -2,9 +2,12 @@ package capacityforecast
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/vektah/gqlparser/v2/gqlerror"
 
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 )
@@ -148,6 +151,44 @@ func TestResolveForecastBlankOnlyTeamIDsReadNothing(t *testing.T) {
 				t.Errorf("a blank-only selection ran %d queries, want none:\n%v", len(client.statements), client.statements)
 			}
 		})
+	}
+}
+
+func TestResolveForecastBlankOnlyTeamIDsStillValidateSimulations(t *testing.T) {
+	scopes := map[string][]string{
+		"empty string":    {""},
+		"whitespace only": {"\t", " "},
+	}
+	for scopeName, teamIDs := range scopes {
+		for _, withTeamID := range []bool{false, true} {
+			for _, simulations := range []int{0, -1, maxSimulations + 1} {
+				name := fmt.Sprintf("%s teamId=%v simulations=%d", scopeName, withTeamID, simulations)
+				t.Run(name, func(t *testing.T) {
+					input := &model.CapacityForecastInput{TeamIds: teamIDs, HistoryDays: 30, Simulations: simulations}
+					if withTeamID {
+						input.TeamID = strPtr("team-z")
+					}
+					client := &fakeClient{responses: []*fakeRowScanner{throughputRows(t, 2, 4, 6, 8, 10), backlogRows(30)}}
+					got, err := ResolveForecast(context.Background(), client, "org-7", input, day(t, "2026-09-01"))
+					if got != nil {
+						t.Errorf("got a forecast %+v, want a rejection", got)
+					}
+					gqlErr, ok := err.(*gqlerror.Error)
+					if !ok {
+						t.Fatalf("error is %T (%v), want *gqlerror.Error", err, err)
+					}
+					if code, _ := gqlErr.Extensions["code"].(string); code != "BAD_USER_INPUT" {
+						t.Errorf("extensions.code = %v, want BAD_USER_INPUT", gqlErr.Extensions["code"])
+					}
+					if field, _ := gqlErr.Extensions["field"].(string); field != "simulations" {
+						t.Errorf("extensions.field = %v, want simulations", gqlErr.Extensions["field"])
+					}
+					if len(client.statements) != 0 {
+						t.Errorf("ran %d queries, want none:\n%v", len(client.statements), client.statements)
+					}
+				})
+			}
+		}
 	}
 }
 

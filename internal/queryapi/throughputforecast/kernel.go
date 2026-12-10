@@ -60,6 +60,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+
+	"github.com/full-chaos/dev-health-ops/internal/platform/percentileinput"
 )
 
 // Thresholds and window sizes, mirroring metrics/forecast.py's module
@@ -222,6 +224,7 @@ func fmean(values []float64) float64 {
 // NOTE the argument scale. This percentile takes a FRACTION in [0, 1];
 // compute_capacity's takes 0..100. Handing this one 50 asks for the maximum.
 func percentile(values []float64, fraction float64) float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.ThroughputForecastPercentile)
 	if len(values) == 0 {
 		return 0
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/full-chaos/dev-health-ops/internal/jobruntime"
+	"github.com/full-chaos/dev-health-ops/internal/platform/percentileinput"
 	"github.com/full-chaos/dev-health-ops/internal/teamkeytables"
 )
 
@@ -228,6 +229,7 @@ func computeIncidentMetricsDaily(day time.Time, incidents []IncidentRow) []Incid
 // distinction repouser.percentile's doc comment already draws for the
 // repo_user_commit family).
 func incidentPercentile(values []float64, pct float64) float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.IncidentPercentile)
 	if len(values) == 0 {
 		return 0
 	}

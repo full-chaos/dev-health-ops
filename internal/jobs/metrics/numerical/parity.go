@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/deploymentstatus"
+	"github.com/full-chaos/dev-health-ops/internal/platform/percentileinput"
 )
 
 type Deployment struct {
@@ -126,6 +127,7 @@ func ComputeDORA(day time.Time, deployments []Deployment, incidents []Incident) 
 }
 
 func median(values []float64) float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.NumericalMedian)
 	if len(values) == 0 {
 		return 0
 	}

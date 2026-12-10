@@ -74,6 +74,44 @@ func TestSelectTeams_DropsBlanksAndRepeats(t *testing.T) {
 	if selectTeams(nil) != nil || selectTeams([]string{"", " "}) != nil {
 		t.Fatal("no id left must be the empty selection (all teams)")
 	}
+	// One blank predicate with teamscope: a no-break space is blank.
+	got = selectTeams([]string{"\u00a0", "team-a", " \u00a0 ", "team-a"})
+	if !reflect.DeepEqual([]string(got), []string{"team-a"}) {
+		t.Fatalf("selection = %q, want [team-a]", got)
+	}
+	got = selectTeams([]string{"team-b", "\u00a0team-a", "team-b"})
+	if !reflect.DeepEqual([]string(got), []string{"team-b", "\u00a0team-a"}) {
+		t.Fatalf("selection = %q, a real id must stay as sent", got)
+	}
+	for _, ids := range [][]string{{"\u00a0"}, {"", "\u00a0", " "}, {"\u2003", "\u3000"}} {
+		if teamscope.BlankOnly(ids) != (selectTeams(ids) == nil) {
+			t.Errorf("%q: selectTeams and teamscope.BlankOnly disagree", ids)
+		}
+	}
+}
+
+// A no-break space beside one real id is the one-team review of that id.
+func TestResolveInput_NoBreakSpaceBesideOneIDIsTheOneTeamReview(t *testing.T) {
+	week := graphqldate.New(day("2026-08-24"))
+	team := "team-a"
+	byArgument, byList := twoStoredWeeks(), twoStoredWeeks()
+	want, err := Resolve(context.Background(), byArgument, "org-1", &team, week)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ResolveInput(context.Background(), byList, "org-1", nil, []string{"\u00a0", "team-a"}, week)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TeamID == nil || *got.TeamID != "team-a" {
+		t.Fatalf("teamId = %v, want team-a", got.TeamID)
+	}
+	if !reflect.DeepEqual(byList.statements, byArgument.statements) || !reflect.DeepEqual(byList.bindings, byArgument.bindings) {
+		t.Fatal("a no-break space beside one id changes the one-team statements or bindings")
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("not the one-team review")
+	}
 }
 
 // One end of the rule: one id in teamIds is the one-team review, by the same
@@ -106,7 +144,7 @@ func TestResolveInput_NoIDIsTheAllTeamsReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, ids := range map[string][]string{"null": nil, "empty": {}, "blank ids": {"", "  "}} {
+	for name, ids := range map[string][]string{"null": nil, "empty": {}} {
 		client := twoStoredWeeks()
 		got, err := ResolveInput(context.Background(), client, "org-1", nil, ids, week)
 		if err != nil {
@@ -194,9 +232,72 @@ func TestResolveInput_TeamIdAndTeamIdsTogetherIsAnError(t *testing.T) {
 	if client.calls != 0 {
 		t.Errorf("%d read(s) for a refused request", client.calls)
 	}
-	// Blank ids are no selection: teamId then applies.
-	if _, err := ResolveInput(context.Background(), twoStoredWeeks(), "org-1", &team, []string{" "}, graphqldate.New(day("2026-08-24"))); err != nil {
-		t.Errorf("teamId with blank teamIds: %v", err)
+}
+
+// A blank-only selection answers as an empty week does for the same document: the sized investment selection is kept.
+func TestResolveInput_BlankOnlyKeepsTheSizedInvestmentSelection(t *testing.T) {
+	week := graphqldate.New(day("2026-08-24"))
+	client := twoStoredWeeks()
+	ctx := WithSizedInvestment(context.Background())
+	got, err := ResolveInput(ctx, client, "org-1", nil, []string{""}, week)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.calls != 0 || client.pooled != 0 {
+		t.Errorf("%d read(s) and %d pooled MTTR read(s), want none", client.calls, client.pooled)
+	}
+	want := computeReview("org-1", nil, week.Time(), periodRows{investmentSized: true}, periodRows{investmentSized: true})
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("not the sized empty-week review")
+	}
+	plain, err := ResolveInput(context.Background(), twoStoredWeeks(), "org-1", nil, []string{""}, week)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reflect.DeepEqual(got, plain) {
+		t.Fatal("the sized selection changed nothing: the sized and the plain review are equal")
+	}
+}
+
+// A teamIds list of only blank ids names ids and selects none: no rows, never
+// all teams and never the teamId team.
+func TestResolveInput_BlankOnlyTeamIDsReadNothing(t *testing.T) {
+	week := graphqldate.New(day("2026-08-24"))
+	team := "team-z"
+	for name, c := range map[string]struct {
+		teamID *string
+		ids    []string
+	}{
+		"empty string":        {nil, []string{""}},
+		"two empty strings":   {nil, []string{"", ""}},
+		"whitespace only":     {nil, []string{"", " ", "\t"}},
+		"blank beats teamId":  {&team, []string{""}},
+		"whitespace and team": {&team, []string{"  "}},
+		"no-break space":      {nil, []string{"\u00a0"}},
+		"no-break space team": {&team, []string{"\u00a0", " "}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := twoStoredWeeks()
+			got, err := ResolveInput(context.Background(), client, "org-1", c.teamID, c.ids, week)
+			if err != nil {
+				t.Fatalf("ResolveInput: %v", err)
+			}
+			if client.calls != 0 || client.pooled != 0 {
+				t.Errorf("%d read(s) and %d pooled MTTR read(s) for a blank-only selection, want none", client.calls, client.pooled)
+			}
+			if got == nil || got.TeamID != nil {
+				t.Fatalf("answer = %+v, want the no-data review with a null teamId", got)
+			}
+			want := computeReview("org-1", nil, week.Time(), periodRows{}, periodRows{})
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("not the no-data review")
+			}
+			for key, m := range metricsByKey(t, got) {
+				if m.HasData || m.Delta.HasPriorData {
+					t.Errorf("%s reports data for a blank-only selection", key)
+				}
+			}
+		})
 	}
 }
 

@@ -4,7 +4,11 @@
 // without inferring which one it is.
 package icfinalize
 
-import "math"
+import (
+	"math"
+
+	"github.com/full-chaos/dev-health-ops/internal/platform/percentileinput"
+)
 
 // PercentileRank mirrors compute_ic.py's _percentile_rank.
 //
@@ -24,7 +28,8 @@ import "math"
 // ranks 0.5 on every axis, by construction -- the same value an empty vector
 // gives, which is worth knowing when reading the output.
 func PercentileRank(values []float64, value float64) float64 {
-	if len(values) == 0 {
+	values = percentileinput.DropNonFinite(values, percentileinput.ICFinalizeRank)
+	if len(values) == 0 || math.IsNaN(value) || math.IsInf(value, 0) {
 		return 0.5
 	}
 	var countLess, countEqual int

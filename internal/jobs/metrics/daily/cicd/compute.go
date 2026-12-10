@@ -5,8 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/testops"
 	"github.com/google/uuid"
+
+	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/testops"
+	"github.com/full-chaos/dev-health-ops/internal/platform/percentileinput"
 )
 
 // pipelineBucket mirrors compute_cicd.py's PipelineBucket TypedDict.
@@ -40,6 +42,7 @@ func utcDayWindow(day time.Time) (time.Time, time.Time) {
 // compute_cicd.py rather than sharing it; this package follows the same
 // convention rather than importing repouser's unexported helper).
 func percentile(values []float64, pct float64) float64 {
+	values = percentileinput.DropNonFinite(values, percentileinput.CICDPercentile)
 	if len(values) == 0 {
 		return 0
 	}

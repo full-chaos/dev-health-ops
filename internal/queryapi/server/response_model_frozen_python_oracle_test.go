@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"math/big"
 	"net/http/httptest"
 	"reflect"
-	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -31,6 +29,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/sankey"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/workunitexplain"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/programoracle"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
 )
 
 // responseModelOracleRoute is one response_model route's Go response type
@@ -1093,78 +1092,14 @@ func TestQueryAPIResponseModelsMatchFrozenPython(t *testing.T) {
 	t.Logf("%d routes, %d bodies equal to FastAPI's response_model path in keys, key order and values", len(keys), same)
 }
 
-// sameJSONInOrder reports whether two JSON documents hold the same values
-// with object keys in the same order. Number spelling is free: the Go
-// writer spells floats as encoding/json does, pydantic-core as Python does.
+// sameJSONInOrder reports whether two JSON bodies are equal token by token
+// (venueoracle.EqualJSONTokens): keys, key order, strings and integers are
+// exact; a number with a fraction or an exponent compares by exact decimal
+// value, because the Go writer spells floats as encoding/json does and
+// pydantic-core as Python does.
 func sameJSONInOrder(goBody, pythonBody []byte) bool {
-	left, err := pyjson.Decode(goBody)
-	if err != nil {
-		return false
-	}
-	right, err := pyjson.Decode(pythonBody)
-	if err != nil {
-		return false
-	}
-	return sameValueInOrder(left, right)
-}
-
-func sameValueInOrder(left, right pyjson.Value) bool {
-	switch x := left.(type) {
-	case *pyjson.Object:
-		y, ok := right.(*pyjson.Object)
-		if !ok || !slices.Equal(x.Keys(), y.Keys()) {
-			return false
-		}
-		for _, key := range x.Keys() {
-			a, _ := x.Get(key)
-			b, _ := y.Get(key)
-			if !sameValueInOrder(a, b) {
-				return false
-			}
-		}
-		return true
-	case []pyjson.Value:
-		y, ok := right.([]pyjson.Value)
-		if !ok || len(x) != len(y) {
-			return false
-		}
-		for index := range x {
-			if !sameValueInOrder(x[index], y[index]) {
-				return false
-			}
-		}
-		return true
-	case bool:
-		y, ok := right.(bool)
-		return ok && x == y
-	}
-	if _, ok := right.(bool); ok {
-		return false
-	}
-	_, leftFloat := left.(pyjson.Float)
-	_, rightFloat := right.(pyjson.Float)
-	if leftFloat || rightFloat {
-		a, okA := oracleFloat(left)
-		b, okB := oracleFloat(right)
-		return okA && okB && a == b
-	}
-	return pyjson.Equal(left, right)
-}
-
-// oracleFloat is a JSON number as the float64 a client parses it to: a long
-// integer spelling such as 123456789012345680000 is the float 1.2345678901234568e+20.
-func oracleFloat(value pyjson.Value) (float64, bool) {
-	switch typed := value.(type) {
-	case pyjson.Float:
-		return float64(typed), true
-	case pyjson.Int:
-		if typed.Int == nil {
-			return 0, true
-		}
-		f, _ := new(big.Float).SetInt(typed.Int).Float64()
-		return f, true
-	}
-	return 0, false
+	same, _ := venueoracle.EqualJSONTokens(goBody, pythonBody)
+	return same
 }
 
 func truncateOracleBody(text string) string {

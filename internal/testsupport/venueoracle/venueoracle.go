@@ -727,7 +727,6 @@ func Compare(request Request, python, goResponse Response, options DiffOptions) 
 	if options.Normalize != nil {
 		py.Body, gr.Body = options.Normalize(request, py.Body), options.Normalize(request, gr.Body)
 	}
-	py.Body, gr.Body = GoFloatSpelling(py.Body), GoFloatSpelling(gr.Body)
 	if py.Body != python.Body || gr.Body != goResponse.Body || (options.SkipContentLength != nil && options.SkipContentLength(request)) {
 		skip = map[string]bool{"content-length": true}
 		for key := range Volatile {
@@ -752,7 +751,15 @@ func Compare(request Request, python, goResponse Response, options DiffOptions) 
 			skip[key] = true
 		}
 	}
-	same := py.Status == gr.Status && py.Body == gr.Body
+	bodiesSame, _ := EqualJSONTokens([]byte(py.Body), []byte(gr.Body))
+	if bodiesSame && py.Body != gr.Body {
+		// Equal by value in another float spelling: the lengths differ too.
+		skip = map[string]bool{"content-length": true}
+		for key := range Volatile {
+			skip[key] = true
+		}
+	}
+	same := py.Status == gr.Status && bodiesSame
 	if py.Status == http.StatusInternalServerError && pydanticecho.GenericPython500(pyBody) && (gr.Status == http.StatusUnprocessableEntity || gr.Status == http.StatusBadRequest) &&
 		strings.Contains(gr.Body, `"loc"`) && pydanticecho.Strip(gr.Body) == gr.Body {
 		// Python's 500 comes from its server-error middleware, outside the

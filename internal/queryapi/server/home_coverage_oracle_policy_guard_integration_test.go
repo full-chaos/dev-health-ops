@@ -118,11 +118,11 @@ func assertCHAOS8509HomeCapturePolicy(t *testing.T, key chaos8169HomeNoDataLedge
 	legacyLeaves := 0
 	legacyEntries := make(map[string]chaos8169HomeNoDataLedgerEntry, len(ledger.Entries))
 	for _, entry := range ledger.Entries {
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); chaos8509FloatSpelled(got) != chaos8509FloatSpelled(entry.Python) {
+		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); !chaos8509SameJSON(got, entry.Python) {
 			t.Errorf("CHAOS-8509 legacy Python %s = %s, want %s", entry.Path, got, entry.Python)
 			return false
 		}
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); chaos8509FloatSpelled(got) != chaos8509FloatSpelled(entry.Go) {
+		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); !chaos8509SameJSON(got, entry.Go) {
 			t.Errorf("CHAOS-8509 legacy Go %s = %s, want %s", entry.Path, got, entry.Go)
 			return false
 		}
@@ -188,11 +188,11 @@ func assertCHAOS8509HomeCapturePolicy(t *testing.T, key chaos8169HomeNoDataLedge
 			t.Errorf("CHAOS-8509 approved path %s is missing", entry.Path)
 			return false
 		}
-		if got := chaos8169JSONText(t, pythonValue); chaos8509FloatSpelled(got) != chaos8509FloatSpelled(entry.Python) {
+		if got := chaos8169JSONText(t, pythonValue); !chaos8509SameJSON(got, entry.Python) {
 			t.Errorf("CHAOS-8509 capture Python %s = %s, want %s", entry.Path, got, entry.Python)
 			return false
 		}
-		if got := chaos8169JSONText(t, goValue); chaos8509FloatSpelled(got) != chaos8509FloatSpelled(entry.Go) {
+		if got := chaos8169JSONText(t, goValue); !chaos8509SameJSON(got, entry.Go) {
 			t.Errorf("CHAOS-8509 capture Go %s = %s, want %s", entry.Path, got, entry.Go)
 			return false
 		}

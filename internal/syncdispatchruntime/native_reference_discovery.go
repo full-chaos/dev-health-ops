@@ -758,11 +758,12 @@ func retryAfterSecondsOf(err error) *float64 {
 // random.randint(0, max(1, min(base, 30))) -- a uniform draw over [0, bound]
 // inclusive. This does not need cryptographic randomness (it is retry
 // jitter, not a security control), but Semgrep's math/rand audit rule
-// flags any use of math/rand regardless of purpose, and repo policy
-// forbids nosemgrep suppressions -- so this draws from crypto/rand instead,
-// matching the precedent internal/providerfoundation/http.go's retryJitter
-// already established for the identical case (retry-backoff jitter, not a
-// hot loop, so crypto/rand's cost is irrelevant here). The DISTRIBUTION
+// flags any use of math/rand regardless of purpose, and a nosemgrep line
+// (full rule id plus a reason line) is allowed only after an audit -- so
+// this draws from crypto/rand instead, matching the precedent
+// internal/providerfoundation/http.go's retryJitter already established
+// for the identical case (retry-backoff jitter, not a hot loop, so
+// crypto/rand's cost is irrelevant here). The DISTRIBUTION
 // stays identical to Python's: still a uniform draw over the same inclusive
 // [0, bound] range, only the entropy source changed.
 func referenceDiscoveryBackoff(attempts int, retryAfterSeconds *float64) time.Duration {

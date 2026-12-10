@@ -423,16 +423,14 @@ func scanFile(fset *token.FileSet, f *ast.File, rel string, top map[string]bool,
 type guardResult struct {
 	defects []string
 	add     map[string]map[string]bool // table file -> rows to add
-	remove  map[string]map[string]bool // generated table file -> rows to remove
 	replace map[string]bool            // reads.tsv rows to replace (`old -> new`)
 }
 
 // checkReads returns one line per defect: a read with no covering reads.tsv row, a code read declared only as test, a
-// row for a package directory with no Go file, and every difference between the generated tables (walks.tsv,
-// dynreads.tsv, edges.tsv) and the rows the code calls for. A read of a path in no class needs no reads.tsv row: a
-// change there is FULL.
+// row for a package directory with no Go file, and a reach.d that does not place exactly the code-scope sites. A read of
+// a path in no class needs no reads.tsv row: a change there is FULL.
 func checkReads(root string, t *tables, reads []Read) guardResult {
-	g := guardResult{add: map[string]map[string]bool{readsFile: {}}, remove: map[string]map[string]bool{}, replace: map[string]bool{}}
+	g := guardResult{add: map[string]map[string]bool{readsFile: {}}, replace: map[string]bool{}}
 	add := g.add[readsFile]
 	declared := map[string]map[string]string{} // package -> class -> scope
 	for _, r := range t.reads {
@@ -490,24 +488,6 @@ func checkReads(root string, t *tables, reads []Read) guardResult {
 			delete(add, row) // the code row covers the tests' reads too
 		}
 	}
-	gen := generatedRows(reads)
-	have := t.generated()
-	for _, file := range generatedFiles {
-		g.add[file], g.remove[file] = map[string]bool{}, map[string]bool{}
-		for _, row := range sortedKeys(gen[file]) {
-			if _, ok := have[file][row]; !ok {
-				pkg := strings.SplitN(row, "\t", 2)[0]
-				report(fmt.Sprintf("%s: undeclared %s: %s; add the %s row %s", pkg, tableWhat[file], gen[file][row], file, row))
-				g.add[file][row] = true
-			}
-		}
-		for _, row := range sortedKeys(have[file]) {
-			if _, ok := gen[file][row]; !ok {
-				report(fmt.Sprintf("%s:%s: %s is a row the code does not call for (the code's rows come from its AST)", file, have[file][row], row))
-				g.remove[file][row] = true
-			}
-		}
-	}
 	// reach.d places every code-scope site and no other; its reachers are checked by plan-reads --reach.
 	sites := codeSites(reads)
 	for _, k := range sortedKeys(sites) {
@@ -555,10 +535,7 @@ func reachDefects(t *tables, want map[string]bool) []string {
 	return defects
 }
 
-var tableWhat = map[string]string{walksFile: "walk", dynReadsFile: "unbounded read", edgesFile: "run or load of Go packages",
-	patternsFile: "pattern read"}
-
-// generatedRows is the walks.tsv, dynreads.tsv and edges.tsv rows the reads call for, each with one sample read.
+// generatedRows is the walks, dynreads, edges and patterns rows the reads call for, each with one sample read.
 func generatedRows(reads []Read) map[string]map[string]string {
 	out := map[string]map[string]string{walksFile: {}, dynReadsFile: {}, edgesFile: {}, patternsFile: {}}
 	for _, r := range reads {
@@ -613,19 +590,21 @@ func codeOnly(classes map[string]string) map[string]string {
 }
 
 // PlanReads is the guard of the read tables: it fails, naming each one, when a Go package reads a path of a declared
-// class without a reads.tsv row that covers it, or when walks.tsv, dynreads.tsv or edges.tsv differ from the rows the
-// code calls for. With --write it writes the three generated tables from the code instead.
+// class without a reads.tsv row that covers it, or when reach.d does not place exactly the code-scope sites. The scan
+// tables (walks, dynreads, edges, patterns) are made from the code on each run and are never files. With --write it
+// writes reach.d from the code first.
 func PlanReads(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("plan-reads", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	root := fs.String("root", "", "repository root")
 	tablesDir := fs.String("tables", "", "directory of the read tables (default ROOT/internal/cigates/affected)")
-	write := fs.Bool("write", false, "write walks.tsv, dynreads.tsv, edges.tsv and reach.d/ from the code, then check")
+	write := fs.Bool("write", false, "write reach.d/ from the code, then check")
 	checkCallGraph := fs.Bool("reach", false, "also recompute reach.d/ from the call graph (go/packages, SSA, RTA) and fail on any difference")
 	reachCache := fs.String("reach-cache", "", "with --reach: directory of a reach store; reuse the rows stored for an identical input hash, store them after a green computed run")
 	reachFresh := fs.Bool("reach-cache-fresh", false, "with --reach-cache: never read the store; compute, and store a green result (merge queue and main pushes)")
 	listSpreads := fs.Bool("list-unresolved-spreads", false, "print file:line of every exec whose spread arguments the scan cannot resolve, and exit")
 	printKey := fs.Bool("print-reach-key", false, "print the input hash of the call graph and exit")
+	printTables := fs.Bool("print-tables", false, "print the scan tables the code calls for (table<TAB>row, sorted: walks.tsv, dynreads.tsv, edges.tsv, patterns.tsv) and exit")
 	budget := fs.Int64("reach-budget-mib", reachBudgetMiB, "fail when a reach computation's peak RSS is over this many MiB")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -658,6 +637,15 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if *printTables {
+		gen := generatedRows(reads)
+		for _, file := range generatedFiles {
+			for _, row := range sortedKeys(gen[file]) {
+				fmt.Fprintln(stdout, file+"\t"+row)
+			}
+		}
+		return 0
+	}
 	if *listSpreads {
 		var sites []string
 		for _, r := range reads {
@@ -672,10 +660,6 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if *write {
-		if err := writeGenerated(dir, reads); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
 		rows, st, err := reachRows(*root, reads)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
@@ -692,6 +676,9 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	t, err := loadTables(dir)
+	if err == nil {
+		err = t.setGenerated(reads)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -718,10 +705,6 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		}
 		printRows(stdout, "add these rows to "+table(readsFile)+":", g.add[readsFile])
 		printRows(stdout, "replace these rows in "+table(readsFile)+":", g.replace)
-		for _, file := range generatedFiles {
-			printRows(stdout, "add these rows to "+table(file)+" (or run cigate plan-reads --write):", g.add[file])
-			printRows(stdout, "remove these rows from "+table(file)+" (or run cigate plan-reads --write):", g.remove[file])
-		}
 		fmt.Fprintf(stdout, "plan-reads: %d defect(s) in the read tables\n", len(g.defects))
 		return 1
 	}
@@ -788,22 +771,6 @@ func checkReachBudget(st reachStats, budgetMiB int64) error {
 func printReachStats(w io.Writer, st reachStats) {
 	fmt.Fprintf(w, "plan-reads: reach.d over %d code-scope site file(s), %d program run(s) over %d tag set(s): %s wall, peak RSS %d MiB\n",
 		st.sites, st.programs, len(reachTags), st.wall.Round(time.Second), st.peakRSSMiB)
-}
-
-// writeGenerated writes walks.tsv, dynreads.tsv and edges.tsv as the reads call for them.
-func writeGenerated(dir string, reads []Read) error {
-	gen := generatedRows(reads)
-	for _, file := range generatedFiles {
-		var b strings.Builder
-		b.WriteString(generatedHeader[file])
-		for _, row := range sortedKeys(gen[file]) {
-			b.WriteString(row + "\n")
-		}
-		if err := os.WriteFile(filepath.Join(dir, file), []byte(b.String()), 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // modulePath is the module path of ROOT/go.mod, "" when there is none.

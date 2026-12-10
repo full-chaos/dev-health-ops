@@ -360,18 +360,19 @@ func TestPlanVerdictReviewedWrongWayCasesPlanTheReader(t *testing.T) {
 	runRows(t, []verdictRow{
 		// 0b4d992e9b: AFFECTED 1 [b]; c, whose test calls b.Load, was skipped.
 		{name: "importer_of_an_env_reader", head: map[string]string{"b/b_dyn.go": fmt.Sprintf(plantedEnvReader, "b"),
-			"internal/cigates/affected/dynreads.tsv": "b\tb_dyn.go\n", "internal/cigates/affected/reach.d/b.tsv": "b\tb_dyn.go\t*\n"},
+			"internal/cigates/affected/reach.d/b.tsv": "b\tb_dyn.go\t*\n"},
 			changed: []string{"AGENTS.md"}, want: "AFFECTED 2", keys: []string{"b", "c"}},
-		// 0b4d992e9b: AFFECTED 1 [a]; x, reading ../docs through READ_PATH, was skipped.
+		// 0b4d992e9b: AFFECTED 1 [a]; x, reading ../docs through READ_PATH, was skipped. Its dynreads row is made from the
+		// code now: x is selected.
 		{name: "own_join_escape", head: map[string]string{"x/x_own_test.go": plantedOwnJoin},
-			changed: []string{"docs/a.md"}, want: "FULL the read tables differ*"},
+			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}},
 		// 0b4d992e9b: AFFECTED 1 [a]; x, reading "../do"+"cs/a.md", was skipped.
 		{name: "constant_concat", head: map[string]string{"x/x_cat_test.go": plantedConcat},
 			changed: []string{"docs/a.md"}, want: "FULL the read tables differ*"},
-		// 0b4d992e9b: AFFECTED 2 [b c]; x, walking the repository root under a row declaring docs/, was skipped.
-		{name: "root_walk_with_a_docs_row", head: map[string]string{"x/x_walk_test.go": plantedRepoWalk,
-			"internal/cigates/affected/walks.tsv": "x\tx_walk_test.go\tdocs\ttree\t*\n"},
-			changed: []string{"contracts/auth/v1/x.json"}, want: "FULL the read tables differ*"},
+		// 0b4d992e9b: AFFECTED 2 [b c]; x, walking the repository root under a row declaring docs/, was skipped. The walk
+		// row is made from the code now (root .), so no narrower row can stand in for it: x is selected.
+		{name: "root_walk_selects_its_walker", head: map[string]string{"x/x_walk_test.go": plantedRepoWalk},
+			changed: []string{"contracts/auth/v1/x.json"}, want: "AFFECTED 3", keys: []string{"b", "c", "x"}},
 	})
 }
 
@@ -406,6 +407,20 @@ func readsFixture(t *testing.T, files map[string]string) string {
 func planReads(t *testing.T, root string) cmdResult {
 	t.Helper()
 	return cmdSpec{dir: root, env: gitEnv}.run(cigate(t), "plan-reads", "--root", root)
+}
+
+// planReadsTables is planReads (the guard: its exit code and defects) with the scan tables the code calls for appended to
+// its stdout: the `table<TAB>row` lines of plan-reads --print-tables (walks.tsv, dynreads.tsv, edges.tsv, patterns.tsv),
+// which are made from the code when the plan runs and are no files.
+func planReadsTables(t *testing.T, root string) cmdResult {
+	t.Helper()
+	res := planReads(t, root)
+	tables := cmdSpec{dir: root, env: gitEnv}.run(cigate(t), "plan-reads", "--root", root, "--print-tables")
+	if tables.code != 0 {
+		t.Fatalf("plan-reads --print-tables exited %d:\n%s%s", tables.code, tables.stdout, tables.stderr)
+	}
+	res.stdout += tables.stdout
+	return res
 }
 
 const (

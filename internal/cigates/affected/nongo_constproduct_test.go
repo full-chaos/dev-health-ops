@@ -4,8 +4,8 @@ import "testing"
 
 // CHAOS-10440: a path built with + or Join from constants and sets of constants is the finite set of its combinations,
 // each bounded as a constant of its own. The fixture reads "../docs/a.md" through the shape under test: a bounded shape
-// needs no dynreads.tsv row (plan-reads is green without one) and selects the package for docs changes only. A shape
-// with an operand the code does not spell out (an environment value, a parameter, a changed table) keeps its row.
+// needs no dynreads row (the scan makes none) and selects the package for docs changes only. A shape with an operand the
+// code does not spell out (an environment value, a parameter, a changed table) keeps its row.
 const cpTbl = "\tnames := []string{\"a.md\", \"b.md\"}\n"
 
 func escapedProductFlow(name, body string) nongoCase {
@@ -14,11 +14,11 @@ func escapedProductFlow(name, body string) nongoCase {
 	return c
 }
 
-func unrowedProductFlow(name, body string) nongoCase {
+func rowedProductFlow(name, body string) nongoCase {
 	head := flowFile(body)
 	head[tablesDir+"reads.tsv"] = withReads("x\ttest\tdocs\n")
-	return nongoCase{name: name + "_needs_its_dynreads_row", head: head, changed: []string{".claude/x.json"}, want: "FULL the read tables differ*",
-		readsCode: 1, readsWant: []string{"x\tx_flow_test.go"}}
+	return nongoCase{name: name + "_keeps_its_dynreads_row", head: head, changed: []string{".claude/x.json"}, want: "AFFECTED 1", keys: []string{"x"},
+		readsWant: []string{"dynreads.tsv\tx\tx_flow_test.go\n"}}
 }
 
 func TestNonGoPlanConstantProductsAreBoundedByTheirElements(t *testing.T) {
@@ -40,6 +40,6 @@ func TestNonGoPlanConstantProductNearMissesKeepTheirRow(t *testing.T) {
 		escapedProductFlow("plus_of_a_set_and_an_environment_value", "func TestFlow(t *testing.T) {\n"+cpTbl+"\tfor _, n := range names {\n\t\t_, _ = os.ReadFile(\"../docs/\" + n + os.Getenv(\"P\"))\n\t}\n}\n"),
 		escapedProductFlow("plus_of_a_set_and_a_parameter", "func read(p string) {\n\tfor _, n := range []string{\"a.md\", \"b.md\"} {\n\t\t_, _ = os.ReadFile(\"../docs/\" + n + p)\n\t}\n}\n\nfunc TestFlow(t *testing.T) { read(os.Getenv(\"P\")) }\n"),
 		escapedProductFlow("set_with_an_appended_element", "func TestFlow(t *testing.T) {\n"+cpTbl+"\tnames = append(names, os.Getenv(\"P\"))\n\tfor _, n := range names {\n\t\t_, _ = os.ReadFile(\"../docs/\" + n)\n\t}\n}\n"),
-		unrowedProductFlow("plus_of_a_set_and_an_unspelled_tail", "func TestFlow(t *testing.T) {\n"+cpTbl+"\tfor _, n := range names {\n\t\t_, _ = os.ReadFile(n + os.Getenv(\"P\"))\n\t}\n}\n"),
+		rowedProductFlow("plus_of_a_set_and_an_unspelled_tail", "func TestFlow(t *testing.T) {\n"+cpTbl+"\tfor _, n := range names {\n\t\t_, _ = os.ReadFile(n + os.Getenv(\"P\"))\n\t}\n}\n"),
 	})
 }

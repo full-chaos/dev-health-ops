@@ -70,7 +70,7 @@ func readRaceSplitTables(t *testing.T, root string) raceSplitTables {
 // on), sorted: what `go test -race -list` reports, read from the source without a race build.
 func raceListedTests(t *testing.T, root, key string) []string {
 	t.Helper()
-	// The walk names its directory literally (internal/cigates/affected/walks.tsv): a new race split package adds its own case.
+	// The walk names its directory literally (its walks row, made from the code by the affected planner): a new race split package adds its own case.
 	var dir string
 	switch key {
 	case "internal/cigates/testshard":

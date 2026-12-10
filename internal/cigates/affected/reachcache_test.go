@@ -89,8 +89,6 @@ func TestReachCacheKeyCoversEveryInput(t *testing.T) {
 		{name: "a new untracked .go file", apply: func() { appendTo(t, p("e/new.go"), "package e\n") }},
 		{name: "go.mod", apply: func() { appendTo(t, p("go.mod"), "\n// x\n") }},
 		{name: "go.sum", apply: func() { appendTo(t, p("go.sum"), "x\n") }},
-		{name: "edges.tsv", apply: func() { appendTo(t, p(tablesDir+"edges.tsv"), "# x\n") }},
-		{name: "dynreads.tsv", apply: func() { appendTo(t, p(tablesDir+"dynreads.tsv"), "# x\n") }},
 		{name: "a reach.d file", apply: func() { appendTo(t, p(tablesDir+"reach.d/b.tsv"), "# x\n") }},
 		{name: "reads.tsv", apply: func() { appendTo(t, p(tablesDir+"reads.tsv"), "# x\n") }},
 		{name: "a go:embed file", apply: func() { appendTo(t, p("b/assets/x.txt"), "y\n") }},
@@ -212,10 +210,10 @@ func TestReachCacheReusesOnlyAnUnchangedTree(t *testing.T) {
 	}
 
 	// An input of the tables moves the key: recomputed, still green (a comment row).
-	appendTo(t, filepath.Join(f.root, tablesDir, "edges.tsv"), "# x\n")
+	appendTo(t, filepath.Join(f.root, tablesDir, "reads.tsv"), "# x\n")
 	third := reachRun(t, f.root, env, "--reach", "--reach-cache", store)
 	if third.code != 0 || strings.Contains(third.stdout, "reach: reused") || !strings.Contains(third.stdout, "reach: computed for input hash ") {
-		t.Fatalf("a changed edges.tsv must recompute: exit %d:\n%s%s", third.code, third.stdout, third.stderr)
+		t.Fatalf("a changed reads.tsv must recompute: exit %d:\n%s%s", third.code, third.stdout, third.stderr)
 	}
 
 	// The call graph changes (c's test stops calling the site) while reach.d is stale: a different key, recomputed, RED.

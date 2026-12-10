@@ -6,14 +6,18 @@
 package pydanticecho
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/jsonraw"
 )
 
 // Strip removes input and ctx from every pydantic error (an object with "type"
-// and "loc") anywhere in a JSON body, and re-renders it. A body that is not
-// JSON is returned unchanged.
+// and "loc") anywhere in a JSON body. It cuts the members out of the raw bytes,
+// so every other byte (escape forms, float spelling, spacing) stays what the
+// writer wrote. A body that is not JSON, or has no such member, is returned
+// unchanged.
 func Strip(body string) string {
 	if !strings.Contains(body, `"loc"`) {
 		return body
@@ -22,52 +26,37 @@ func Strip(body string) string {
 	if err != nil {
 		return body
 	}
-	if !strip(value) {
-		return body // nothing to remove: keep the bytes, so a spacing difference still shows
+	paths := errorEchoPaths(value, nil, nil)
+	if len(paths) == 0 {
+		return body
 	}
-	// Render in the spacing the body came in, so a spacing difference between
-	// two planes still shows after the strip.
-	if strings.Contains(body, `"loc": `) {
-		out, err := pyjson.Dumps(value)
-		if err != nil {
-			return body
-		}
-		return out
-	}
-	out, err := pyjson.Marshal(value)
+	out, err := jsonraw.RemoveMembers([]byte(body), paths)
 	if err != nil {
 		return body
 	}
 	return string(out)
 }
 
-func strip(value pyjson.Value) (changed bool) {
+// errorEchoPaths lists the path of each input and ctx member of every pydantic
+// error under value.
+func errorEchoPaths(value pyjson.Value, at []string, out [][]string) [][]string {
 	switch typed := value.(type) {
 	case *pyjson.Object:
 		_, hasType := typed.Get("type")
 		_, hasLoc := typed.Get("loc")
-		if hasType && hasLoc {
-			for _, key := range []string{"input", "ctx"} {
-				if _, present := typed.Get(key); present {
-					typed.Delete(key)
-					changed = true
-				}
-			}
-		}
 		for _, key := range typed.Keys() {
-			member, _ := typed.Get(key)
-			if strip(member) {
-				changed = true
+			if hasType && hasLoc && (key == "input" || key == "ctx") {
+				out = append(out, append(append([]string{}, at...), key))
 			}
+			member, _ := typed.Get(key)
+			out = errorEchoPaths(member, append(append([]string{}, at...), key), out)
 		}
 	case []pyjson.Value:
-		for _, item := range typed {
-			if strip(item) {
-				changed = true
-			}
+		for index, item := range typed {
+			out = errorEchoPaths(item, append(append([]string{}, at...), strconv.Itoa(index)), out)
 		}
 	}
-	return changed
+	return out
 }
 
 // GenericPython500 reports whether a Python 500 body is FastAPI's or

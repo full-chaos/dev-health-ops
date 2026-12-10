@@ -1,4 +1,4 @@
-package venueoracle
+package jsonraw
 
 import (
 	"encoding/json"

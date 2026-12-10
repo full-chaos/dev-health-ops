@@ -4,10 +4,12 @@ package server
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/jsonraw"
 )
 
 // chaos8169HomeNoDataLedgerTicket names the D4834/D4840 exception. It reads
@@ -88,29 +90,22 @@ func chaos8169HomeValue(t *testing.T, object *pyjson.Object, path string) pyjson
 
 func chaos8169GraphQLHomeBody(t *testing.T, body string) string {
 	t.Helper()
-	envelope := chaos8169HomeObject(t, body)
-	data, ok := envelope.Get("data")
-	if !ok {
-		t.Fatalf("%s GraphQL response data is absent", chaos8169HomeNoDataLedgerTicket)
-	}
-	dataObject, ok := data.(*pyjson.Object)
-	if !ok {
-		t.Fatalf("%s GraphQL response data is %T, want JSON object", chaos8169HomeNoDataLedgerTicket, data)
-	}
-	home, ok := dataObject.Get("home")
+	chaos8169HomeObject(t, body)
+	home, ok := jsonraw.RawSubtree([]byte(body), []string{"data", "home"})
 	if !ok {
 		t.Fatalf("%s GraphQL response data.home is absent", chaos8169HomeNoDataLedgerTicket)
 	}
-	return chaos8169JSONText(t, home)
+	return string(home)
 }
 
-func chaos8169JSONText(t *testing.T, value pyjson.Value) string {
+// chaos8169HomeRaw is the exact bytes of the value at a ledger path (/a/b/0), read from the body as written.
+func chaos8169HomeRaw(t *testing.T, body, path string) string {
 	t.Helper()
-	encoded, err := pyjson.Marshal(value)
-	if err != nil {
-		t.Fatalf("%s ledger: marshal JSON value: %v", chaos8169HomeNoDataLedgerTicket, err)
+	raw, ok := jsonraw.RawSubtree([]byte(body), strings.Split(strings.TrimPrefix(path, "/"), "/"))
+	if !ok {
+		t.Fatalf("%s ledger path %s is absent", chaos8169HomeNoDataLedgerTicket, path)
 	}
-	return string(encoded)
+	return string(raw)
 }
 
 func chaos8169HomeLeafPaths(value pyjson.Value, path string) []string {
@@ -156,8 +151,16 @@ func chaos8169HomeObjectKeys(left, right *pyjson.Object) []string {
 }
 
 // chaos8169HomeDifferenceLeaves reports every differing scalar or unmatched
-// JSON leaf. It does not mutate either body or make their values equal.
-func chaos8169HomeDifferenceLeaves(left pyjson.Value, leftOK bool, right pyjson.Value, rightOK bool, path string) []string {
+// JSON leaf. It does not mutate either body: a leaf is compared by its raw
+// bytes in each body, so an escape form or a float spelling is read as written
+// (equal only by exact decimal value).
+func chaos8169HomeDifferenceLeaves(t *testing.T, pythonBody, goBody string) []string {
+	t.Helper()
+	return chaos8169HomeWalk([]byte(pythonBody), []byte(goBody),
+		chaos8169HomeObject(t, pythonBody), true, chaos8169HomeObject(t, goBody), true, "", nil)
+}
+
+func chaos8169HomeWalk(leftBody, rightBody []byte, left pyjson.Value, leftOK bool, right pyjson.Value, rightOK bool, path string, steps []string) []string {
 	switch {
 	case !leftOK && !rightOK:
 		return nil
@@ -166,6 +169,7 @@ func chaos8169HomeDifferenceLeaves(left pyjson.Value, leftOK bool, right pyjson.
 	case !rightOK:
 		return chaos8169HomeLeafPaths(left, path)
 	}
+	step := func(name string) []string { return append(append([]string{}, steps...), name) }
 
 	leftObject, leftIsObject := left.(*pyjson.Object)
 	rightObject, rightIsObject := right.(*pyjson.Object)
@@ -177,7 +181,7 @@ func chaos8169HomeDifferenceLeaves(left pyjson.Value, leftOK bool, right pyjson.
 		for _, key := range chaos8169HomeObjectKeys(leftObject, rightObject) {
 			leftValue, leftExists := leftObject.Get(key)
 			rightValue, rightExists := rightObject.Get(key)
-			out = append(out, chaos8169HomeDifferenceLeaves(leftValue, leftExists, rightValue, rightExists, path+"/"+key)...)
+			out = append(out, chaos8169HomeWalk(leftBody, rightBody, leftValue, leftExists, rightValue, rightExists, path+"/"+key, step(key))...)
 		}
 		return out
 	}
@@ -202,23 +206,17 @@ func chaos8169HomeDifferenceLeaves(left pyjson.Value, leftOK bool, right pyjson.
 			if rightExists {
 				rightValue = rightList[index]
 			}
-			out = append(out, chaos8169HomeDifferenceLeaves(leftValue, leftExists, rightValue, rightExists, fmt.Sprintf("%s/%d", path, index))...)
+			out = append(out, chaos8169HomeWalk(leftBody, rightBody, leftValue, leftExists, rightValue, rightExists, fmt.Sprintf("%s/%d", path, index), step(strconv.Itoa(index)))...)
 		}
 		return out
 	}
 
-	if !chaos8509SameJSON(chaos8169JSONTextNoFail(left), chaos8169JSONTextNoFail(right)) {
+	leftRaw, leftFound := jsonraw.RawSubtree(leftBody, steps)
+	rightRaw, rightFound := jsonraw.RawSubtree(rightBody, steps)
+	if same, _ := jsonraw.EqualJSONTokens(leftRaw, rightRaw); !leftFound || !rightFound || !same {
 		return []string{path}
 	}
 	return nil
-}
-
-func chaos8169JSONTextNoFail(value pyjson.Value) string {
-	encoded, err := pyjson.Marshal(value)
-	if err != nil {
-		panic(err)
-	}
-	return string(encoded)
 }
 
 func chaos8169HomeStrictRoot(t *testing.T, object *pyjson.Object, root chaos8169HomeNoDataStrictRoot) {
@@ -258,15 +256,15 @@ func assertCHAOS8169HomeNoDataLedger(t *testing.T, key chaos8169HomeNoDataLedger
 	goResponse := chaos8169HomeObject(t, goBody)
 
 	for _, entry := range ledger.Entries {
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); !chaos8509SameJSON(got, entry.Python) {
+		if got := chaos8169HomeRaw(t, pythonBody, entry.Path); !chaos8509SameJSON(got, entry.Python) {
 			t.Errorf("%s ledger Python %s = %s, want %s", chaos8169HomeNoDataLedgerTicket, entry.Path, got, entry.Python)
 		}
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); !chaos8509SameJSON(got, entry.Go) {
+		if got := chaos8169HomeRaw(t, goBody, entry.Path); !chaos8509SameJSON(got, entry.Go) {
 			t.Errorf("%s ledger Go %s = %s, want %s", chaos8169HomeNoDataLedgerTicket, entry.Path, got, entry.Go)
 		}
 	}
 	for _, root := range ledger.StrictRoots {
-		if got, want := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, root.Path)), chaos8169JSONText(t, chaos8169HomeValue(t, python, root.Path)); !chaos8509SameJSON(got, want) {
+		if got, want := chaos8169HomeRaw(t, goBody, root.Path), chaos8169HomeRaw(t, pythonBody, root.Path); !chaos8509SameJSON(got, want) {
 			t.Errorf("%s %s changed outside the ledger: Go %s, Python %s", chaos8169HomeNoDataLedgerTicket, root.Path, got, want)
 		}
 		chaos8169HomeStrictRoot(t, python, root)
@@ -280,7 +278,7 @@ func assertCHAOS8169HomeNoDataLedger(t *testing.T, key chaos8169HomeNoDataLedger
 		wantLeaves += entry.Leaves
 	}
 	counts := make(map[string]int, len(entries))
-	differences := chaos8169HomeDifferenceLeaves(python, true, goResponse, true, "")
+	differences := chaos8169HomeDifferenceLeaves(t, pythonBody, goBody)
 	for _, path := range differences {
 		trimmed := strings.TrimPrefix(path, "/")
 		root := "/"

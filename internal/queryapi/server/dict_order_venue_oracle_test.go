@@ -18,7 +18,6 @@ import (
 	dhclickhouse "github.com/full-chaos/dev-health-go/clickhouse"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/authctx"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/explain"
@@ -47,27 +46,15 @@ type dictOrderCase struct {
 	retired bool
 }
 
-// freshnessObject returns body's "freshness" object as the bytes pyjson
-// writes it, in the body's own key order.
+// freshnessObject returns body's "freshness" object as the exact bytes the
+// body holds, in the body's own key order.
 func freshnessObject(t *testing.T, body string) string {
 	t.Helper()
-	decoded, err := pyjson.Decode([]byte(body))
-	if err != nil {
-		t.Fatalf("decode %s: %v", body, err)
-	}
-	object, ok := decoded.(*pyjson.Object)
+	freshness, ok := venueoracle.RawSubtree([]byte(body), []string{"freshness"})
 	if !ok {
-		t.Fatalf("body is not an object: %s", body)
+		t.Fatalf("body has no freshness object: %s", body)
 	}
-	freshness, ok := object.Get("freshness")
-	if !ok {
-		t.Fatalf("body has no freshness: %s", body)
-	}
-	out, err := pyjson.Marshal(freshness)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out)
+	return string(freshness)
 }
 
 type dictOrderPythonAnswer struct {

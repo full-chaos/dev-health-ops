@@ -8,19 +8,14 @@ import (
 	"strings"
 )
 
-// Go-edge mode.
+// The proof of an edge that is query-api itself.
 //
-// The default mode of this package measures through an edge that has a
-// Python plane behind it: the control document (the registered text plus an
-// inert comment) misses the digest and is answered by Python, and that
-// answer is the reference. Once the product path /graphql is answered by
-// query-api itself there is no Python plane behind the edge, so that mode
-// cannot run at all: the control document is refused by query-api, which
-// serves registered documents only.
-//
-// Go-edge mode is the proof for that edge. It is asked for explicitly
-// (Config.GoEdge), never detected, because the two modes prove different
-// things and a run must say which one it is:
+// The product path /graphql is answered by query-api and nothing else, so
+// there is no Python plane behind the edge and the control document (the
+// registered text plus an inert comment) is refused by query-api, which
+// serves registered documents only. This is the only mode the package
+// has: the Python-reference mode, which compared the candidate with a
+// Python answer, was removed with the Python plane. What a run proves:
 //
 //   - WHAT IT PROVES. The edge is query-api and nothing else: every control
 //     document is refused there, 404 with the UNREGISTERED_DOCUMENT error,
@@ -45,12 +40,11 @@ import (
 // The edge modes a run can be in. The mode is on every outcome, on the
 // summary and in each receipt's provenance, so nobody has to infer it.
 const (
-	EdgeModePython = "python"
-	EdgeModeGo     = "go"
+	EdgeModeGo = "go"
 	// EdgeModeUndetermined is the mode of a run that stopped before a mode
 	// was selected (its flags did not parse). It is a value of its own
-	// because the absence of -go-edge on a command line that was not read
-	// to its end does not say the run was a Python-reference one.
+	// because a command line that was not read to its end says nothing
+	// about the run it would have been.
 	EdgeModeUndetermined = "undetermined"
 )
 
@@ -73,7 +67,7 @@ const (
 	// which plane refused it.
 	RefusalGoEdgeControlPlaneUnidentified = "go_edge_control_plane_unidentified"
 	// Another plane (python) answered the control document: a Python plane
-	// is behind this edge, and the Python-reference mode is the one to run.
+	// is behind this edge.
 	RefusalGoEdgeControlOtherPlane = "go_edge_control_answered_by_another_plane"
 	// The edge answered the control document with a success: something
 	// behind it serves, or forwards, a document query-api does not register.
@@ -117,7 +111,7 @@ func admitGoEdgeControl(control Observation, namedBuild string) Admission {
 			fmt.Sprintf("the control document's answer carried no %s header (status %d): nothing says which plane answered it, so it cannot show the edge is query-api", planeHeader, control.StatusCode))
 	case control.Plane != "go":
 		return refused(RefusalGoEdgeControlOtherPlane,
-			fmt.Sprintf("the control document was answered by plane %q (status %d): another plane is behind this edge. Go-edge mode proves an edge that is query-api alone; run the Python-reference mode against this one", control.Plane, control.StatusCode))
+			fmt.Sprintf("the control document was answered by plane %q (status %d): another plane is behind this edge, and this proof is for an edge that is query-api alone", control.Plane, control.StatusCode))
 	case control.StatusCode >= http.StatusOK && control.StatusCode < http.StatusMultipleChoices:
 		return refused(RefusalGoEdgeControlServed,
 			fmt.Sprintf("the edge answered HTTP %d to the control document: something behind it serves or forwards a document query-api does not register", control.StatusCode))
@@ -152,11 +146,17 @@ func carriesUnregisteredDocumentError(body []byte) bool {
 	return false
 }
 
-// admitGoEdge is Admit for Go-edge mode. in.Baseline is the control leg. The
-// candidate stands alone, so every check a candidate gets in the go-only
-// class applies, plus the two facts nothing else would check in this mode:
-// the serving build on an edge response, and the content type.
-func admitGoEdge(in AdmissionInput) Admission {
+// Admit reports whether this pair of observations may back a proof receipt.
+// in.Baseline is the control leg. The candidate stands alone, so every check
+// a candidate gets in the go-only class applies, plus the two facts nothing
+// else would check: the serving build on an edge response, and the content
+// type.
+//
+// Ordered so the most fundamental failure is named first: a response nobody
+// can attribute to a plane is a worse problem than one whose body is empty,
+// and an operator reading the refusal should see the cause closest to the
+// root.
+func Admit(in AdmissionInput) Admission {
 	// 1. The edge is query-api alone, answering from the named build.
 	if control := admitGoEdgeControl(in.Baseline, in.NamedBuild); !control.Admitted {
 		return control
@@ -201,7 +201,7 @@ func admitGoEdge(in AdmissionInput) Admission {
 		return refused(RefusalErroredResponse,
 			fmt.Sprintf("candidate returned %d GraphQL error(s): an operation that errors is not working on the candidate plane", len(in.CandidateSnap.Errors)))
 	}
-	if root := admitResponseRoot(in, true); !root.Admitted {
+	if root := admitResponseRoot(in); !root.Admitted {
 		return root
 	}
 	// 5. Only an operation whose two-plane record the ledger cites: the
@@ -211,7 +211,7 @@ func admitGoEdge(in AdmissionInput) Admission {
 	if err != nil {
 		return refused(RefusalGoEdgeNotGoServed, err.Error())
 	}
-	return Admission{Admitted: true, EdgeBuildBinding: build.EdgeBuildBinding, GoOnly: true, GoOnlyCitation: citation}
+	return Admission{Admitted: true, EdgeBuildBinding: build.EdgeBuildBinding, GoOnlyCitation: citation}
 }
 
 // graphQLJSONMediaTypes are the media types a GraphQL response is served
@@ -251,7 +251,7 @@ func (r *Runner) verifyGoEdge(ctx context.Context) error {
 	if r.Config.EdgeCredential == nil {
 		return fmt.Errorf("%w: no edge credential", ErrGoEdge)
 	}
-	control, err := r.post(ctx, r.Config.PythonEdgeURL, goEdgeControlProbe, r.Config.EdgeCredential, map[string]any{})
+	control, err := r.post(ctx, r.Config.EdgeURL, goEdgeControlProbe, r.Config.EdgeCredential, map[string]any{})
 	if err != nil {
 		return fmt.Errorf("%w: control probe: %w", ErrGoEdge, err)
 	}

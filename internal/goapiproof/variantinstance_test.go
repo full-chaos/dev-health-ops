@@ -63,8 +63,9 @@ func TestInstanceKey_Form(t *testing.T) {
 	}
 }
 
-// variantRunner builds a Runner over a fake edge whose two legs both answer
-// answer, recording the variables each request carried.
+// variantRunner builds a Runner over a fake query-api edge that answers
+// answer to the measured request and refuses the control document, recording
+// the variables each request carried.
 func variantRunner(t *testing.T, answer string, instanceIDs map[string]string) (*Runner, *[]map[string]any) {
 	t.Helper()
 	var mu sync.Mutex
@@ -79,11 +80,13 @@ func variantRunner(t *testing.T, answer string, instanceIDs map[string]string) (
 		mu.Lock()
 		*sent = append(*sent, parsed.Variables)
 		mu.Unlock()
-		w.Header().Set(buildHeader, "b18e56fa79cfe20ce0f75df148144b832d92be36")
-		if strings.Contains(parsed.Query, "python-plane control") {
-			w.Header().Set(planeHeader, "python")
-		} else {
-			w.Header().Set(planeHeader, "go")
+		w.Header().Set(buildHeader, runTestBuild)
+		w.Header().Set(planeHeader, "go")
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(parsed.Query, baselineComment) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(unregisteredBody))
+			return
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(answer))
@@ -93,16 +96,21 @@ func variantRunner(t *testing.T, answer string, instanceIDs map[string]string) (
 	if err != nil {
 		t.Fatal(err)
 	}
+	ledger, err := DefaultGoServedLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &Runner{
 		Client:    NewLegClient(0),
+		GoServed:  ledger,
 		Documents: map[string]string{"busFactor": "query BusFactor($orgId: String!, $scope: BusFactorScopeInput = null) { busFactor(orgId: $orgId, scope: $scope) { value } }"},
-		Registry: RegistryView{SchemaDigest: "sha256:29d509cd", BuildIdentity: "b18e56fa79cfe20ce0f75df148144b832d92be36",
+		Registry: RegistryView{SchemaDigest: "sha256:29d509cd", BuildIdentity: runTestBuild,
 			DocumentDigest: map[string]string{"busFactor": "06ca28a0"}},
-		Routing:   map[string]RoutingRow{"busFactor": {Mode: "canary", CandidateBuild: "b18e56fa79cfe20ce0f75df148144b832d92be36"}},
+		Routing:   map[string]RoutingRow{"busFactor": {Mode: "canary", CandidateBuild: runTestBuild}},
 		Artifacts: store,
-		Config: Config{OrgID: "70d529e0", Window: DefaultWindow(), PythonEdgeURL: server.URL,
+		Config: Config{OrgID: goEdgeOrg, Window: DefaultWindow(), EdgeURL: server.URL,
 			Auth:            AuthContext{PrincipalKind: "stored_account", Audience: "query-api", KeyID: "local-dev-20260906"},
-			EdgeCredential:  StaticCredential("Authorization", "edge access token", "Bearer edge"),
+			EdgeCredential:  StaticCredential("Authorization", "edge access token", orgToken(goEdgeOrg)).BindOrg(goEdgeOrg),
 			ProofCredential: StaticCredential("Authorization", "envelope", "Bearer envelope"),
 			InstanceIDs:     instanceIDs},
 	}, sent
@@ -164,38 +172,6 @@ func TestVariantWithASuppliedInstanceSendsIt(t *testing.T) {
 	}
 }
 
-// A supplied identifier that yields an empty collection on both legs is
-// refused as vacuous, never recorded as a match.
-func TestVariantWithAnEmptyAnswerOnBothLegsIsRefused(t *testing.T) {
-	runner, _ := variantRunner(t, `{"data":{"busFactor":{"value":0,"repos":[]}}}`, map[string]string{"busFactor.REPO_VALID": "9f5c2e6a-1111-2222-3333-444455556666"})
-	outcomes, _, err := runner.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	o := findVariant(t, outcomes, "REPO_VALID")
-	if o.TerminalState == "match" || o.Executed {
-		t.Fatalf("an empty answer on both legs was recorded as measured: terminal=%s executed=%v", o.TerminalState, o.Executed)
-	}
-	if o.RefusalReason != RefusalVacuousEmptyLegs {
-		t.Fatalf("refusal %q / %q", o.RefusalReason, o.RefusalDetail)
-	}
-}
-
-// A non-empty answer that does not show the supplied scope is refused: both
-// planes returning an org-wide repository list for a one-repository request
-// must never be recorded as a match.
-func TestVariantWhoseAnswerIgnoresTheSuppliedScopeIsRefused(t *testing.T) {
-	runner, _ := variantRunner(t, `{"data":{"busFactor":{"value":1,"repos":[{"repoId":"org-wide"}]}}}`, map[string]string{"busFactor.REPO_VALID": "9f5c2e6a-1111-2222-3333-444455556666"})
-	outcomes, _, err := runner.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	o := findVariant(t, outcomes, "REPO_VALID")
-	if o.Executed || o.RefusalReason != RefusalScopeNotReflected {
-		t.Fatalf("executed=%v refusal=%q", o.Executed, o.RefusalReason)
-	}
-}
-
 func TestScopeEcho_Cells(t *testing.T) {
 	list := func(body string) string { return `{"data":{"securityAlerts":{"edges":` + body + `}}}` }
 	echo := []ScopeEcho{{List: "data.securityAlerts.edges", Fields: []string{"node.repoId"}, Value: "R1"}}
@@ -232,23 +208,6 @@ func TestScopeEcho_Cells(t *testing.T) {
 				t.Fatalf("StructuralRefusal=%q detail=%q", res.StructuralRefusal, res.StructuralDetail)
 			}
 		})
-	}
-}
-
-// An org-wide answer that happens to list only the requested repository
-// still fails to echo the scope: the answer's own scope must name it.
-func TestBusFactorVariantRequiresTheEchoedScope(t *testing.T) {
-	const id = "9f5c2e6a-1111-2222-3333-444455556666"
-	for name, scope := range map[string]string{"null scope repo": `"scope":{"repoId":null}`, "absent scope": `"scope":null`, "other repo": `"scope":{"repoId":"other"}`} {
-		runner, _ := variantRunner(t, `{"data":{"busFactor":{`+scope+`,"value":1,"repos":[{"repoId":"`+id+`"}]}}}`, map[string]string{"busFactor.REPO_VALID": id})
-		outcomes, _, err := runner.Run(context.Background())
-		if err != nil {
-			t.Fatalf("Run: %v", err)
-		}
-		o := findVariant(t, outcomes, "REPO_VALID")
-		if o.Executed || o.RefusalReason != RefusalScopeNotReflected {
-			t.Errorf("%s: executed=%v refusal=%q", name, o.Executed, o.RefusalReason)
-		}
 	}
 }
 
@@ -307,7 +266,7 @@ func TestCompoundingRiskVariants_RequireRowsOrDeclareNoRowLeaf(t *testing.T) {
 			t.Errorf("unclassified compoundingRisk variant %s", v.Name)
 			continue
 		}
-		if len(v.Parity.BaselineDefects) != 0 || len(v.Parity.RequireNonEmpty) != 0 || len(v.Parity.VolatileFields) != 1 {
+		if len(v.Parity.RequireNonEmpty) != 0 || len(v.Parity.VolatileFields) != 1 {
 			t.Errorf("%s: %#v", v.Name, v.Parity)
 		}
 	}
@@ -391,9 +350,6 @@ func TestSecurityAlertsFilterVariantsProveTheFilterTookEffect(t *testing.T) {
 		if _, ok := vs[gone]; ok {
 			t.Errorf("%s is empty by construction under a declared timestamp difference and must not be a variant", gone)
 		}
-	}
-	if len(vs["PAGE_ZERO"].Parity.BaselineDefects) != 0 {
-		t.Error("PAGE_ZERO has no timestamp leaf: a declared timestamp difference would match nothing and refuse it")
 	}
 	sv, ok := vs["STATE_VALID"]
 	if !ok || sv.Instance == nil {

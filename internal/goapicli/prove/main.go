@@ -45,7 +45,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/signal"
 	"sort"
@@ -118,11 +117,8 @@ type flags struct {
 	proofAccessTokenFile string
 	dryRun               bool
 	adminPrincipal       bool
-	// goEdge selects Go-edge mode: -edge-url is query-api's own /graphql,
-	// with no Python plane behind it (goapiproof/goedge.go).
-	goEdge bool
 	// parsed is true once the whole command line was read: only then does
-	// goEdge say which mode the run is in (selectedEdgeMode).
+	// the run have a mode (selectedEdgeMode).
 	parsed      bool
 	timeout     time.Duration
 	window      goapiproof.Window
@@ -179,7 +175,7 @@ func registerFlags() (*flag.FlagSet, *flags) {
 	fs.StringVar(&f.buildInfoURL, "buildinfo-url", "http://localhost:8090/buildinfo", "GET /buildinfo on the DEPLOYED query-api -- the ONLY source of the build identity every receipt names")
 	fs.BoolVar(&f.allowProverBuildSkew, proverBuildSkewFlag[1:], false, "measure even when this binary was not built from the candidate build's commit (or carries no commit at all): its declarations and parity rules are then another commit's, and the report records the skew as prover_build_skew_allowed")
 	fs.StringVar(&f.candidateBuild, "candidate-build", "", "optional CROSS-CHECK: fail if the running build is not this sha. Never the source of the value written (team-lead ruling R51)")
-	fs.StringVar(&f.edgeURL, "edge-url", "http://localhost:8000/graphql", "the real product GraphQL edge; both the canary/primary candidate leg and every baseline leg go through it")
+	fs.StringVar(&f.edgeURL, "edge-url", "http://localhost:8000/graphql", "the product GraphQL edge, query-api's own /graphql; both the canary/primary candidate leg and every control leg go through it")
 	fs.StringVar(&f.proofURL, "proof-url", "", "measurement-only route able to execute a SHADOW-mode operation on the deployed Go build; empty means shadow operations are refused by name rather than skipped")
 	fs.StringVar(&f.documentsPath, "documents", "", "path to `registrydump -file internal/queryapi/server/query_route.go` JSON output (required)")
 	secrets.BindFlag(fs, &f.postgresURI, "postgres-uri", postgresURIEnvVar, "domain Postgres DSN holding go_api_proof_run")
@@ -191,8 +187,8 @@ func registerFlags() (*flag.FlagSet, *flags) {
 	fs.StringVar(&f.audience, "audience", "query-api", "envelope audience, part of the auth-context shape")
 	fs.StringVar(&f.keyID, "key-id", "", "envelope signing key id (kid) -- a public identifier, and the value that silently broke routing three times on 2026-09-07")
 	fs.StringVar(&f.proofAccessTokenFile, proofAccessTokenFileFlag[1:], "", "path to a 0600 file holding a platform admin's user access token (typ at+jwt), read on each use: the credential of /buildinfo and /query/proof (required). Never a token on argv")
-	fs.BoolVar(&f.goEdge, "go-edge", false, "Go-edge mode: -edge-url is query-api's own /graphql with NO Python plane behind it. No Python answer is read: each operation is proven by its candidate alone (PROVEN_GO_ONLY, for an operation the go-served ledger names), and the control document must be refused by query-api (404 UNREGISTERED_DOCUMENT, plane go, the named build). Never detected: without this flag an edge with no Python plane is refused, and with it an edge that has one is refused")
-	fs.BoolVar(&f.dryRun, "dry-run", false, "open NO database and write NO receipts. A dry run takes no document operation to the edge, so every one is refused as not routed: nothing is executed or compared and the run ends with the measured-nothing error (the registry and /buildinfo are still read, and the reference-principal check too unless -go-edge)")
+	fs.Bool("go-edge", true, "accepted and ignored: Go-edge is the only mode. -edge-url is query-api's own /graphql with NO Python plane behind it. No Python answer is read: each operation is proven by its candidate alone (PROVEN_GO_ONLY, for an operation the go-served ledger names), and the control document must be refused by query-api (404 UNREGISTERED_DOCUMENT, plane go, the named build). An edge that has a Python plane behind it is refused")
+	fs.BoolVar(&f.dryRun, "dry-run", false, "open NO database and write NO receipts. A dry run takes no document operation to the edge, so every one is refused as not routed: nothing is executed or compared and the run ends with the measured-nothing error (the registry and /buildinfo are still read)")
 	fs.BoolVar(&f.adminPrincipal, "admin-principal", false, "mint the org-admin proof principal's edge token (mint edge-token -principal admin-proof) for the operations on the closed operator-gated allowlist (internal/goapiproof/principal.go); without it those operations are refused by name, never measured as the read-level principal. Read-only queries only: a document that is not a query is refused")
 	fs.DurationVar(&f.timeout, "timeout", 60*time.Second, "per-request timeout")
 	fs.StringVar(&f.reportPath, "report", "", "write the full JSON report here in addition to stdout")
@@ -366,32 +362,11 @@ func run(args []string) (err error) {
 		return err
 	}
 
-	// The Python app's own answer, with the credential every baseline leg
-	// carries, naming the org it serves that credential: refused unless it
-	// is -org with no impersonation session in force. Every leg is still
-	// checked for the impersonation stamp (admitPlanes).
-	//
-	// Go-edge mode has no Python app to ask. Its principal check is the
-	// credential's own org claim, checked on every value sent (BindOrg
-	// above, required by the run), and the impersonation stamp on every
-	// leg; its pre-run check of the edge is the control probe Run sends.
-	if !f.goEdge {
-		principalCtx, cancelPrincipal := boundedCtx()
-		err = goapiproof.VerifyReferencePrincipal(principalCtx, client, originOf(f.edgeURL), edgeCredential, f.orgID)
-		cancelPrincipal()
-		if err != nil {
-			return err
-		}
-	}
-	if adminEdgeCredential != nil && !f.goEdge {
-		// The widened credential gets the same check before any case: the Python app resolves it to -org, with no impersonation session.
-		adminCtx, cancelAdmin := boundedCtx()
-		err = goapiproof.VerifyReferencePrincipal(adminCtx, client, originOf(f.edgeURL), adminEdgeCredential, f.orgID)
-		cancelAdmin()
-		if err != nil {
-			return err
-		}
-	}
+	// There is no Python app to ask who the caller is. The principal check
+	// is the credential's own org claim, checked on every value sent
+	// (BindOrg above, required by the run), and the impersonation stamp on
+	// every leg; the pre-run check of the edge is the control probe Run
+	// sends.
 
 	documents, err := goapiproof.LoadDocuments(f.documentsPath)
 	if err != nil {
@@ -453,8 +428,7 @@ func run(args []string) (err error) {
 		Config: goapiproof.Config{
 			OrgID:               f.orgID,
 			Window:              f.window,
-			PythonEdgeURL:       f.edgeURL,
-			GoEdge:              f.goEdge,
+			EdgeURL:             f.edgeURL,
 			GoProofURL:          f.proofURL,
 			EdgeCredential:      edgeCredential,
 			AdminEdgeCredential: adminEdgeCredential,
@@ -675,8 +649,8 @@ func emitReport(f flags, registry goapiproof.RegistryView, builds goapiproof.Pro
 	// outlives the terminal it was typed in -- so it is
 	// printed on every successful run rather than only on failure.
 	fmt.Printf("go-api-prove: edge=%s proof_route=%s\n", goapiproof.EndpointLabel(f.edgeURL), labelledProofURL(proofURL))
-	// Which kind of proof every line below is. Printed on every run, in
-	// both modes, so a Go-edge result is never read as a two-plane one.
+	// Which kind of proof every line below is. Printed on every run, so a
+	// Go-edge result is never read as a two-plane one.
 	fmt.Printf("go-api-prove: %s\n", edgeModeLine(summary.EdgeMode))
 	// Report what this run ESTABLISHED, counted from the outcomes, rather
 	// than restating what each route usually provides. Both of
@@ -715,8 +689,7 @@ func emitReport(f flags, registry goapiproof.RegistryView, builds goapiproof.Pro
 	for _, state := range sortedKeys(summary.ByTerminalState) {
 		fmt.Printf("go-api-prove:   terminal_state %s = %d\n", state, summary.ByTerminalState[state])
 	}
-	fmt.Printf("go-api-prove:   proven_under %s = %d\n", goapiproof.ProvenUnderStochasticLeafClass, summary.ProvenUnderStochasticLeafClass)
-	fmt.Printf("go-api-prove:   %s = %d%s\n", goapiproof.VerdictGoOnly, summary.ProvenGoOnly, goEdgeCountNote(summary.EdgeMode))
+	fmt.Printf("go-api-prove:   %s = %d (go-edge mode)\n", goapiproof.VerdictGoOnly, summary.ProvenGoOnly)
 	for _, reason := range sortedKeys(summary.ByRefusalReason) {
 		fmt.Printf("go-api-prove:   refused %s = %d\n", reason, summary.ByRefusalReason[reason])
 	}
@@ -857,15 +830,13 @@ func validateEndpointFlags(f flags) error {
 
 // selectedEdgeMode is the mode the command line selected. A command line
 // that did not parse selected none: flag parsing stops at the first error, so
-// a -go-edge after that point was never read.
+// the rest of it was never read.
 func selectedEdgeMode(f flags) string {
 	switch {
 	case !f.parsed:
 		return goapiproof.EdgeModeUndetermined
-	case f.goEdge:
-		return goapiproof.EdgeModeGo
 	default:
-		return goapiproof.EdgeModePython
+		return goapiproof.EdgeModeGo
 	}
 }
 
@@ -888,30 +859,9 @@ func edgeModeLine(mode string) string {
 	switch mode {
 	case goapiproof.EdgeModeGo:
 		return "edge_mode=go (Go-edge: the edge is query-api with no Python plane behind it; every proof is the candidate alone, NOT a two-plane comparison)"
-	case goapiproof.EdgeModePython:
-		return "edge_mode=python (Python-reference: the control document is answered by the Python plane)"
 	default:
 		return "edge_mode=undetermined (no mode was selected: the command line did not parse, and nothing was measured)"
 	}
-}
-
-// goEdgeCountNote marks the go-only count of a Go-edge run.
-func goEdgeCountNote(mode string) string {
-	if mode == goapiproof.EdgeModeGo {
-		return " (go-edge mode)"
-	}
-	return ""
-}
-
-// originOf is raw's scheme and host: the Python app serves its own
-// ReferencePrincipalPath beside the GraphQL route -edge-url names.
-// validateEndpointFlags has already refused a URL it cannot account for.
-func originOf(raw string) string {
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return raw
-	}
-	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host}).String()
 }
 
 // executedOutcomeLine is the terminal line for one executed measurement. It
@@ -922,13 +872,9 @@ func executedOutcomeLine(outcome goapiproof.Outcome) string {
 	switch outcome.ProvenUnder {
 	case "":
 	case goapiproof.ProvenUnderGoOnly:
-		// Never printed as a two-plane word: no baseline answered.
-		verdict = goapiproof.VerdictGoOnly + " (no two-plane baseline)"
-		if outcome.EdgeMode == goapiproof.EdgeModeGo {
-			// And never as the Python-reference mode's word either: here
-			// no Python plane was asked at all.
-			verdict = goapiproof.VerdictGoOnly + " (go-edge mode: the candidate alone, the edge is query-api, no Python answer was read)"
-		}
+		// Never printed as a two-plane word: no Python plane was asked at
+		// all.
+		verdict = goapiproof.VerdictGoOnly + " (go-edge mode: the candidate alone, the edge is query-api, no Python answer was read)"
 	case goapiproof.ProvenUnderGoOnlyUnproven:
 		// The ledger names no two-plane match for this operation.
 		verdict = goapiproof.VerdictGoOnlyUnproven + " (named limit, no two-plane match)"

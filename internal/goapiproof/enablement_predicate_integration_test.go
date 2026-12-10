@@ -1055,53 +1055,6 @@ func TestTheGeneratedLiteralRoundTripsThroughPostgres(t *testing.T) {
 	}
 }
 
-// End to end through the real writer and the real reader:
-// a Go build returning NO hotspots rows wrote a receipt `enable --mode
-// primary` admitted. Here the same Runner writes the receipt with WriteAtomic
-// and the production predicate is asked, in both modes, for EVERY cell of the
-// comparator table (hotspotsCitationCells): a leaf difference -- a value, a
-// null, another scalar type -- proves; a structural one never does. The
-// leaf cells are the control: without them the refusals could come from a
-// predicate that proves nothing.
-func TestAShapeDifferenceUnderACitationNeverBecomesProof(t *testing.T) {
-	ctx := context.Background()
-	pool := startRegistryPostgres(t)
-	python, cells := hotspotsCitationCells()
-	build := "b18e56fa79cfe20ce0f75df148144b832d92be36"
-	for _, cell := range cells {
-		proves := cell.outside == 0
-		if _, err := pool.Exec(ctx, `TRUNCATE go_api_proof_run, go_api_candidate_build`); err != nil {
-			t.Fatalf("truncate: %v", err)
-		}
-		edge := &fakeEdge{goBody: cell.candidate, pythonBody: python, goBuild: build}
-		runner := newRunner(t, edge, "primary")
-		runner.Documents = map[string]string{"hotspots": "query Hotspots { hotspots { rows { filePath } } }"}
-		runner.Registry = RegistryView{SchemaDigest: "sha256:29d509cd", BuildIdentity: build, DocumentDigest: map[string]string{"hotspots": "6ccfcc78"}}
-		runner.Routing = map[string]RoutingRow{"hotspots": {Mode: "primary", CandidateBuild: build}}
-		if _, _, err := runner.Run(ctx); err != nil {
-			t.Fatalf("%s: Run: %v", cell.name, err)
-		}
-		receipts, err := runner.ReceiptsFor(time.Now().UTC())
-		if err != nil || len(receipts) != 1 {
-			t.Fatalf("%s: ReceiptsFor: %d, %v", cell.name, len(receipts), err)
-		}
-		if _, err := WriteAtomic(ctx, pool, receipts[0]); err != nil {
-			t.Fatalf("%s: WriteAtomic: %v", cell.name, err)
-		}
-		for _, mode := range []string{TargetModeCanary, TargetModePrimary} {
-			found, err := OperationsWithEnablementProof(ctx, pool, "sha256:29d509cd", build, mode, map[string]string{"hotspots": "6ccfcc78"})
-			if err != nil {
-				t.Fatalf("%s: read: %v", cell.name, err)
-			}
-			if receipts[0].DifferencesOutsideBaselineDefect != cell.outside || found["hotspots"] != proves {
-				t.Fatalf("%s mode=%s: the written receipt (outside=%d, cited=%v) proves=%v, want outside=%d proves=%v",
-					cell.name, mode, receipts[0].DifferencesOutsideBaselineDefect, receipts[0].BaselineDefects, found["hotspots"], cell.outside, proves)
-			}
-			t.Logf("cell %-60s mode=%-7s written receipt outside=%-2d -> proves=%v", cell.name, mode, receipts[0].DifferencesOutsideBaselineDefect, found["hotspots"])
-		}
-	}
-}
-
 // The cross-form cases the matrix test skips, pinned on their own. The matrix
 // cannot know an operation's kind, so it judges a receipt by its own stage: a
 // write_executed receipt satisfies its clause exactly when the write form of

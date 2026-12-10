@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -48,78 +48,29 @@ func TestValidateEndpointFlags_RefusesAComponentThatWouldChangeTheRequest(t *tes
 	}
 }
 
-func TestOriginOfKeepsOnlySchemeAndHost(t *testing.T) {
-	for raw, want := range map[string]string{
-		"http://api:8000/graphql":        "http://api:8000",
-		"https://api.internal/x/graphql": "https://api.internal",
-		"http://api:8000":                "http://api:8000",
-	} {
-		if got := originOf(raw); got != want {
-			t.Errorf("originOf(%q) = %q, want %q", raw, got, want)
-		}
-	}
-}
-
-// TestRunRefusesABaselinePrincipalThatIsNotTheNamedOrg drives run() to
-// its reference-principal check and pins, per cell, that the run stops
-// there -- no GraphQL request reaches the edge -- when a credential names
-// another org, or the Python app answers for another org or under an
-// impersonation session.
-func TestRunRefusesABaselinePrincipalThatIsNotTheNamedOrg(t *testing.T) {
+// TestRunRefusesACredentialThatIsNotTheNamedOrg drives run() to its
+// credential check and pins, per cell, that the run stops there -- no
+// GraphQL request reaches the edge -- when a credential names another org.
+func TestRunRefusesACredentialThatIsNotTheNamedOrg(t *testing.T) {
 	const org = "70d529e0"
-	const buildSHA = "b18e56fa79cfe20ce0f75df148144b832d92be36"
-	withProverCommit(t, buildSHA)
-	registry := httptest.NewServer(writeStaticJSONHandler(`{"schema_digest":"sha256:e2e","operations":[{"operation":"featureFlags","document_digest":"sha256:x"}]}`))
-	t.Cleanup(registry.Close)
-	buildinfo := httptest.NewServer(writeStaticJSONHandler(`{"commit":"` + buildSHA + `","modified":false}`))
-	t.Cleanup(buildinfo.Close)
-
-	cells := []struct {
+	for _, cell := range []struct {
 		name              string
 		edgeOrg, proofOrg string
-		meOrg             string
-		meImpersonating   bool
-		want              error
 	}{
-		{"edge credential names another org", "other", org, org, false, goapiproof.ErrCredentialNamesAnotherOrg},
-		{"proof credential names another org", org, "other", org, false, goapiproof.ErrCredentialNamesAnotherOrg},
-		{"python resolves the credential to another org", org, org, "other", false, goapiproof.ErrReferencePrincipal},
-		{"python answers under an impersonation session", org, org, org, true, goapiproof.ErrReferencePrincipal},
-	}
-	for _, cell := range cells {
-		var graphqlHits, meHits atomic.Int32
-		edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == goapiproof.ReferencePrincipalPath {
-				meHits.Add(1)
-				w.Header().Set("Server", goapiproof.ReferencePlaneServer)
-				if cell.meImpersonating {
-					w.Header().Set("x-impersonating", "true")
-				}
-				_, _ = w.Write([]byte(`{"org_id":"` + cell.meOrg + `"}`))
-				return
-			}
+		{"edge credential names another org", "other", org},
+		{"proof credential names another org", org, "other"},
+	} {
+		var graphqlHits atomic.Int32
+		args, _ := exitFixture(t, func(w http.ResponseWriter) {
 			graphqlHits.Add(1)
 			w.WriteHeader(http.StatusOK)
-		}))
-		withOrgMinter(t, cell.edgeOrg, cell.proofOrg)
-		err := runCLI(t, []string{
-			"-registry-url=" + registry.URL + "/registry",
-			"-buildinfo-url=" + buildinfo.URL + "/buildinfo",
-			"-edge-url=" + edge.URL + "/graphql",
-			"-documents=/nonexistent/documents.json",
-			"-org=" + org,
-			"-artifact-dir=" + t.TempDir(),
-			"-recorded-by=harness",
-			"-review-evidence=e2e harness",
-			"-dry-run",
-			"-timeout=5s",
 		})
-		edge.Close()
-		if !errors.Is(err, cell.want) {
-			t.Errorf("%s: run() err = %v, want %v", cell.name, err, cell.want)
-		}
-		if err != nil && strings.Contains(err.Error(), "documents.json") {
-			t.Errorf("%s: the run got past the principal check to the documents: %v", cell.name, err)
+		// exitFixture's own withOrgMinter named both credentials for its own
+		// org; override them after it, so runCLI sees the mismatch.
+		withOrgMinter(t, cell.edgeOrg, cell.proofOrg)
+		err := runCLI(t, append(args, "-dry-run"))
+		if !errors.Is(err, goapiproof.ErrCredentialNamesAnotherOrg) {
+			t.Errorf("%s: run() err = %v, want %v", cell.name, err, goapiproof.ErrCredentialNamesAnotherOrg)
 		}
 		if graphqlHits.Load() != 0 {
 			t.Errorf("%s: %d GraphQL request(s) reached the edge", cell.name, graphqlHits.Load())
@@ -129,9 +80,10 @@ func TestRunRefusesABaselinePrincipalThatIsNotTheNamedOrg(t *testing.T) {
 
 // exitFixture is a one-operation deployment: a registry naming every
 // known operation (only featureFlags with a matching document), a
-// /buildinfo, and an edge that answers the principal check and the
-// featureFlags legs through onGraphQL.
-func exitFixture(t *testing.T, onGraphQL func(w http.ResponseWriter, baseline bool)) (args []string, reportPath string) {
+// /buildinfo, and an edge that is query-api answering alone: the control
+// document is refused, and the featureFlags candidate is answered through
+// onGraphQL.
+func exitFixture(t *testing.T, onGraphQL func(w http.ResponseWriter)) (args []string, reportPath string) {
 	t.Helper()
 	const buildSHA = "b18e56fa79cfe20ce0f75df148144b832d92be36"
 	withProverCommit(t, buildSHA)
@@ -159,20 +111,20 @@ func exitFixture(t *testing.T, onGraphQL func(w http.ResponseWriter, baseline bo
 	buildinfo := httptest.NewServer(writeStaticJSONHandler(`{"commit":"` + buildSHA + `","modified":false}`))
 	t.Cleanup(buildinfo.Close)
 	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == goapiproof.ReferencePrincipalPath {
-			w.Header().Set("Server", goapiproof.ReferencePlaneServer)
-			_, _ = w.Write([]byte(`{"org_id":"` + org + `"}`))
+		raw, _ := io.ReadAll(r.Body)
+		var parsed struct {
+			Query string `json:"query"`
+		}
+		_ = json.Unmarshal(raw, &parsed)
+		w.Header().Set("x-dev-health-build", buildSHA)
+		w.Header().Set("x-dev-health-plane", "go")
+		w.Header().Set("Content-Type", "application/json")
+		if parsed.Query != doc {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"errors":[{"message":"This GraphQL document is not registered.","extensions":{"code":%q}}],"data":null}`, goapiproof.UnregisteredDocumentCode)
 			return
 		}
-		raw, _ := io.ReadAll(r.Body)
-		baseline := strings.Contains(string(raw), "python-plane control")
-		w.Header().Set("x-dev-health-build", buildSHA)
-		if baseline {
-			w.Header().Set("x-dev-health-plane", "python")
-		} else {
-			w.Header().Set("x-dev-health-plane", "go")
-		}
-		onGraphQL(w, baseline)
+		onGraphQL(w)
 	}))
 	t.Cleanup(edge.Close)
 	docs, _ := json.Marshal([]map[string]string{{"operation": "featureFlags", "document": doc}})
@@ -211,7 +163,7 @@ func readGraphQLReport(t *testing.T, path string) report {
 	// Every report this package's tests read goes through here, so a
 	// report written with no mode, on any exit, fails the test that read it.
 	switch r.Summary.EdgeMode {
-	case goapiproof.EdgeModeGo, goapiproof.EdgeModePython, goapiproof.EdgeModeUndetermined:
+	case goapiproof.EdgeModeGo, goapiproof.EdgeModeUndetermined:
 	default:
 		t.Fatalf("the report names no edge mode (summary.edge_mode = %q, exit_cause = %q): every exit must say which proof it is a report of\n%s", r.Summary.EdgeMode, r.ExitCause, raw)
 	}
@@ -232,8 +184,8 @@ func readModeReport(t *testing.T, path, mode string) report {
 // way run() can end, from the code: flags refused, a refusal before
 // anything is measured, a completed run, a run whose measurement ends in
 // a run error, and a SIGTERM delivered mid-run. Every row writes -report
-// with its exit_cause and with the mode the command line selected (none of
-// these rows passes -go-edge, and each command line parses: python).
+// with its exit_cause and with the mode the command line selected (each
+// command line parses: go).
 func TestEveryGraphQLExitPathWritesTheReportWithItsCause(t *testing.T) {
 	t.Run("flags refused", func(t *testing.T) {
 		reportPath := filepath.Join(t.TempDir(), "report.json")
@@ -241,12 +193,12 @@ func TestEveryGraphQLExitPathWritesTheReportWithItsCause(t *testing.T) {
 		if err == nil {
 			t.Fatal("want a flag refusal")
 		}
-		if r := readModeReport(t, reportPath, goapiproof.EdgeModePython); r.ExitCause != exitRefusedBeforeMeasuring || r.ExitDetail == "" {
+		if r := readModeReport(t, reportPath, goapiproof.EdgeModeGo); r.ExitCause != exitRefusedBeforeMeasuring || r.ExitDetail == "" {
 			t.Fatalf("report = %+v", r)
 		}
 	})
 	t.Run("refused before anything is measured", func(t *testing.T) {
-		args, reportPath := exitFixture(t, func(w http.ResponseWriter, _ bool) { t.Error("a GraphQL request was sent") })
+		args, reportPath := exitFixture(t, func(w http.ResponseWriter) { t.Error("a GraphQL request was sent") })
 		// exitFixture's own withOrgMinter named both credentials for its
 		// own org (the same "70d529e0" literal exitFixture itself uses);
 		// override the edge one to a mismatched org here, after
@@ -255,36 +207,38 @@ func TestEveryGraphQLExitPathWritesTheReportWithItsCause(t *testing.T) {
 		if err := runCLI(t, args); !errors.Is(err, goapiproof.ErrCredentialNamesAnotherOrg) {
 			t.Fatalf("err = %v", err)
 		}
-		if r := readModeReport(t, reportPath, goapiproof.EdgeModePython); r.ExitCause != exitRefusedBeforeMeasuring || len(r.Outcomes) != 0 {
+		// The credential is checked by the run's pre-run control probe: the
+		// run ends there with its error, and nothing was measured.
+		if r := readModeReport(t, reportPath, goapiproof.EdgeModeGo); r.ExitCause != exitCompletedWithRunError || len(r.Outcomes) != 0 {
 			t.Fatalf("report = %+v", r)
 		}
 	})
 	t.Run("completed", func(t *testing.T) {
-		args, reportPath := exitFixture(t, func(w http.ResponseWriter, _ bool) { _, _ = w.Write([]byte(`{"data":{"featureFlags":[{"key":"a"}]}}`)) })
+		args, reportPath := exitFixture(t, func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"data":{"featureFlags":[{"key":"a"}]}}`)) })
 		var err error
 		captureStdout(t, func() { err = runCLI(t, args) })
 		if err != nil {
 			t.Fatalf("run: %v", err)
 		}
-		if r := readModeReport(t, reportPath, goapiproof.EdgeModePython); r.ExitCause != exitCompleted || r.Summary.Executed != 1 {
+		if r := readModeReport(t, reportPath, goapiproof.EdgeModeGo); r.ExitCause != exitCompleted || r.Summary.Executed != 1 {
 			t.Fatalf("report exit_cause=%q executed=%d", r.ExitCause, r.Summary.Executed)
 		}
 	})
 	t.Run("measured, then a run error", func(t *testing.T) {
-		args, reportPath := exitFixture(t, func(w http.ResponseWriter, _ bool) { w.WriteHeader(http.StatusBadGateway) })
+		args, reportPath := exitFixture(t, func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) })
 		var err error
 		captureStdout(t, func() { err = runCLI(t, args) })
 		if err == nil {
 			t.Fatal("want the run error: nothing was executed")
 		}
-		r := readModeReport(t, reportPath, goapiproof.EdgeModePython)
+		r := readModeReport(t, reportPath, goapiproof.EdgeModeGo)
 		if r.ExitCause != exitCompletedWithRunError || r.ExitDetail == "" || len(r.Outcomes) == 0 {
 			t.Fatalf("report exit_cause=%q detail=%q outcomes=%d", r.ExitCause, r.ExitDetail, len(r.Outcomes))
 		}
 	})
 	t.Run("SIGTERM mid-run", func(t *testing.T) {
 		var sent atomic.Bool
-		args, reportPath := exitFixture(t, func(w http.ResponseWriter, _ bool) {
+		args, reportPath := exitFixture(t, func(w http.ResponseWriter) {
 			if sent.CompareAndSwap(false, true) {
 				_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 				time.Sleep(200 * time.Millisecond)
@@ -296,7 +250,7 @@ func TestEveryGraphQLExitPathWritesTheReportWithItsCause(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want the run stopped by the signal", err)
 		}
-		if r := readModeReport(t, reportPath, goapiproof.EdgeModePython); r.ExitCause != exitStoppedBySignal || len(r.Outcomes) == 0 {
+		if r := readModeReport(t, reportPath, goapiproof.EdgeModeGo); r.ExitCause != exitStoppedBySignal || len(r.Outcomes) == 0 {
 			t.Fatalf("report exit_cause=%q outcomes=%d", r.ExitCause, len(r.Outcomes))
 		}
 	})

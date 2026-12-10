@@ -51,7 +51,7 @@ func TestProverGoEdgeModeProvesTheRealGraphQLEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := ecMintEdgeToken(t, ecEdgeClaims{sub: ecUser.String(), orgID: ecOrg.String(), tokenVersion: 5})
-	newRunner := func(goEdge bool) *goapiproof.Runner {
+	runner := func() *goapiproof.Runner {
 		return &goapiproof.Runner{
 			Client:    goapiproof.NewLegClient(0),
 			GoServed:  ledger,
@@ -66,8 +66,7 @@ func TestProverGoEdgeModeProvesTheRealGraphQLEdge(t *testing.T) {
 			Config: goapiproof.Config{
 				OrgID:           ecOrg.String(),
 				Window:          goapiproof.DefaultWindow(),
-				PythonEdgeURL:   edge.URL + "/graphql",
-				GoEdge:          goEdge,
+				EdgeURL:         edge.URL + "/graphql",
 				Auth:            goapiproof.AuthContext{PrincipalKind: "stored_account", Audience: "query-api", KeyID: "test"},
 				EdgeCredential:  goapiproof.StaticCredential("Authorization", "edge access token", "Bearer "+token).BindOrg(ecOrg.String()),
 				ProofCredential: goapiproof.StaticCredential("Authorization", "envelope", "Bearer envelope"),
@@ -75,7 +74,7 @@ func TestProverGoEdgeModeProvesTheRealGraphQLEdge(t *testing.T) {
 		}
 	}
 
-	outcomes, summary, err := newRunner(true).Run(context.Background())
+	outcomes, summary, err := runner().Run(context.Background())
 	if err != nil {
 		t.Fatalf("Go-edge run against the real /graphql: %v", err)
 	}
@@ -84,12 +83,5 @@ func TestProverGoEdgeModeProvesTheRealGraphQLEdge(t *testing.T) {
 	}
 	if control := outcomes[0].Baseline; control == nil || control.StatusCode != http.StatusNotFound || control.Plane != "go" || control.Build != build {
 		t.Fatalf("control leg %+v, want the real gate's 404 from plane go, build %s", control, build)
-	}
-
-	// The same real edge in the Python-reference mode is refused: its
-	// control document is not answered by a Python plane.
-	outcomes, _, _ = newRunner(false).Run(context.Background())
-	if len(outcomes) != 1 || outcomes[0].Executed || outcomes[0].RefusalReason != goapiproof.RefusalWrongPlane {
-		t.Fatalf("python-reference mode against the real /graphql: %+v, want refused %s", outcomes, goapiproof.RefusalWrongPlane)
 	}
 }

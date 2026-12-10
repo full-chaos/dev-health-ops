@@ -539,7 +539,7 @@ func TestNoMatchReceiptSurvivesABuildThatMovedMidRun(t *testing.T) {
 	}
 }
 
-// The control: with a stable build the same outcome DOES produce a match
+// The control: with a stable build the same outcome DOES produce a go-only
 // receipt that satisfies the predicate. Without this, the test above would
 // pass on an instrument that never writes anything at all.
 func TestAStableBuildStillProducesAnEnablingReceipt(t *testing.T) {
@@ -570,9 +570,10 @@ func TestAStableBuildStillProducesAnEnablingReceipt(t *testing.T) {
 // run that refused everything writes nothing, because there is no
 // measurement whose result is being withheld.
 func TestRefusalReceiptsCoverOnlyMeasuredOperations(t *testing.T) {
-	// A run whose only operation was REFUSED: the fake edge answers with
-	// no plane header, so admission refuses and nothing is measured.
-	edge := &fakeEdge{goBody: `{"data":{"featureFlags":[]}}`, pythonBody: `{"data":{"featureFlags":[]}}`, goPlane: "python"}
+	// A run whose only operation was REFUSED: the fake edge serves the
+	// candidate from another plane, so admission refuses and nothing is
+	// measured.
+	edge := &fakeEdge{goBody: `{"data":{"featureFlags":[]}}`, goPlane: "python", controlBuild: testCandidateBuild}
 	runner := newRunner(t, edge, "canary")
 	runner.Registry.SchemaDigest = testSchemaDigest
 	runner.Registry.BuildIdentity = testCandidateBuild
@@ -603,7 +604,7 @@ func TestRefusalReceiptsCoverOnlyMeasuredOperations(t *testing.T) {
 func measuredRunner(t *testing.T) *Runner {
 	t.Helper()
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	edge := &fakeEdge{goBody: body, pythonBody: body}
+	edge := &fakeEdge{goBody: body}
 	runner := newRunner(t, edge, "canary")
 	// The registry identity these tests write against.
 	runner.Registry.SchemaDigest = testSchemaDigest
@@ -612,9 +613,9 @@ func measuredRunner(t *testing.T) *Runner {
 	runner.Routing = map[string]RoutingRow{"featureFlags": {Mode: "canary", CandidateBuild: testCandidateBuild}}
 	runner.Config.RecordedBy = "test"
 	runner.Config.ReviewEvidence = "why"
-	// A bound measurement, so the run terminates `match` rather than
-	// being downgraded for an absent build binding.
-	edge.goBuild = testCandidateBuild
+	// The edge stamps the registry's build on every answer, the control
+	// refusal included.
+	edge.controlBuild = testCandidateBuild
 
 	if _, _, err := runner.Run(context.Background()); err != nil {
 		t.Fatalf("measuredRunner: Run: %v", err)

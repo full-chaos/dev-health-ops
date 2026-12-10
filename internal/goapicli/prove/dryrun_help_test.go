@@ -24,7 +24,7 @@ import (
 // not claim execution or comparison.
 func TestDryRunHelpTextAgreesWithWhatTheRunDoes(t *testing.T) {
 	var graphqlHits atomic.Int32
-	args, reportPath := exitFixture(t, func(w http.ResponseWriter, _ bool) {
+	args, reportPath := exitFixture(t, func(w http.ResponseWriter) {
 		graphqlHits.Add(1)
 		w.WriteHeader(http.StatusOK)
 	})
@@ -84,7 +84,7 @@ func TestDryRunHelpTextAgreesWithWhatTheRunDoes(t *testing.T) {
 		t.Fatal("no -dry-run flag")
 	}
 	usage := strings.ToLower(flag.Usage)
-	for _, fact := range []string{"no database", "no receipts", "refused", "nothing is executed or compared", "measured-nothing error", "unless -go-edge"} {
+	for _, fact := range []string{"no database", "no receipts", "refused", "nothing is executed or compared", "measured-nothing error"} {
 		if !strings.Contains(usage, fact) {
 			t.Errorf("the -dry-run help text does not say %q, which is what the run does: %q", fact, flag.Usage)
 		}
@@ -103,7 +103,7 @@ func TestDryRunHelpTextAgreesWithWhatTheRunDoes(t *testing.T) {
 // the dry run is not a refusal run. The class proof sends its request to -proof-url and the reference to the edge,
 // reports what it measured, opens no database and writes no receipt.
 // dryRunCounters counts what a dry run sends to each fake server.
-type dryRunCounters struct{ registry, buildinfo, principal, posts, otherGets atomic.Int32 }
+type dryRunCounters struct{ registry, buildinfo, posts, otherGets atomic.Int32 }
 
 const hotspotsDocument = "query Hotspots { hotspots { rows { filePath repoId churnCommits30d blameConcentration riskScore } } }"
 
@@ -141,10 +141,6 @@ func dryRunFixture(t *testing.T) (args []string, counters *dryRunCounters) {
 	t.Cleanup(buildinfo.Close)
 	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == goapiproof.ReferencePrincipalPath:
-			counters.principal.Add(1)
-			w.Header().Set("Server", goapiproof.ReferencePlaneServer)
-			_, _ = w.Write([]byte(`{"org_id":"70d529e0"}`))
 		case r.Method == http.MethodPost:
 			counters.posts.Add(1)
 			_, _ = io.Copy(io.Discard, r.Body)
@@ -180,17 +176,13 @@ func dryRunFixture(t *testing.T) (args []string, counters *dryRunCounters) {
 	}, counters
 }
 
-// TestDryRunWithDocRouteIsRefusedBeforeAnyRequest pins "(-mcp-reference doc-route refuses a dry run)".
-// TestDryRunWithGoEdgeReadsNoReferencePrincipalAndPostsTheControlDocument pins "the reference-principal check too unless
-// -go-edge": in Go-edge mode there is no Python plane to ask, and the edge still gets the control document.
-func TestDryRunWithGoEdgeReadsNoReferencePrincipalAndPostsTheControlDocument(t *testing.T) {
+// TestDryRunPostsOnlyTheControlDocument pins that there is no Python plane to ask: the dry run reads the registry and
+// /buildinfo, and the edge gets the control document and nothing else.
+func TestDryRunPostsOnlyTheControlDocument(t *testing.T) {
 	args, counters := dryRunFixture(t)
-	_ = runCLI(t, append(args, "-go-edge"))
-	if counters.principal.Load() != 0 {
-		t.Fatalf("a -go-edge dry run read the reference principal %d time(s): the help text says it does not", counters.principal.Load())
-	}
-	if counters.posts.Load() != 1 {
-		t.Fatalf("a -go-edge dry run POSTed %d request(s) to the edge, want exactly the control document", counters.posts.Load())
+	_ = runCLI(t, args)
+	if counters.posts.Load() != 1 || counters.otherGets.Load() != 0 {
+		t.Fatalf("a dry run POSTed %d request(s) and sent %d other request(s) to the edge, want exactly the control document", counters.posts.Load(), counters.otherGets.Load())
 	}
 	if counters.registry.Load() == 0 || counters.buildinfo.Load() == 0 {
 		t.Fatalf("a dry run read the registry %d and /buildinfo %d time(s): the help text says it reads both", counters.registry.Load(), counters.buildinfo.Load())

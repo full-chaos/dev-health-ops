@@ -364,9 +364,8 @@ func countNonNullLeaves(value any) int {
 }
 
 // vacuousEmptyLegs reports whether baseline and candidate both carry ZERO
-// non-null leaves under a Parity that declares a BaselineDefect or an
-// OrderInsensitiveLists entry -- CHAOS-5661 rule 2, scoped to the case
-// that rule exists for.
+// non-null leaves under a Parity that declares an OrderInsensitiveLists
+// entry -- CHAOS-5661 rule 2, scoped to the case that rule exists for.
 //
 // It is deliberately NOT "any two empty legs refuse": admission.go is
 // explicit that an empty list is a legitimate result ("this org has no
@@ -382,14 +381,12 @@ func countNonNullLeaves(value any) int {
 // RootNullable -- "a null result is a TOLERATED empty" (operations.go) --
 // so both legs resolving to null, and therefore to zero leaves, is a
 // LEGITIMATE match for those two, not evidence of nothing having been
-// compared. Scoping to BaselineDefects/OrderInsensitiveLists targets
-// exactly the case that needs a NEW reason: their own "matched nothing"
-// guards (StaleBaselineDefects / UnusedOrderInsensitiveLists) already
-// fire on a vacuous comparison, and read as "the citation is stale, go
-// delete the ticket reference" -- the SAME misleading text CHAOS-5661
-// rule 3 exists to stop for the overlap case, since the real story is
-// "there was nothing here to test the citation against" (workGraphEdges's
-// own history, operations.go, names this exact principle one level up).
+// compared. Scoping to OrderInsensitiveLists targets exactly the case that
+// needs a NEW reason: its own "matched nothing" guard
+// (UnusedOrderInsensitiveLists) already fires on a vacuous comparison, and
+// reads as "the declaration is stale, go delete it" -- the SAME misleading
+// text CHAOS-5661 rule 3 exists to stop for the overlap case, since the real
+// story is "there was nothing here to test the declaration against".
 // FloatTierB/VolatileFields have their OWN accurately-worded "matched
 // nothing" refusals (UnusedTierB/UnusedExclusions) already, so leaving
 // them out of this gate loses no coverage.
@@ -401,7 +398,7 @@ func countNonNullLeaves(value any) int {
 // "nothing to compare" while they are in fact a difference between the
 // planes; those legs go on to the comparison below, which reports it.
 func vacuousEmptyLegs(baseline, candidate any, opts Options) bool {
-	if len(opts.BaselineDefects) == 0 && len(opts.OrderInsensitiveLists) == 0 {
+	if len(opts.OrderInsensitiveLists) == 0 {
 		return false
 	}
 	return countNonNullLeaves(baseline) == 0 && countNonNullLeaves(candidate) == 0 && reflect.DeepEqual(baseline, candidate)

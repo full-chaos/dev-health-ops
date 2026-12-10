@@ -11,12 +11,13 @@ import (
 	"time"
 )
 
-// cEdge answers both legs with full control over status, body and headers.
+// cEdge answers the candidate leg with full control over status, body and
+// build header; the control leg is always query-api's correct refusal.
 type cEdge struct {
-	candidateBody, baselineBody     string
-	candidateStatus, baselineStatus int
-	candidateBuild                  string
-	stampBuild                      bool
+	candidateBody   string
+	candidateStatus int
+	candidateBuild  string
+	stampBuild      bool
 }
 
 func (e *cEdge) run(t *testing.T, mode string, viaProofRoute bool) []Outcome {
@@ -27,21 +28,15 @@ func (e *cEdge) run(t *testing.T, mode string, viaProofRoute bool) []Outcome {
 			Query string `json:"query"`
 		}
 		_ = json.Unmarshal(raw, &parsed)
-		isBaseline := strings.Contains(parsed.Query, "python-plane control")
-
-		if isBaseline {
-			w.Header().Set(planeHeader, "python")
-			w.Header().Set("Content-Type", "application/json")
-			status := e.baselineStatus
-			if status == 0 {
-				status = http.StatusOK
-			}
-			w.WriteHeader(status)
-			_, _ = w.Write([]byte(e.baselineBody))
-			return
-		}
 		w.Header().Set(planeHeader, "go")
 		w.Header().Set("Content-Type", "application/json")
+
+		if strings.HasSuffix(parsed.Query, baselineComment) {
+			w.Header().Set(buildHeader, runTestBuild)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(unregisteredBody))
+			return
+		}
 		if e.stampBuild {
 			w.Header().Set(buildHeader, e.candidateBuild)
 		}
@@ -54,13 +49,11 @@ func (e *cEdge) run(t *testing.T, mode string, viaProofRoute bool) []Outcome {
 	}))
 	t.Cleanup(server.Close)
 
-	runner := newRunner(t, &fakeEdge{goBody: e.candidateBody, pythonBody: e.baselineBody}, mode)
+	runner := newRunner(t, &fakeEdge{goBody: e.candidateBody}, mode)
 	runner.Client = NewLegClient(0)
+	runner.Config.EdgeURL = server.URL
 	if viaProofRoute {
 		runner.Config.GoProofURL = server.URL
-		runner.Config.PythonEdgeURL = server.URL
-	} else {
-		runner.Config.PythonEdgeURL = server.URL
 	}
 	outcomes, _, _ := runner.Run(context.Background())
 	return outcomes
@@ -73,7 +66,7 @@ func (e *cEdge) run(t *testing.T, mode string, viaProofRoute bool) []Outcome {
 // route=proof terminal=match build="" with no refusal at all.)
 func TestProofRouteRefusesAnUnboundServingBuild(t *testing.T) {
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
-	out := (&cEdge{candidateBody: body, baselineBody: body, stampBuild: false}).run(t, "shadow", true)
+	out := (&cEdge{candidateBody: body, stampBuild: false}).run(t, "shadow", true)
 	if out[0].RefusalReason != RefusalBuildUnbound {
 		t.Fatalf("expected %s, got %s (terminal=%s admitted=%v)", RefusalBuildUnbound, out[0].RefusalReason, out[0].TerminalState, out[0].Admitted)
 	}
@@ -82,21 +75,19 @@ func TestProofRouteRefusesAnUnboundServingBuild(t *testing.T) {
 	}
 }
 
-// Two planes failing the same way is agreement about a failure, not parity.
-// (Confirmation pass C2: identical HTTP 500s carrying decodable data
-// produced terminal=match executed=true.)
-func TestIdenticalNonSuccessStatusIsRefused(t *testing.T) {
+// A failing status is the operation not working. (Confirmation pass C2:
+// HTTP 500s carrying decodable data produced terminal=match executed=true.)
+func TestNonSuccessStatusIsRefused(t *testing.T) {
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
 	out := (&cEdge{
-		candidateBody: body, baselineBody: body,
-		candidateStatus: 500, baselineStatus: 500,
-		stampBuild: true, candidateBuild: "b18e56fa79cfe20ce0f75df148144b832d92be36",
+		candidateBody: body, candidateStatus: 500,
+		stampBuild: true, candidateBuild: runTestBuild,
 	}).run(t, "canary", false)
 	if out[0].RefusalReason != RefusalNonSuccessStatus {
 		t.Fatalf("expected %s, got %s (terminal=%s)", RefusalNonSuccessStatus, out[0].RefusalReason, out[0].TerminalState)
 	}
 	if out[0].Admitted || out[0].Executed {
-		t.Fatalf("a non-2xx pair must be neither admitted nor executed: admitted=%v executed=%v", out[0].Admitted, out[0].Executed)
+		t.Fatalf("a non-2xx answer must be neither admitted nor executed: admitted=%v executed=%v", out[0].Admitted, out[0].Executed)
 	}
 	if out[0].TerminalState != "dependency_failed" {
 		t.Fatalf("the recorded terminal state must stay meaningful, got %s", out[0].TerminalState)
@@ -104,20 +95,18 @@ func TestIdenticalNonSuccessStatusIsRefused(t *testing.T) {
 }
 
 // A decoder stops at the end of the first JSON value, so bytes after it are
-// never compared -- the comparison would not be over what was served.
-// (Confirmation pass C3: a 67-byte candidate and a 39-byte baseline
-// produced terminal=match.)
+// never checked -- the check would not be over what was served.
+// (Confirmation pass C3: a 67-byte candidate produced terminal=match.)
 func TestTrailingBytesAreRefused(t *testing.T) {
 	clean := `{"data":{"featureFlags":[{"key":"a"}]}}`
 	out := (&cEdge{
 		candidateBody: clean + `{"data":{"featureFlags":[]}}`,
-		baselineBody:  clean,
-		stampBuild:    true, candidateBuild: "b18e56fa79cfe20ce0f75df148144b832d92be36",
+		stampBuild:    true, candidateBuild: runTestBuild,
 	}).run(t, "canary", false)
 	if out[0].RefusalReason != RefusalTrailingBytes {
-		t.Fatalf("expected %s, got %s (terminal=%s, candidate %d bytes vs baseline %d)",
+		t.Fatalf("expected %s, got %s (terminal=%s, candidate %d bytes)",
 			RefusalTrailingBytes, out[0].RefusalReason, out[0].TerminalState,
-			len(out[0].Candidate.Body), len(out[0].Baseline.Body))
+			len(out[0].Candidate.Body))
 	}
 	if out[0].Admitted {
 		t.Fatal("a body with trailing bytes must not be admitted")
@@ -128,10 +117,9 @@ func TestTrailingBytesAreRefused(t *testing.T) {
 // root field is absent. (Confirmation pass C4: `{"data":{}}` produced
 // terminal=match executed=true.)
 func TestEmptyDataObjectIsRefused(t *testing.T) {
-	body := `{"data":{}}`
 	out := (&cEdge{
-		candidateBody: body, baselineBody: body,
-		stampBuild: true, candidateBuild: "b18e56fa79cfe20ce0f75df148144b832d92be36",
+		candidateBody: `{"data":{}}`,
+		stampBuild:    true, candidateBuild: runTestBuild,
 	}).run(t, "canary", false)
 	if out[0].RefusalReason != RefusalEmptyResponseRoot {
 		t.Fatalf("expected %s, got %s (terminal=%s)", RefusalEmptyResponseRoot, out[0].RefusalReason, out[0].TerminalState)
@@ -145,14 +133,13 @@ func TestEmptyDataObjectIsRefused(t *testing.T) {
 // no feature flags" is a real answer -- and must still be admitted, or the
 // instrument could never prove an operation over empty data.
 func TestEmptyListRootIsStillAdmitted(t *testing.T) {
-	body := `{"data":{"featureFlags":[]}}`
 	out := (&cEdge{
-		candidateBody: body, baselineBody: body,
-		stampBuild: true, candidateBuild: "b18e56fa79cfe20ce0f75df148144b832d92be36",
+		candidateBody: `{"data":{"featureFlags":[]}}`,
+		stampBuild:    true, candidateBuild: runTestBuild,
 	}).run(t, "canary", false)
-	if !out[0].Admitted || out[0].TerminalState != TerminalStateMatch {
-		t.Fatalf("an empty list is a real result: admitted=%v terminal=%s refusal=%s (%s)",
-			out[0].Admitted, out[0].TerminalState, out[0].RefusalReason, out[0].RefusalDetail)
+	if !out[0].Admitted || out[0].ProvenUnder != ProvenUnderGoOnly {
+		t.Fatalf("an empty list is a real result: admitted=%v proven_under=%q refusal=%s (%s)",
+			out[0].Admitted, out[0].ProvenUnder, out[0].RefusalReason, out[0].RefusalDetail)
 	}
 }
 
@@ -196,13 +183,9 @@ func TestMeaninglessRootsAreRefused(t *testing.T) {
 		"typename only": map[string]any{"__typename": "FeatureFlagRegistryResult"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			snapshot := Snapshot{DataPresent: true, Data: map[string]any{"featureFlags": root}}
-			got := Admit(AdmissionInput{
-				Route: RouteEdge, NamedBuild: "b", ResponseRoot: "featureFlags",
-				Candidate:     Observation{StatusCode: 200, Plane: "go"},
-				Baseline:      Observation{StatusCode: 200, Plane: "python"},
-				CandidateSnap: snapshot, BaselineSnap: snapshot,
-			})
+			in := admissionWithData("build-A", "build-A")
+			in.CandidateSnap = Snapshot{DataPresent: true, Data: map[string]any{"featureFlags": root}}
+			got := Admit(in)
 			if got.Admitted {
 				t.Fatalf("%s root must not be admitted", name)
 			}
@@ -213,41 +196,22 @@ func TestMeaninglessRootsAreRefused(t *testing.T) {
 	}
 }
 
-// Round 2's F4, in both directions. capacityForecast and throughputForecast
-// declare a NULLABLE root and their resolver documents null as a tolerated
-// empty, so both planes returning null is real parity and must be
-// admissible -- refusing it made those two operations unprovable against an
-// org with no history. Every other operation's root is non-null in the SDL,
-// where a null means the operation failed to produce its own result.
-func TestNullRootIsAdmissibleOnlyWhereTheSDLAllowsIt(t *testing.T) {
-	for _, testCase := range []struct {
-		operation string
-		nullable  bool
-	}{
-		{"capacityForecast", true},
-		{"throughputForecast", true},
-		{"featureFlags", false},
-		{"hotspots", false},
-	} {
-		t.Run(testCase.operation, func(t *testing.T) {
-			spec, err := SpecFor(testCase.operation)
+// A null root proves nothing: with no other answer to compare, null is the
+// operation failing to produce its own result, whatever the SDL allows.
+func TestANullRootIsRefused(t *testing.T) {
+	for _, operation := range []string{"capacityForecast", "throughputForecast", "featureFlags", "hotspots"} {
+		t.Run(operation, func(t *testing.T) {
+			spec, err := SpecFor(operation)
 			if err != nil {
 				t.Fatalf("SpecFor: %v", err)
 			}
-			if spec.RootNullable != testCase.nullable {
-				t.Fatalf("%s: RootNullable=%v want %v", testCase.operation, spec.RootNullable, testCase.nullable)
-			}
-			snapshot := Snapshot{DataPresent: true, Data: map[string]any{spec.ResponseRoot: nil}}
-			got := Admit(AdmissionInput{
-				Route: RouteEdge, NamedBuild: "b",
-				ResponseRoot: spec.ResponseRoot, RootNullable: spec.RootNullable,
-				Candidate:     Observation{StatusCode: 200, Plane: "go"},
-				Baseline:      Observation{StatusCode: 200, Plane: "python"},
-				CandidateSnap: snapshot, BaselineSnap: snapshot,
-			})
-			if got.Admitted != testCase.nullable {
-				t.Fatalf("%s: a null root gave admitted=%v, want %v (%s)",
-					testCase.operation, got.Admitted, testCase.nullable, got.Detail)
+			in := admissionWithData("build-A", "build-A")
+			in.ResponseRoot = spec.ResponseRoot
+			in.Operation = operation
+			in.CandidateSnap = Snapshot{DataPresent: true, Data: map[string]any{spec.ResponseRoot: nil}}
+			got := Admit(in)
+			if got.Admitted || got.Reason != RefusalEmptyResponseRoot {
+				t.Fatalf("%s: a null root gave admitted=%v reason=%s, want a %s refusal", operation, got.Admitted, got.Reason, RefusalEmptyResponseRoot)
 			}
 		})
 	}
@@ -309,21 +273,9 @@ func TestANumericRootIsRefused(t *testing.T) {
 		"nil inside a non-nullable root":       nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			admission := Admit(AdmissionInput{
-				Route:        RouteEdge,
-				NamedBuild:   "build-A",
-				ResponseRoot: "featureFlags",
-				Candidate:    Observation{Plane: "go", StatusCode: 200, Build: "build-A"},
-				Baseline:     Observation{Plane: "python", StatusCode: 200},
-				CandidateSnap: Snapshot{
-					DataPresent: true,
-					Data:        map[string]any{"featureFlags": data},
-				},
-				BaselineSnap: Snapshot{
-					DataPresent: true,
-					Data:        map[string]any{"featureFlags": data},
-				},
-			})
+			in := admissionWithData("build-A", "build-A")
+			in.CandidateSnap = Snapshot{DataPresent: true, Data: map[string]any{"featureFlags": data}}
+			admission := Admit(in)
 			if admission.Admitted {
 				t.Fatalf("a %T root was admitted: no registered operation has a scalar root, and an admitted one becomes an enablement-eligible receipt", data)
 			}
@@ -343,15 +295,9 @@ func TestObjectAndListRootsAreStillAdmitted(t *testing.T) {
 		"an EMPTY list -- 'no feature flags' is a real answer": []any{},
 	} {
 		t.Run(name, func(t *testing.T) {
-			admission := Admit(AdmissionInput{
-				Route:         RouteEdge,
-				NamedBuild:    "build-A",
-				ResponseRoot:  "featureFlags",
-				Candidate:     Observation{Plane: "go", StatusCode: 200, Build: "build-A"},
-				Baseline:      Observation{Plane: "python", StatusCode: 200},
-				CandidateSnap: Snapshot{DataPresent: true, Data: map[string]any{"featureFlags": data}},
-				BaselineSnap:  Snapshot{DataPresent: true, Data: map[string]any{"featureFlags": data}},
-			})
+			in := admissionWithData("build-A", "build-A")
+			in.CandidateSnap = Snapshot{DataPresent: true, Data: map[string]any{"featureFlags": data}}
+			admission := Admit(in)
 			if !admission.Admitted {
 				t.Fatalf("a %T root was refused (%s): %s", data, admission.Reason, admission.Detail)
 			}
@@ -369,15 +315,9 @@ func TestObjectAndListRootsAreStillAdmitted(t *testing.T) {
 // holding it.
 func TestTheProofRouteRefusesADisagreeingBuild(t *testing.T) {
 	base := func(build string) AdmissionInput {
-		return AdmissionInput{
-			Route:         RouteProof,
-			NamedBuild:    "build-A",
-			ResponseRoot:  "featureFlags",
-			Candidate:     Observation{Plane: "go", StatusCode: 200, Build: build},
-			Baseline:      Observation{Plane: "python", StatusCode: 200},
-			CandidateSnap: Snapshot{DataPresent: true, Data: map[string]any{"featureFlags": []any{map[string]any{"key": "a"}}}},
-			BaselineSnap:  Snapshot{DataPresent: true, Data: map[string]any{"featureFlags": []any{map[string]any{"key": "a"}}}},
-		}
+		in := admissionWithData(build, "build-A")
+		in.Route = RouteProof
+		return in
 	}
 
 	t.Run("a disagreeing build is refused by name", func(t *testing.T) {

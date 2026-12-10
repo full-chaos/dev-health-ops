@@ -1,11 +1,7 @@
 package goapiproof
 
-// workGraphEdgesVariants are the workGraphEdges document's comparing cases on
-// pages the request limit does not cut. The base request is one page cut at the
-// default limit, where a duplicate-collapsing difference is absorbed by the
-// per-edge shape; these two requests fall under the whole-list declaration,
-// which admits a length or count difference only when the candidate's ids equal the baseline's distinct ids, so a dropped or
-// invented edge cannot hide. Both are measured only when a leg lists at least
+// workGraphEdgesVariants are the workGraphEdges document's cases on pages the
+// request limit does not cut. Both are measured only when a leg lists at least
 // one edge, and both must echo the supplied value on every listed edge.
 
 // workGraphEdgesSourceTypeSmallVariant filters edges by a run-supplied source
@@ -18,7 +14,6 @@ func workGraphEdgesSourceTypeSmallVariant(name, kind string) Variant {
 			return map[string]any{"orgId": orgID, "filters": map[string]any{"sourceType": "FEATURE_FLAG", "limit": 200}}
 		},
 		Parity: Options{
-			BaselineDefects: workGraphEdgesNonCutParityAt(200).BaselineDefects,
 			RequireNonEmpty: []string{"data.workGraphEdges.edges"},
 		},
 		Instance: &VariantInstance{
@@ -42,7 +37,6 @@ func workGraphEdgesNodeVariant(name, kind string) Variant {
 			return map[string]any{"orgId": orgID, "filters": map[string]any{"nodeId": "", "limit": 200}}
 		},
 		Parity: Options{
-			BaselineDefects: workGraphEdgesNonCutParityAt(200).BaselineDefects,
 			RequireNonEmpty: []string{"data.workGraphEdges.edges"},
 		},
 		Instance: &VariantInstance{

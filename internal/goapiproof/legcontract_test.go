@@ -11,8 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/refusedaddr"
 )
 
 // claimsJWT builds an unsigned three-segment token whose payload is
@@ -210,88 +208,16 @@ func TestBindOrgInputDomain(t *testing.T) {
 	}
 }
 
-func TestVerifyReferencePrincipalInputDomain(t *testing.T) {
-	const org = "11111111-1111-4111-8111-111111111111"
-	type reply struct {
-		status        int
-		server        string
-		build         string
-		impersonating bool
-		body          string
-	}
-	good := reply{status: 200, server: ReferencePlaneServer, body: `{"org_id":"` + org + `"}`}
-	cells := []struct {
-		name   string
-		reply  reply
-		accept bool
-	}{
-		{"python answers the named org", good, true},
-		{"server header upper case", reply{status: 200, server: "Uvicorn", body: good.body}, true},
-		{"401 naming the org", reply{status: 401, server: ReferencePlaneServer, body: good.body}, false},
-		{"500 naming the org", reply{status: 500, server: ReferencePlaneServer, body: good.body}, false},
-		{"impersonation stamp", reply{status: 200, server: ReferencePlaneServer, impersonating: true, body: good.body}, false},
-		{"no server header", reply{status: 200, body: good.body}, false},
-		{"another server", reply{status: 200, server: "nginx", body: good.body}, false},
-		{"query-api build header", reply{status: 200, server: ReferencePlaneServer, build: "abc", body: good.body}, false},
-		{"other org", reply{status: 200, server: ReferencePlaneServer, body: `{"org_id":"22222222-2222-4222-8222-222222222222"}`}, false},
-		{"org absent", reply{status: 200, server: ReferencePlaneServer, body: `{"id":"u"}`}, false},
-		{"org null", reply{status: 200, server: ReferencePlaneServer, body: `{"org_id":null}`}, false},
-		{"org a number", reply{status: 200, server: ReferencePlaneServer, body: `{"org_id":7}`}, false},
-		{"body not JSON", reply{status: 200, server: ReferencePlaneServer, body: `<html>`}, false},
-		{"body empty", reply{status: 200, server: ReferencePlaneServer, body: ``}, false},
-	}
-	for _, cell := range cells {
-		var paths []string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			paths = append(paths, r.URL.Path)
-			if cell.reply.server != "" {
-				w.Header().Set("Server", cell.reply.server)
-			}
-			if cell.reply.build != "" {
-				w.Header().Set(buildHeader, cell.reply.build)
-			}
-			if cell.reply.impersonating {
-				w.Header().Set(impersonationHeader, "true")
-			}
-			w.WriteHeader(cell.reply.status)
-			_, _ = w.Write([]byte(cell.reply.body))
-		}))
-		credential := StaticCredential("Authorization", "edge token", claimsJWT(t, map[string]any{"org_id": org})).BindOrg(org)
-		err := VerifyReferencePrincipal(context.Background(), NewLegClient(0), server.URL+"/", credential, org)
-		server.Close()
-		if (err == nil) != cell.accept {
-			t.Errorf("%s: err = %v, want accept=%v", cell.name, err, cell.accept)
-		}
-		if err != nil && !errors.Is(err, ErrReferencePrincipal) {
-			t.Errorf("%s: err = %v, want ErrReferencePrincipal", cell.name, err)
-		}
-		if len(paths) != 1 || paths[0] != ReferencePrincipalPath {
-			t.Errorf("%s: requested %v, want exactly [%s]", cell.name, paths, ReferencePrincipalPath)
-		}
-	}
-
-	deadURL := "http://" + refusedaddr.Addr(t)
-	credential := StaticCredential("Authorization", "edge token", claimsJWT(t, map[string]any{"org_id": org})).BindOrg(org)
-	if err := VerifyReferencePrincipal(context.Background(), NewLegClient(0), deadURL, credential, org); !errors.Is(err, ErrReferencePrincipal) {
-		t.Fatalf("transport failure: err = %v, want ErrReferencePrincipal", err)
-	}
-	wrongOrgCredential := StaticCredential("Authorization", "edge token", claimsJWT(t, map[string]any{"org_id": "other"})).BindOrg(org)
-	if err := VerifyReferencePrincipal(context.Background(), NewLegClient(0), deadURL, wrongOrgCredential, org); !errors.Is(err, ErrReferencePrincipal) || !errors.Is(err, ErrCredentialNamesAnotherOrg) {
-		t.Fatalf("credential naming another org: err = %v, want both ErrReferencePrincipal and ErrCredentialNamesAnotherOrg", err)
-	}
-}
-
 func TestAdmitRefusesALegServedUnderImpersonation(t *testing.T) {
 	for _, legs := range [][2]bool{{true, false}, {false, true}, {true, true}} {
-		in := AdmissionInput{
-			Candidate: Observation{Plane: "go", Impersonating: legs[0]},
-			Baseline:  Observation{Plane: "python", Impersonating: legs[1]},
-		}
-		if got := admitPlanes(in); got.Admitted || got.Reason != RefusalServedUnderImpersonation {
-			t.Errorf("impersonating candidate=%v baseline=%v: %+v, want %q", legs[0], legs[1], got, RefusalServedUnderImpersonation)
+		in := admissionWithData("build-A", "build-A")
+		in.Candidate.Impersonating = legs[0]
+		in.Baseline.Impersonating = legs[1]
+		if got := Admit(in); got.Admitted || got.Reason != RefusalServedUnderImpersonation {
+			t.Errorf("impersonating candidate=%v control=%v: %+v, want %q", legs[0], legs[1], got, RefusalServedUnderImpersonation)
 		}
 	}
-	if got := admitPlanes(AdmissionInput{Candidate: Observation{Plane: "go"}, Baseline: Observation{Plane: "python"}}); !got.Admitted {
+	if got := Admit(admissionWithData("build-A", "build-A")); !got.Admitted {
 		t.Fatalf("control: %+v", got)
 	}
 }
@@ -310,29 +236,31 @@ func TestServedUnderImpersonationReadsThePresenceOfTheStamp(t *testing.T) {
 }
 
 // TestRunnerRefusesALegTheEdgeServedUnderImpersonation drives the stamp
-// from a real response through Runner.post to the outcome, on each leg.
+// from a real response through Runner.post to the outcome, on the candidate
+// leg, and to the pre-run probe, on the control leg.
 func TestRunnerRefusesALegTheEdgeServedUnderImpersonation(t *testing.T) {
-	for _, leg := range []string{"baseline", "candidate"} {
-		edge := &fakeEdge{goBody: `{"data":{"featureFlags":[]}}`, pythonBody: `{"data":{"featureFlags":[]}}`}
-		stamp := map[string]string{"x-impersonating": "true"}
-		if leg == "baseline" {
-			edge.pyHeaders = stamp
-		} else {
-			edge.goHeaders = stamp
-		}
-		runner := newRunner(t, edge, "canary")
-		// Run also reports that nothing was executed; the outcome is what
-		// names why.
-		outcomes, _, _ := runner.Run(context.Background())
-		if len(outcomes) == 0 {
-			t.Fatalf("%s: no outcome", leg)
-		}
-		if outcomes[0].Executed || outcomes[0].RefusalReason != RefusalServedUnderImpersonation {
-			t.Errorf("%s stamped: executed=%v reason=%q, want a %q refusal", leg, outcomes[0].Executed, outcomes[0].RefusalReason, RefusalServedUnderImpersonation)
-		}
+	stamp := map[string]string{"x-impersonating": "true"}
+
+	candidate := newRunner(t, &fakeEdge{goBody: `{"data":{"featureFlags":[{"key":"a"}]}}`, goHeaders: stamp}, "canary")
+	// Run also reports that nothing was executed; the outcome is what
+	// names why.
+	outcomes, _, _ := candidate.Run(context.Background())
+	if len(outcomes) == 0 {
+		t.Fatal("candidate: no outcome")
 	}
-	control := newRunner(t, &fakeEdge{goBody: `{"data":{"featureFlags":[]}}`, pythonBody: `{"data":{"featureFlags":[]}}`}, "canary")
-	outcomes, _, err := control.Run(context.Background())
+	if outcomes[0].Executed || outcomes[0].RefusalReason != RefusalServedUnderImpersonation {
+		t.Errorf("candidate stamped: executed=%v reason=%q, want a %q refusal", outcomes[0].Executed, outcomes[0].RefusalReason, RefusalServedUnderImpersonation)
+	}
+
+	// The control leg is read first, by the pre-run probe: a stamped one
+	// stops the run before a case is sent.
+	control := newRunner(t, &fakeEdge{goBody: `{"data":{"featureFlags":[{"key":"a"}]}}`, controlHeaders: stamp}, "canary")
+	if _, _, err := control.Run(context.Background()); !errors.Is(err, ErrGoEdge) || !strings.Contains(err.Error(), RefusalServedUnderImpersonation) {
+		t.Errorf("control stamped: err = %v, want an %v refusal naming %q", err, ErrGoEdge, RefusalServedUnderImpersonation)
+	}
+
+	clean := newRunner(t, &fakeEdge{goBody: `{"data":{"featureFlags":[{"key":"a"}]}}`}, "canary")
+	outcomes, _, err := clean.Run(context.Background())
 	if err != nil {
 		t.Fatalf("control: %v", err)
 	}

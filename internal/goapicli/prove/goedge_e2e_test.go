@@ -23,16 +23,10 @@ import (
 
 // queryAPIAloneEdge is query-api's own /graphql: a registered document is
 // served by plane go from the named build, every other document is refused
-// 404 UNREGISTERED_DOCUMENT, and the Python app's reference route does not
-// exist. asked counts requests for that route.
-func queryAPIAloneEdge(t *testing.T, asked *int) *httptest.Server {
+// 404 UNREGISTERED_DOCUMENT.
+func queryAPIAloneEdge(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == goapiproof.ReferencePrincipalPath {
-			*asked++
-			http.NotFound(w, r)
-			return
-		}
 		raw, _ := io.ReadAll(r.Body)
 		var parsed struct {
 			Query string `json:"query"`
@@ -113,20 +107,23 @@ func runAgainstEdge(t *testing.T, edgeURL string, extraArgs ...string) (stdout s
 	return stdout, runErr, reportPath, pool
 }
 
-// TestRunInGoEdgeModeProvesAgainstQueryAPIAlone: with -go-edge the command
-// proves the operation against an edge that has no Python plane, never asks
-// the Python app who the caller is, and says the mode on the run line, on
-// the verdict line, on the count, in the report and in the receipt.
+// TestRunInGoEdgeModeProvesAgainstQueryAPIAlone: the command proves the
+// operation against an edge that has no Python plane, and says the mode on
+// the run line, on the verdict line, on the count, in the report and in the
+// receipt. -go-edge is accepted and changes nothing: the mode is the only one.
 func TestRunInGoEdgeModeProvesAgainstQueryAPIAlone(t *testing.T) {
-	withProverCommit(t, e2eBuildSHA)
-	asked := 0
-	edge := queryAPIAloneEdge(t, &asked)
-	stdout, runErr, reportPath, pool := runAgainstEdge(t, edge.URL, "-go-edge")
+	for _, extraArgs := range [][]string{nil, {"-go-edge"}} {
+		withProverCommit(t, e2eBuildSHA)
+		edge := queryAPIAloneEdge(t)
+		stdout, runErr, reportPath, pool := runAgainstEdge(t, edge.URL, extraArgs...)
+		assertGoEdgeRun(t, stdout, runErr, reportPath, pool)
+	}
+}
+
+func assertGoEdgeRun(t *testing.T, stdout string, runErr error, reportPath string, pool *e2ePool) {
+	t.Helper()
 	if runErr != nil {
 		t.Fatalf("run(): %v\nstdout:\n%s", runErr, stdout)
-	}
-	if asked != 0 {
-		t.Errorf("the Python reference route was asked %d time(s); Go-edge mode has no Python app to ask", asked)
 	}
 	for _, want := range []string{
 		"go-api-prove: edge_mode=go (Go-edge:",
@@ -157,25 +154,9 @@ func TestRunInGoEdgeModeProvesAgainstQueryAPIAlone(t *testing.T) {
 	}
 }
 
-// TestRunWithoutTheFlagRefusesAnEdgeWithNoPythonPlane: the mode is never
-// detected. Against the same edge with no -go-edge, the run is the
-// Python-reference one and stops at the reference check; nothing is proven.
-func TestRunWithoutTheFlagRefusesAnEdgeWithNoPythonPlane(t *testing.T) {
-	withProverCommit(t, e2eBuildSHA)
-	asked := 0
-	edge := queryAPIAloneEdge(t, &asked)
-	stdout, runErr, _, pool := runAgainstEdge(t, edge.URL)
-	if !errors.Is(runErr, goapiproof.ErrReferencePrincipal) || asked == 0 {
-		t.Fatalf("run() = %v, reference route asked %d time(s); want the Python-reference refusal\nstdout:\n%s", runErr, asked, stdout)
-	}
-	if strings.Contains(stdout, goapiproof.VerdictGoOnly+" (") || len(pool.proofRunInserts()) != 0 {
-		t.Errorf("nothing may be proven or written:\n%s", stdout)
-	}
-}
-
-// pythonPlaneEdge is the edge the Python-reference mode proves: a registered
+// pythonPlaneEdge is an edge with a Python plane behind it: a registered
 // document is served by plane go, and every other document is answered by
-// the Python plane behind it.
+// the Python plane.
 func pythonPlaneEdge(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -198,12 +179,12 @@ func pythonPlaneEdge(t *testing.T) *httptest.Server {
 	return server
 }
 
-// TestRunInGoEdgeModeRefusesAnEdgeWithAPythonPlane: -go-edge against the
-// Python edge (its control document is answered by plane python) stops
-// before any case, by name.
+// TestRunInGoEdgeModeRefusesAnEdgeWithAPythonPlane: the run against an edge
+// with a Python plane behind it (its control document is answered by plane
+// python) stops before any case, by name.
 func TestRunInGoEdgeModeRefusesAnEdgeWithAPythonPlane(t *testing.T) {
 	withProverCommit(t, e2eBuildSHA)
-	stdout, runErr, _, pool := runAgainstEdge(t, pythonPlaneEdge(t).URL, "-go-edge")
+	stdout, runErr, _, pool := runAgainstEdge(t, pythonPlaneEdge(t).URL)
 	if !errors.Is(runErr, goapiproof.ErrGoEdge) || !strings.Contains(runErr.Error(), goapiproof.RefusalGoEdgeControlOtherPlane) {
 		t.Fatalf("run() = %v, want %s\nstdout:\n%s", runErr, goapiproof.RefusalGoEdgeControlOtherPlane, stdout)
 	}
@@ -212,63 +193,15 @@ func TestRunInGoEdgeModeRefusesAnEdgeWithAPythonPlane(t *testing.T) {
 	}
 }
 
-// TestEdgeModeLinesNameTheMode: the Python-reference run says its mode too,
-// and its go-only verdict keeps its own words.
+// TestEdgeModeLinesNameTheMode: the mode line and the go-only verdict say
+// the proof is the candidate alone.
 func TestEdgeModeLinesNameTheMode(t *testing.T) {
-	if line := edgeModeLine(goapiproof.EdgeModePython); !strings.HasPrefix(line, "edge_mode=python ") {
-		t.Errorf("python-reference mode line %q", line)
+	if line := edgeModeLine(goapiproof.EdgeModeGo); !strings.HasPrefix(line, "edge_mode=go (Go-edge:") {
+		t.Errorf("go-edge mode line %q", line)
 	}
-	if note := goEdgeCountNote(goapiproof.EdgeModePython); note != "" {
-		t.Errorf("python-reference count note %q, want none", note)
-	}
-	pythonLine := executedOutcomeLine(goapiproof.Outcome{Operation: "featureFlags", ProvenUnder: goapiproof.ProvenUnderGoOnly})
 	goLine := executedOutcomeLine(goapiproof.Outcome{Operation: "featureFlags", ProvenUnder: goapiproof.ProvenUnderGoOnly, EdgeMode: goapiproof.EdgeModeGo})
-	if !strings.Contains(pythonLine, goapiproof.VerdictGoOnly+" (no two-plane baseline)") || strings.Contains(pythonLine, "go-edge") {
-		t.Errorf("python-reference go-only line %q", pythonLine)
-	}
 	if !strings.Contains(goLine, "go-edge mode") || strings.Contains(goLine, "no two-plane baseline") {
 		t.Errorf("go-edge go-only line %q", goLine)
-	}
-}
-
-// TestAPythonReferenceRunIsUnchangedExceptForItsModeLine: without -go-edge
-// the command is the run it always was. It still asks the Python app who
-// the caller is and proves the same two operations with the same verdicts
-// and receipts; no receipt mentions an edge mode (the field is written only
-// by a Go-edge run). The only additions are the mode line on stdout and the
-// summary's edge_mode, both saying python.
-func TestAPythonReferenceRunIsUnchangedExceptForItsModeLine(t *testing.T) {
-	withProverCommit(t, e2eBuildSHA)
-	stdout, runErr, reportPath, pool := runTwoOperationsEndToEnd(t)
-	if runErr != nil {
-		t.Fatalf("run(): %v\nstdout:\n%s", runErr, stdout)
-	}
-	assertTwoOperationsProven(t, stdout, reportPath, pool)
-	if !strings.Contains(stdout, "go-api-prove: edge_mode=python (Python-reference:") || strings.Contains(stdout, "go-edge") {
-		t.Errorf("a Python-reference run must say edge_mode=python and never go-edge:\n%s", stdout)
-	}
-	for _, insert := range pool.proofRunInserts() {
-		if strings.Contains(fmt.Sprint(insert.args...), "edge_mode") {
-			t.Errorf("a Python-reference receipt mentions an edge mode: %v", insert.args)
-		}
-	}
-	raw, err := os.ReadFile(reportPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var report struct {
-		Summary struct {
-			EdgeMode string `json:"edge_mode"`
-		} `json:"summary"`
-		Outcomes []map[string]any `json:"outcomes"`
-	}
-	if err := json.Unmarshal(raw, &report); err != nil || report.Summary.EdgeMode != goapiproof.EdgeModePython {
-		t.Fatalf("report summary edge_mode %q (err %v), want python", report.Summary.EdgeMode, err)
-	}
-	for _, outcome := range report.Outcomes {
-		if _, present := outcome["edge_mode"]; present {
-			t.Errorf("a Python-reference outcome carries edge_mode: %v", outcome)
-		}
 	}
 }
 
@@ -313,10 +246,9 @@ func TestARunRefusedBeforeMeasuringNamesItsMode(t *testing.T) {
 		args []string
 		mode string
 	}{
-		"go-edge, refused after the flags parsed":          {append([]string{"-go-edge"}, complete...), goapiproof.EdgeModeGo},
-		"python-reference, refused after the flags parsed": {complete, goapiproof.EdgeModePython},
-		"go-edge, a required flag is missing":              {[]string{"-go-edge"}, goapiproof.EdgeModeGo},
-		"the command line did not parse":                   {[]string{"-no-such-flag", "-go-edge"}, goapiproof.EdgeModeUndetermined},
+		"refused after the flags parsed": {complete, goapiproof.EdgeModeGo},
+		"a required flag is missing":     {[]string{"-go-edge"}, goapiproof.EdgeModeGo},
+		"the command line did not parse": {[]string{"-no-such-flag", "-go-edge"}, goapiproof.EdgeModeUndetermined},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stdout, runErr, report := preflightRefusal(t, tc.args...)
@@ -338,7 +270,7 @@ func TestARunRefusedBeforeMeasuringNamesItsMode(t *testing.T) {
 					t.Errorf("stdout lacks %q:\n%s", want, stdout)
 				}
 			}
-			for _, other := range []string{goapiproof.EdgeModeGo, goapiproof.EdgeModePython, goapiproof.EdgeModeUndetermined} {
+			for _, other := range []string{goapiproof.EdgeModeGo, goapiproof.EdgeModeUndetermined} {
 				if other != tc.mode && strings.Contains(stdout, "edge_mode="+other) {
 					t.Errorf("stdout names a second mode (%s):\n%s", other, stdout)
 				}
@@ -370,10 +302,8 @@ func TestEveryReportNamesAMode(t *testing.T) {
 	if got := newReport(flags{}, goapiproof.Summary{}, nil, exitRefusedBeforeMeasuring); got.Summary.EdgeMode != goapiproof.EdgeModeUndetermined || got.Outcomes == nil {
 		t.Errorf("a summary with no mode: edge_mode %q outcomes nil=%v, want undetermined and an empty list", got.Summary.EdgeMode, got.Outcomes == nil)
 	}
-	for _, mode := range []string{goapiproof.EdgeModeGo, goapiproof.EdgeModePython} {
-		if got := newReport(flags{}, goapiproof.Summary{EdgeMode: mode}, nil, exitRefusedBeforeMeasuring); got.Summary.EdgeMode != mode {
-			t.Errorf("a summary that names %q was recorded as %q", mode, got.Summary.EdgeMode)
-		}
+	if got := newReport(flags{}, goapiproof.Summary{EdgeMode: goapiproof.EdgeModeGo}, nil, exitRefusedBeforeMeasuring); got.Summary.EdgeMode != goapiproof.EdgeModeGo {
+		t.Errorf("a summary that names %q was recorded as %q", goapiproof.EdgeModeGo, got.Summary.EdgeMode)
 	}
 	if line := edgeModeLine(goapiproof.EdgeModeUndetermined); !strings.HasPrefix(line, "edge_mode=undetermined (") {
 		t.Errorf("undetermined mode line %q", line)
@@ -381,10 +311,10 @@ func TestEveryReportNamesAMode(t *testing.T) {
 	if line := edgeModeLine(""); !strings.HasPrefix(line, "edge_mode=undetermined (") {
 		t.Errorf("a mode that was never set must read as undetermined, got %q", line)
 	}
-	if selectedEdgeMode(flags{goEdge: true}) != goapiproof.EdgeModeUndetermined {
+	if selectedEdgeMode(flags{}) != goapiproof.EdgeModeUndetermined {
 		t.Error("flags that were not parsed to the end select no mode, whatever was read before the error")
 	}
-	if selectedEdgeMode(flags{parsed: true, goEdge: true}) != goapiproof.EdgeModeGo || selectedEdgeMode(flags{parsed: true}) != goapiproof.EdgeModePython {
-		t.Error("parsed flags select the mode -go-edge names")
+	if selectedEdgeMode(flags{parsed: true}) != goapiproof.EdgeModeGo {
+		t.Error("parsed flags select the one mode there is")
 	}
 }

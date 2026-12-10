@@ -1,7 +1,6 @@
 package goapiproof
 
 import (
-	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -424,10 +423,9 @@ func TestANonStochasticLeafDifferenceStillFails(t *testing.T) {
 
 // (f) A declaration that could reach more than its named leaves is refused.
 func TestAStochasticLeafDeclarationReachingBeyondNamedLeavesIsRefused(t *testing.T) {
-	document := capacityForecastDocument(t)
 	parity := capacityForecastParity(t)
-	if err := ValidateStochasticLeafClassAgainstDocument(parity, document); err != nil {
-		t.Fatalf("the committed declaration must validate against the registered document: %v", err)
+	if err := validateStochasticLeafClass(parity); err != nil {
+		t.Fatalf("the committed declaration must validate: %v", err)
 	}
 
 	withLeaves := func(leaves ...string) Options {
@@ -438,50 +436,30 @@ func TestAStochasticLeafDeclarationReachingBeyondNamedLeavesIsRefused(t *testing
 		}
 		return opts
 	}
-	// static marks a defect visible without a document. Compare, which has
-	// no document, must refuse those on its own.
+	// Compare must refuse an invalid declaration on its own.
 	for _, c := range []struct {
-		name     string
-		opts     Options
-		document string
-		static   bool
+		name string
+		opts Options
 	}{
-		{"the operation root (a non-leaf)", withLeaves("data.capacityForecast", "data.capacityForecast.p50Days"), document, true},
-		{"a field with a sub-selection (a non-leaf)", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.window"),
-			"query Q { capacityForecast { p50Days window { start } } }", false},
-		{"a path below a leaf", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p85Days.value"), document, false},
-		{"a field the document does not select", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p99Days"), document, false},
-		{"a wildcard", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.*"), document, true},
-		{"a list index", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p85Days[0]"), document, true},
-		{"a root marker", withLeaves("$.data.capacityForecast.p50Days", "data.capacityForecast.p85Days"), document, true},
-		{"a parent of another named leaf", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p50Days.x"), document, true},
-		{"a leaf named twice", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p50Days"), document, true},
-		{"a single leaf, which orders nothing", withLeaves("data.capacityForecast.p50Days"), document, true},
-		{"a volatile field", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.computedAt"), document, true},
-		{"an unselected base timestamp", func() Options {
-			opts := capacityForecastParity(t)
-			class := *opts.StochasticLeaves
-			class.BaseTimestampPath = "data.capacityForecast.createdAt"
-			opts.StochasticLeaves = &class
-			return opts
-		}(), document, false},
+		{"the operation root (a non-leaf)", withLeaves("data.capacityForecast", "data.capacityForecast.p50Days")},
+		{"a wildcard", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.*")},
+		{"a list index", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p85Days[0]")},
+		{"a root marker", withLeaves("$.data.capacityForecast.p50Days", "data.capacityForecast.p85Days")},
+		{"a parent of another named leaf", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p50Days.x")},
+		{"a leaf named twice", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p50Days")},
+		{"a single leaf, which orders nothing", withLeaves("data.capacityForecast.p50Days")},
+		{"a volatile field", withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.computedAt")},
 		{"a blank ticket", func() Options {
 			opts := withLeaves("data.capacityForecast.p50Days", "data.capacityForecast.p85Days")
 			opts.StochasticLeaves.Ticket = " "
 			return opts
-		}(), document, true},
+		}()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			err := ValidateStochasticLeafClassAgainstDocument(c.opts, c.document)
-			if err == nil {
-				t.Fatal("declaration was accepted")
-			}
-			t.Logf("refused: %v", err)
-			if !c.static {
-				return
-			}
-			if staticErr := validateStochasticLeafClass(c.opts); staticErr == nil {
-				t.Fatal("the declaration is accepted without a document")
+			if err := validateStochasticLeafClass(c.opts); err == nil {
+				t.Fatal("the declaration was accepted")
+			} else {
+				t.Logf("refused: %v", err)
 			}
 			result := compareForecast(t, nil, nil, c.opts)
 			if len(result.StochasticLeafRefusals) == 0 || result.StochasticLeafCitation != "" {
@@ -543,98 +521,4 @@ func capacityForecastRunner(t *testing.T, edge *fakeEdge) *Runner {
 	runner.Registry.DocumentDigest = map[string]string{"capacityForecast": "b4fb8f07"}
 	runner.Routing = map[string]RoutingRow{"capacityForecast": {Mode: "canary", CandidateBuild: runner.Registry.BuildIdentity}}
 	return runner
-}
-
-// The report and the receipt say the operation was proven under the class,
-// and the receipt is in the shape `enable` admits: a mismatch with a
-// non-blank citation and nothing outside it.
-func TestTheRunReportsAndRecordsAClassProvenOperation(t *testing.T) {
-	parity := capacityForecastParity(t)
-	edge := &fakeEdge{
-		pythonBody: forecastBody(t, "python", nil),
-		goBody:     forecastBody(t, "go", map[string]any{"p85Days": 4, "p85Date": forecastDay(4)}),
-	}
-	runner := capacityForecastRunner(t, edge)
-	outcomes, summary, err := runner.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	outcome := outcomes[0]
-	if !outcome.Executed || outcome.ProvenUnder != ProvenUnderStochasticLeafClass {
-		t.Fatalf("expected a class-proven execution, got executed=%v proven_under=%q refusal=%s %s findings=%v",
-			outcome.Executed, outcome.ProvenUnder, outcome.RefusalReason, outcome.RefusalDetail, outcome.Findings)
-	}
-	if outcome.TerminalState != TerminalStateMismatch || outcome.DifferencesOutsideBaselineDefect != 0 {
-		t.Fatalf("state=%s outside=%d", outcome.TerminalState, outcome.DifferencesOutsideBaselineDefect)
-	}
-	if strings.Join(outcome.BaselineDefects, ",") != parity.StochasticLeaves.Citation() {
-		t.Fatalf("citations %v", outcome.BaselineDefects)
-	}
-	if summary.ProvenUnderStochasticLeafClass != 1 {
-		t.Fatalf("summary counter %d", summary.ProvenUnderStochasticLeafClass)
-	}
-	report, err := json.Marshal(outcome)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if !strings.Contains(string(report), `"proven_under":"stochastic_leaf_class"`) {
-		t.Fatalf("JSON report does not name the class: %s", report)
-	}
-
-	receipts, err := runner.ReceiptsFor(time.Unix(1757000000, 0).UTC())
-	if err != nil {
-		t.Fatalf("ReceiptsFor: %v", err)
-	}
-	receipt := receipts[0]
-	if receipt.TerminalState != EnablementCitedMismatchState || receipt.DifferencesOutsideBaselineDefect != 0 ||
-		len(receipt.BaselineDefects) != 1 || NamesNothing(receipt.BaselineDefects[0]) ||
-		!strings.HasPrefix(receipt.BaselineDefects[0], StochasticLeafCitationPrefix) ||
-		receipt.BuildBinding != EdgeBuildPresent {
-		t.Fatalf("receipt is not in the cited-mismatch shape: %+v", receipt)
-	}
-}
-
-// A class-covered pair beside any other difference is not class-proven.
-func TestTheRunDoesNotReportClassProofBesideAnotherDifference(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		edge *fakeEdge
-	}{
-		{"a non-stochastic body difference", &fakeEdge{
-			pythonBody: forecastBody(t, "python", nil),
-			goBody:     forecastBody(t, "go", map[string]any{"backlogSize": 13, "p85Days": 4, "p85Date": forecastDay(4)}),
-		}},
-		{"an HTTP header difference", &fakeEdge{
-			pythonBody: forecastBody(t, "python", nil),
-			goBody:     forecastBody(t, "go", map[string]any{"p85Days": 4, "p85Date": forecastDay(4)}),
-			goHeaders:  map[string]string{"Content-Type": "application/graphql-response+json"},
-			pyHeaders:  map[string]string{"Content-Type": "application/json"},
-		}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			runner := capacityForecastRunner(t, c.edge)
-			outcomes, summary, err := runner.Run(context.Background())
-			if err != nil {
-				t.Fatalf("Run: %v", err)
-			}
-			if outcomes[0].ProvenUnder != "" || summary.ProvenUnderStochasticLeafClass != 0 || outcomes[0].DifferencesOutsideBaselineDefect == 0 {
-				t.Fatalf("proven_under=%q outside=%d", outcomes[0].ProvenUnder, outcomes[0].DifferencesOutsideBaselineDefect)
-			}
-		})
-	}
-}
-
-// A declaration naming a field the registered document does not select is
-// refused before any request is sent.
-func TestTheRunRefusesAClassTheDocumentDoesNotSelect(t *testing.T) {
-	edge := &fakeEdge{pythonBody: forecastBody(t, "python", nil), goBody: forecastBody(t, "go", nil)}
-	runner := capacityForecastRunner(t, edge)
-	runner.Documents["capacityForecast"] = strings.Replace(capacityForecastDocument(t), "    p95Items\n", "", 1)
-	outcomes, _, _ := runner.Run(context.Background())
-	if outcomes[0].RefusalReason != RefusalInvalidStochasticLeafClass {
-		t.Fatalf("got %s (%s)", outcomes[0].RefusalReason, outcomes[0].RefusalDetail)
-	}
-	if len(edge.seen) != 0 {
-		t.Fatalf("a request was sent under an invalid declaration: %d", len(edge.seen))
-	}
 }

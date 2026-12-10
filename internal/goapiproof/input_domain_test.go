@@ -148,39 +148,38 @@ func TestWriteRefusesEveryShapeOutsideItsContract(t *testing.T) {
 	}
 }
 
-// The unbound-binding logic, over the shapes its own input can take.
+// The build-binding logic, over the shapes its own input can take.
 // Its input is the SERVING BUILD HEADER as received, which unlike a Go
 // struct field genuinely can be absent, empty, padded or unexpected.
-func TestTheUnboundDowngradeOverEveryHeaderShape(t *testing.T) {
-	const realBuild = "b18e56fa79cfe20ce0f75df148144b832d92be36"
+func TestTheBuildBindingOverEveryHeaderShape(t *testing.T) {
+	const realBuild = runTestBuild
 	body := `{"data":{"featureFlags":[{"key":"a"}]}}`
 
 	for _, c := range []struct {
 		shape   string
 		header  string
-		bound   bool // the contract says this header BINDS the measurement
-		refused bool // ...or is refused outright as a wrong build
+		bound   bool   // the contract says this header BINDS the measurement
+		refusal string // ...or the named refusal it earns
 	}{
-		{"canonical", realBuild, true, false},
-		{"absent", "", false, false},
-		{"whitespace only", "   ", false, false},
-		{"padded canonical", "  " + realBuild + "  ", true, false},
-		{"out of vocabulary (another build)", "0000000000000000000000000000000000000000", false, true},
-		{"truncated (boundary-1)", realBuild[:len(realBuild)-1], false, true},
-		{"extended (boundary+1)", realBuild + "0", false, true},
+		{"canonical", realBuild, true, ""},
+		{"absent", "", false, RefusalGoEdgeCandidateBuildUnbound},
+		{"whitespace only", "   ", false, RefusalGoEdgeCandidateBuildUnbound},
+		{"padded canonical", "  " + realBuild + "  ", true, ""},
+		{"out of vocabulary (another build)", "0000000000000000000000000000000000000000", false, RefusalBuildMismatch},
+		{"truncated (boundary-1)", realBuild[:len(realBuild)-1], false, RefusalBuildMismatch},
+		{"extended (boundary+1)", realBuild + "0", false, RefusalBuildMismatch},
 	} {
 		c := c
 		t.Run(c.shape, func(t *testing.T) {
-			edge := &fakeEdge{goBody: body, pythonBody: body, goBuild: c.header}
-			runner := newRunner(t, edge, "canary")
+			runner := runnerAgainst(t, &planeStampingEdge{body: body, candidatePlane: "go", candidateBuild: c.header}, "canary")
 			outcomes, _, err := runner.Run(context.Background())
 
-			if c.refused {
+			if !c.bound {
 				if err == nil {
-					t.Fatalf("header shape %q must be REFUSED: it names a build the receipt would not", c.shape)
+					t.Fatalf("header shape %q must be REFUSED: it does not bind the build the receipt names", c.shape)
 				}
-				if outcomes[0].RefusalReason != RefusalBuildMismatch {
-					t.Fatalf("refused for %q, not build mismatch", outcomes[0].RefusalReason)
+				if outcomes[0].RefusalReason != c.refusal {
+					t.Fatalf("refused for %q, want %q", outcomes[0].RefusalReason, c.refusal)
 				}
 				return
 			}
@@ -188,20 +187,11 @@ func TestTheUnboundDowngradeOverEveryHeaderShape(t *testing.T) {
 				t.Fatalf("header shape %q: Run: %v", c.shape, err)
 			}
 			outcome := outcomes[0]
-			if c.bound {
-				if outcome.EdgeBuildBinding != EdgeBuildPresent {
-					t.Fatalf("header shape %q must BIND, got %q", c.shape, outcome.EdgeBuildBinding)
-				}
-				if outcome.TerminalState != TerminalStateMatch {
-					t.Fatalf("a bound match must stay a match, got %q", outcome.TerminalState)
-				}
-				return
+			if outcome.EdgeBuildBinding != EdgeBuildPresent {
+				t.Fatalf("header shape %q must BIND, got %q", c.shape, outcome.EdgeBuildBinding)
 			}
-			if outcome.EdgeBuildBinding != EdgeBuildAbsent {
-				t.Fatalf("header shape %q must NOT bind, got %q", c.shape, outcome.EdgeBuildBinding)
-			}
-			if outcome.TerminalState != TerminalStateUnsupported {
-				t.Fatalf("an UNBOUND match must be downgraded to unsupported, got %q -- otherwise it authorizes an enablement tied to no replica", outcome.TerminalState)
+			if !outcome.Executed || outcome.ProvenUnder != ProvenUnderGoOnly {
+				t.Fatalf("a bound measurement must prove, got executed=%v proven_under=%q", outcome.Executed, outcome.ProvenUnder)
 			}
 		})
 	}

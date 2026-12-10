@@ -6,9 +6,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/vektah/gqlparser/v2/ast"
-	"github.com/vektah/gqlparser/v2/parser"
 )
 
 // StochasticLeafClass declares the leaves of an operation whose values are
@@ -196,11 +193,6 @@ func validateStochasticLeafClass(opts Options) error {
 		if _, ok := opts.FloatTierB[path]; ok {
 			return fmt.Errorf("goapiproof: %q is both a stochastic leaf and a Tier-B float", path)
 		}
-		for _, defect := range opts.BaselineDefects {
-			if defectCovers(defect, path) {
-				return fmt.Errorf("goapiproof: stochastic leaf %q is also under baseline defect %s", path, defect.Ticket)
-			}
-		}
 		for _, list := range opts.OrderInsensitiveLists {
 			if strings.HasPrefix(path, list.Path+".") {
 				return fmt.Errorf("goapiproof: stochastic leaf %q lies inside the list %q", path, list.Path)
@@ -226,78 +218,6 @@ func validateStochasticLeafClass(opts Options) error {
 		}
 	}
 	return nil
-}
-
-// ValidateStochasticLeafClassAgainstDocument checks that every covered leaf,
-// and the base timestamp, is a field the registered document selects with no
-// sub-selection. A name the document does not select, or a field that has
-// its own selection set, is refused.
-func ValidateStochasticLeafClassAgainstDocument(opts Options, document string) error {
-	if err := validateStochasticLeafClass(opts); err != nil {
-		return err
-	}
-	class := opts.StochasticLeaves
-	if class == nil {
-		return nil
-	}
-	parsed, gqlErr := parser.ParseQuery(&ast.Source{Input: document})
-	if gqlErr != nil {
-		return fmt.Errorf("goapiproof: parse registered document: %w", gqlErr)
-	}
-	if len(parsed.Operations) != 1 {
-		return fmt.Errorf("goapiproof: registered document carries %d operations, want 1", len(parsed.Operations))
-	}
-	paths := class.Leaves()
-	if class.BaseTimestampPath != "" {
-		paths = append(paths, class.BaseTimestampPath)
-	}
-	for _, path := range paths {
-		segments := strings.Split(path, ".")[1:]
-		selection := parsed.Operations[0].SelectionSet
-		for i, segment := range segments {
-			field, found := selectedField(selection, segment, parsed.Fragments)
-			if !found {
-				return fmt.Errorf("goapiproof: stochastic leaf %q: the registered document does not select %q", path, strings.Join(segments[:i+1], "."))
-			}
-			last := i == len(segments)-1
-			if last && len(field.SelectionSet) > 0 {
-				return fmt.Errorf("goapiproof: stochastic leaf %q is a field with a sub-selection, not a leaf", path)
-			}
-			if !last && len(field.SelectionSet) == 0 {
-				return fmt.Errorf("goapiproof: stochastic leaf %q: %q is a leaf with nothing under it", path, strings.Join(segments[:i+1], "."))
-			}
-			selection = field.SelectionSet
-		}
-	}
-	return nil
-}
-
-// selectedField finds the field whose response key is name in a selection
-// set, following inline fragments and fragment spreads.
-func selectedField(selection ast.SelectionSet, name string, fragments ast.FragmentDefinitionList) (*ast.Field, bool) {
-	for _, item := range selection {
-		switch typed := item.(type) {
-		case *ast.Field:
-			key := typed.Alias
-			if key == "" {
-				key = typed.Name
-			}
-			if key == name {
-				return typed, true
-			}
-		case *ast.InlineFragment:
-			if field, ok := selectedField(typed.SelectionSet, name, fragments); ok {
-				return field, true
-			}
-		case *ast.FragmentSpread:
-			if definition := fragments.ForName(typed.Name); definition != nil {
-				if field, ok := selectedField(definition.SelectionSet, name, fragments); ok {
-					return field, true
-				}
-			}
-		}
-	}
-	return nil, false
 }
 
 // stochasticLookup reads one dotted path from a decoded `data` value.

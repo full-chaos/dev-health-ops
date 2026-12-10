@@ -65,11 +65,9 @@ func mcpParityExtraVariants(operation string, variants []goapiproof.Variant) []g
 	return out
 }
 
-// mcpParityOptions is the shape's own comparator configuration for Go against Go: the declared Python defects
-// describe a difference from Python, so none applies; the volatile fields stay excused; a declared tolerance applies
-// to the variants it names.
+// mcpParityOptions is the shape's own comparator configuration for Go against Go: the volatile fields stay
+// excused; a declared tolerance applies to the variants it names.
 func mcpParityOptions(operation, variant string, declared goapiproof.Options) goapiproof.Options {
-	declared.BaselineDefects = nil
 	for _, tolerance := range mcpParityTolerances() {
 		if tolerance.operation != operation || !mcpParityContains(tolerance.variants, variant) {
 			continue

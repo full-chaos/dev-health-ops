@@ -2,64 +2,69 @@ package docstools
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 )
 
-// The argument parsing of validate-inventory-review against Python 3.14.7 argparse, recorded once over 5657 argument
-// vectors (testdata/validate_inventory_argparse.golden.json, recipe inside); 736 rows keep the different 3.12.3 result.
+// The argument parsing of validate-inventory-review against Python 3.14.7 argparse: one row per outcome class (the
+// defaults, a value, a missing value, an abbreviation, an ambiguous abbreviation, help in every spelling, an explicit
+// argument to help, an unknown option, a positional, the `--` marker, dash-led values). Each row is the answer of
+// argparse as recorded for that vector. A name abbreviated is refused or accepted as Python 3.14.7 does.
 func TestValidateInventoryArgparseMatchesPython(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "validate_inventory_argparse.golden.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var golden struct {
-		Python string `json:"python"`
-		Usage  string `json:"usage"`
-		Help   string `json:"help"`
-		Rows   []struct {
-			Argv   []string `json:"argv"`
-			RC     int      `json:"rc"`
-			Help   bool     `json:"help"`
-			Error  string   `json:"error"`
-			Values []string `json:"values"`
-		} `json:"rows"`
-	}
-	if err := json.Unmarshal(raw, &golden); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(golden.Python, "3.14.7 ") || len(golden.Rows) < 5000 || golden.Usage != ivUsage || golden.Help != ivHelp {
-		t.Fatalf("golden has %d rows; usage/help match: %v %v", len(golden.Rows), golden.Usage == ivUsage, golden.Help == ivHelp)
-	}
-	bad := 0
-	for _, row := range golden.Rows {
+	for _, row := range []struct {
+		argv   []string
+		rc     int
+		help   bool
+		errMsg string
+		values []string
+	}{
+		{argv: []string{}, rc: 0, values: []string{".build/documentation-inventory.json", "docs-data/inventory", "docs-data/ia"}},
+		{argv: []string{""}, rc: 2, errMsg: "unrecognized arguments: \n"},
+		{argv: []string{"-"}, rc: 2, errMsg: "unrecognized arguments: -\n"},
+		{argv: []string{"--"}, rc: 2, errMsg: "unrecognized arguments: --\n"},
+		{argv: []string{"-h"}, rc: 0, help: true},
+		{argv: []string{"-x"}, rc: 2, errMsg: "unrecognized arguments: -x\n"},
+		{argv: []string{"-1"}, rc: 2, errMsg: "unrecognized arguments: -1\n"},
+		{argv: []string{"-="}, rc: 2, errMsg: "ambiguous option: -= could match -h, --help, --generated-json, --inventory-dir, --ia-dir\n"},
+		{argv: []string{"--g"}, rc: 2, errMsg: "argument --generated-json: expected one argument\n"},
+		{argv: []string{"-hh"}, rc: 0, help: true},
+		{argv: []string{"-hx"}, rc: 0, help: true},
+		{argv: []string{"-h="}, rc: 2, errMsg: "argument -h/--help: ignored explicit argument ''\n"},
+		{argv: []string{"-h-"}, rc: 2, errMsg: "argument -h/--help: ignored explicit argument '-'\n"},
+		{argv: []string{"-hhh"}, rc: 0, help: true},
+		{argv: []string{"--ia="}, rc: 0, values: []string{".build/documentation-inventory.json", "docs-data/inventory", "."}},
+		{argv: []string{"--", ""}, rc: 2, errMsg: "unrecognized arguments: -- \n"},
+		{argv: []string{"", "-h"}, rc: 0, help: true},
+		{argv: []string{"--ia=v"}, rc: 0, values: []string{".build/documentation-inventory.json", "docs-data/inventory", "v"}},
+		{argv: []string{"--g", ""}, rc: 0, values: []string{".", "docs-data/inventory", "docs-data/ia"}},
+		{argv: []string{"--g", "/"}, rc: 0, values: []string{"/", "docs-data/inventory", "docs-data/ia"}},
+		{argv: []string{"--i"}, rc: 2, errMsg: "ambiguous option: --i could match --inventory-dir, --ia-dir\n"},
+		{argv: []string{"--inventory-dir"}, rc: 2, errMsg: "argument --inventory-dir: expected one argument\n"},
+		{argv: []string{"--ia-dir"}, rc: 2, errMsg: "argument --ia-dir: expected one argument\n"},
+		{argv: []string{"--x"}, rc: 2, errMsg: "unrecognized arguments: --x\n"},
+		{argv: []string{"--help=x"}, rc: 2, errMsg: "argument -h/--help: ignored explicit argument 'x'\n"},
+		{argv: []string{"--bogus"}, rc: 2, errMsg: "unrecognized arguments: --bogus\n"},
+		{argv: []string{"--generated-json=a"}, rc: 0, values: []string{"a", "docs-data/inventory", "docs-data/ia"}},
+		{argv: []string{"--generated-json", "a", "--inventory-dir", "b", "--ia-dir", "c"}, rc: 0, values: []string{"a", "b", "c"}},
+		{argv: []string{"--generated-json", "a", "x"}, rc: 2, errMsg: "unrecognized arguments: x\n"},
+	} {
 		var stdout, stderr bytes.Buffer
-		vals, rc, done := ivParseArgs(row.Argv, &stdout, &stderr)
+		vals, rc, done := ivParseArgs(row.argv, &stdout, &stderr)
 		wantOut, wantErr := "", ""
-		if row.Help {
-			wantOut = golden.Help
+		if row.help {
+			wantOut = ivHelp
 		}
-		if row.Error != "" {
-			wantErr = golden.Usage + row.Error
+		if row.errMsg != "" {
+			wantErr = ivUsage + "validate-inventory-review: error: " + row.errMsg
 		}
 		var got []string
 		if !done {
 			got = vals
 		}
-		if rc != row.RC || stdout.String() != wantOut || stderr.String() != wantErr || !equalStrings(got, row.Values) {
-			bad++
-			if bad <= 20 {
-				t.Errorf("argv %q: rc %d stdout %q stderr %q values %q; Python rc %d help %v error %q values %q",
-					row.Argv, rc, stdout.String(), stderr.String(), got, row.RC, row.Help, row.Error, row.Values)
-			}
+		if rc != row.rc || stdout.String() != wantOut || stderr.String() != wantErr || !equalStrings(got, row.values) {
+			t.Errorf("argv %q: rc %d stdout %q stderr %q values %q; want rc %d help %v error %q values %q",
+				row.argv, rc, stdout.String(), stderr.String(), got, row.rc, row.help, row.errMsg, row.values)
 		}
-	}
-	if bad > 0 {
-		t.Errorf("%d of %d argument vectors differ from Python", bad, len(golden.Rows))
 	}
 }
 

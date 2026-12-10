@@ -107,14 +107,32 @@ func TestResolve_EmptyWindowShape(t *testing.T) {
 	}
 }
 
-func TestResolve_EmptyFiltersAreNotWildcards(t *testing.T) {
+func TestResolve_EmptyRepoIDsIsNoScope(t *testing.T) {
+	now := time.Date(2026, 3, 5, 10, 0, 0, 0, time.UTC)
+	for _, breakout := range []model.CompoundingRiskScope{model.CompoundingRiskScopeRepo, model.CompoundingRiskScopeTeam} {
+		reads := map[string][]string{}
+		for name, repoIDs := range map[string][]string{"absent": nil, "empty": {}} {
+			c := &recordClient{}
+			f := &model.CompoundingRiskFilterInput{Breakout: breakout, RepoIds: repoIDs, TrendDays: 30}
+			if _, err := Resolve(context.Background(), c, "o", f, now); err != nil {
+				t.Fatal(err)
+			}
+			reads[name] = c.statements
+		}
+		if len(reads["empty"]) == 0 || !reflect.DeepEqual(reads["empty"], reads["absent"]) {
+			t.Errorf("%s: an empty repoIds must read as an absent one:\nabsent %v\nempty  %v", breakout, reads["absent"], reads["empty"])
+		}
+	}
+}
+
+func TestResolve_BlankOnlyRepoIDsStillFilter(t *testing.T) {
 	c := &recordClient{}
-	f := &model.CompoundingRiskFilterInput{Breakout: model.CompoundingRiskScopeRepo, RepoIds: []string{}, TrendDays: 30}
+	f := &model.CompoundingRiskFilterInput{Breakout: model.CompoundingRiskScopeRepo, RepoIds: []string{""}, TrendDays: 30}
 	if _, err := Resolve(context.Background(), c, "o", f, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.statements) != 0 {
-		t.Fatalf("an empty repo filter excludes everything and must not query: %v", c.statements)
+	if len(c.statements) == 0 || !strings.Contains(c.statements[0], "{repo_ids:Array(String)}") {
+		t.Fatalf("a blank-only repoIds is a filter: %v", c.statements)
 	}
 }
 

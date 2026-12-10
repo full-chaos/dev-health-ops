@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -204,12 +205,17 @@ func plantDoc(t *testing.T, wf string, doc yamlMap) string {
 	return out
 }
 
-// replaceInRun replaces from with to in each step run of a job that holds it.
+// replaceInRun replaces from with to on the first non-comment line of each step run that holds it.
 func replaceInRun(from, to string) func(yamlMap) {
 	return func(j yamlMap) {
 		for _, s := range stepsOf(j) {
-			if r := asString(s["run"]); strings.Contains(r, from) {
-				s["run"] = strings.Replace(r, from, to, 1)
+			lines := strings.Split(asString(s["run"]), "\n")
+			for i, l := range lines {
+				if !strings.HasPrefix(strings.TrimLeft(l, " \t"), "#") && strings.Contains(l, from) {
+					lines[i] = strings.Replace(l, from, to, 1)
+					s["run"] = strings.Join(lines, "\n")
+					break
+				}
 			}
 		}
 	}
@@ -369,8 +375,11 @@ func ifWellFormed(expr string) bool {
 			stack = stack[:len(stack)-1]
 		}
 	}
-	return !inQuote && len(stack) == 0 && ifOperandsNonEmpty(s)
+	return !inQuote && len(stack) == 0 && !ifSplitToken.MatchString(ifUnquoted(s)) && ifOperandsNonEmpty(s)
 }
+
+// ifSplitToken finds a blank inside a name or an operator outside quotes: `a.b c`, `= =`, `& &`.
+var ifSplitToken = regexp.MustCompile(`[\w.\])][ \t]+[\w.(\[]|[=!<>][ \t]+=|&[ \t]+&|\|[ \t]+\|`)
 
 // ifOperandsNonEmpty walks the && / || tree (and groups) of a balanced expression for an empty operand.
 func ifOperandsNonEmpty(s string) bool {
@@ -392,6 +401,9 @@ func ifOperandsNonEmpty(s string) bool {
 			}
 		}
 		return true
+	}
+	if strings.HasPrefix(s, "!(") && ifCloseOf(s, 1) == len(s)-1 {
+		return ifOperandsNonEmpty(s[1:])
 	}
 	return true
 }
@@ -605,10 +617,12 @@ func gatedJobSame(got, job, mode, expr string) bool {
 	return len(p) == 3 && p[0] == job && p[1] == mode && ifValueSame(p[2], expr)
 }
 
-// runHasLine reports whether one code line of run, read with Bash blanks, is want.
+// runHasLine reports whether one code line of run, read with Bash blanks and not joined to a line by a backslash, is want.
 func runHasLine(run, want string) bool {
-	for _, l := range strings.Split(shellCode(run), "\n") {
-		if squash(l) == squash(want) {
+	lines := strings.Split(shellCode(run), "\n")
+	for i, l := range lines {
+		joined := strings.HasSuffix(l, "\\") || i > 0 && strings.HasSuffix(lines[i-1], "\\")
+		if !joined && squash(l) == squash(want) {
 			return true
 		}
 	}

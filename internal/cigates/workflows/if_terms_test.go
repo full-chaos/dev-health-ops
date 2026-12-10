@@ -170,3 +170,41 @@ func TestIfSameIgnoresParenthesesAroundAComparisonOperand(t *testing.T) {
 		}
 	}
 }
+
+func TestIfSameReadsAtomTokensNotSpacing(t *testing.T) {
+	same := [][2]string{
+		{"contains(github.event.pull_request.labels.*.name,'ci:full')", "contains(github.event.pull_request.labels.*.name, 'ci:full')"},
+		{"github.event[ 'action' ] == 'opened'", "github.event['action'] == 'opened'"},
+		{"startsWith( github.ref , 'refs/tags/' ) && x", "x && startsWith(github.ref, 'refs/tags/')"},
+	}
+	for _, c := range same {
+		if !ifSame(c[0], c[1]) {
+			t.Errorf("ifSame(%q, %q) = false, want true", c[0], c[1])
+		}
+	}
+	if ifSame("x == 'a b'", "x == 'ab'") {
+		t.Errorf("spacing inside a quoted value must still count")
+	}
+}
+
+func TestIfMalformedExpressionsNeverMatch(t *testing.T) {
+	differ := [][2]string{
+		{"(a == 'b']", "(a == 'b')"},
+		{"[a == 'b')", "(a == 'b')"},
+		{"a == 'b' &&", "a == 'b'"},
+		{"&& a == 'b'", "a == 'b'"},
+		{"a == 'b' || || c", "a == 'b' || c"},
+		{"${{ a }} || ${{ b }}", "a || b"},
+	}
+	for _, c := range differ {
+		if ifSame(c[0], c[1]) {
+			t.Errorf("ifSame(%q, %q) = true, want false (malformed)", c[0], c[1])
+		}
+	}
+	if ifHoldsGate("x && (a]", "x") || ifHoldsGate("x &&", "x") {
+		t.Errorf("ifHoldsGate accepts a malformed expression")
+	}
+	if !ifHoldsGate("y && x", "x") {
+		t.Errorf("ifHoldsGate refuses a well-formed expression")
+	}
+}

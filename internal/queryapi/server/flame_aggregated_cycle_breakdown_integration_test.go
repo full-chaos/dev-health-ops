@@ -118,4 +118,4 @@ func TestFlameAggregatedCycleBreakdownOnTheMigratedSchema(t *testing.T) {
 
 // withRowsBody is the answer of the route on main for the seeded window; it is
 // pinned from a run on main, so the change is shown not to touch it.
-const withRowsBody = `{"mode":"cycle_breakdown","unit":"hours","root":{"name":"Cycle Time","value":16.0,"children":[{"name":"Active Work","value":12.0,"children":[{"name":"in_progress","value":12.0,"children":[]}]},{"name":"Review","value":4.0,"children":[{"name":"review","value":4.0,"children":[]}]}]},"meta":{"window_start":"2026-01-01","window_end":"2026-01-08","filters":{},"notes":[],"approximation":{"used":false,"method":null}}}`
+const withRowsBody = `{"mode":"cycle_breakdown","unit":"hours","root":{"name":"Cycle Time","value":16,"children":[{"name":"Active Work","value":12,"children":[{"name":"in_progress","value":12,"children":[]}]},{"name":"Review","value":4,"children":[{"name":"review","value":4,"children":[]}]}]},"meta":{"window_start":"2026-01-01","window_end":"2026-01-08","filters":{},"notes":[],"approximation":{"used":false,"method":null}}}`

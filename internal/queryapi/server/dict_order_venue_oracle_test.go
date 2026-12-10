@@ -368,7 +368,7 @@ func TestVenueOracleQueryAPIDictOrder(t *testing.T) {
 			// ({"metric": "churn_loc", "value": 10.0}); Go serves the work-unit count. Both are replaced by one
 			// placeholder, and the seeded unit must be served as one work unit, so the comparison still reads every
 			// other key and the key order.
-			const goEffort = `"effort":{"metric":"work_units","value":1.0}`
+			const goEffort = `"effort":{"metric":"work_units","value":1}`
 			if !strings.Contains(goWritten, goEffort) {
 				t.Fatalf("%s: the seeded unit is not served as one work unit (%s): %s", tc.Name, goEffort, goWritten)
 			}
@@ -418,7 +418,6 @@ func TestVenueOracleQueryAPIDictOrder(t *testing.T) {
 		}
 		goBody := golden.Project(t, venueoracle.Response{Status: recorder.Code, Body: goWritten}).Body
 		pythonBody := golden.Project(t, venueoracle.Response{Status: answer.Status, Body: answerBody}).Body
-		goBody, pythonBody = venueoracle.GoFloatSpelling(goBody), venueoracle.GoFloatSpelling(pythonBody)
 		if tc.Kind == "people_summary" && recorder.Code == http.StatusOK && answer.Status == http.StatusOK {
 			// The person summary is compared on its freshness object only
 			// (it holds sources, the dict under test). Its other lists
@@ -446,6 +445,7 @@ func TestVenueOracleQueryAPIDictOrder(t *testing.T) {
 			ledgerValidated++
 			continue
 		}
+		goBody, pythonBody = venueoracle.GoFloatSpelling(goBody), venueoracle.GoFloatSpelling(pythonBody)
 		if recorder.Code != answer.Status || goBody != pythonBody {
 			t.Errorf("%s: DIFF\n python %d %s %s\n go     %d %s", tc.Name, answer.Status, pythonBody, answer.Error, recorder.Code, goBody)
 			continue

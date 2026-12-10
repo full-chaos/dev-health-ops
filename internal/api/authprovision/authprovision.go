@@ -84,7 +84,7 @@ func ReasonOf(err error) string {
 	return ""
 }
 
-var reasonPattern = regexp.MustCompile(`^[a-z][a-z_]{0,63}$`)
+var reasonPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{2,63}$`)
 
 // Core posts JSON to one auth-service with the go-api workload token: no
 // environment proxy, no redirect followed, a bounded answer, and no credential
@@ -152,12 +152,12 @@ func (c *Core) PostExpecting(ctx context.Context, path string, request, answer a
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxAnswerBytes+1))
 	switch {
+	case err != nil:
+		return fmt.Errorf("%w: reading the answer", ErrUnavailable)
 	case response.StatusCode >= 400 && response.StatusCode < 500:
 		return &Refused{Status: response.StatusCode, Reason: reasonIn(body), RetryAfter: retryAfterIn(response)}
 	case !slices.Contains(statuses, response.StatusCode):
 		return fmt.Errorf("%w: status %d", ErrUnavailable, response.StatusCode)
-	case err != nil:
-		return fmt.Errorf("%w: reading the answer", ErrUnavailable)
 	case len(body) > maxAnswerBytes:
 		return fmt.Errorf("%w: answer over %d bytes", ErrUnavailable, maxAnswerBytes)
 	}

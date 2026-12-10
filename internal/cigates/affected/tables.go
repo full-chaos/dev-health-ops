@@ -40,10 +40,18 @@ type tables struct {
 	// reach: package<TAB>site -> the packages whose programs reach the site (reach.d)
 	reach     map[string]map[string]bool
 	reachRows map[string]string // reach.d row -> its file:line
+	// reachSel: the plan reads a reach store (plan-verdict --reach-store): the stored reachers of the sites selectReach
+	// allows, the closure of the rest; reach.d is then not read. nil: reach.d.
+	reachSel *reachSelection
 }
 
-// reachOf is the reachers of a code-scope site, and whether reach.d places it (no `*` row).
+// reachOf is the reachers of a code-scope site, and whether they stand in for its reverse import closure: with a reach
+// store, the stored reachers selectReach allows; else the reach.d rows of a site reach.d places (no `*` row).
 func (t *tables) reachOf(pkg, site string) (map[string]bool, bool) {
+	if t.reachSel != nil {
+		rs, ok := t.reachSel.stored[pkg+"\t"+site]
+		return rs, ok
+	}
 	rs, ok := t.reach[pkg+"\t"+site]
 	if !ok || rs[reachAny] {
 		return nil, false
@@ -397,6 +405,68 @@ func (t *tables) setGenerated(reads []Read) error {
 		}
 	}
 	return nil
+}
+
+// reachSelection is what the plan selects for each head code-scope site from a reach store (CHAOS-15209), the one rule
+// of plan-verdict --reach-store and plan-reads --reach-assert. S is the store tree, H the head, Δ the package
+// directories that own a .go file that differs between S and H. A site k of package P uses the stored reachers R_S(k)
+// only when the store has a row for k, the row is not `*`, and the head reads of k are a subset of the stored ones by
+// fingerprint; any other site selects closure(P). When any site uses R_S, closure(Δ) is selected too. A true head
+// reacher D of k: (1) D's program links a package of Δ: closure(Δ) holds D; (2) no package of D's program changed: k's
+// file and every read of k are as stored, so D is in R_S(k) (RTA soundness, as reach.d); (3) no row, `*`, or a new
+// read: closure(P) holds every program that runs code of P. A store that is missing or refused selects closure(P)
+// for every site (never FULL for that alone).
+type reachSelection struct {
+	stored  map[string]map[string]bool // site key -> stored reachers, for the sites that use the store
+	closure map[string]string          // site key -> why the closure of its package is selected
+	delta   []string                   // Δ, sorted
+}
+
+// selectReach applies the rule to the code-scope sites of the head reads. st is nil when unusable names a miss or a
+// refusal of the store.
+func selectReach(st *reachStore, unusable string, delta []string, headReads []Read) *reachSelection {
+	sel := &reachSelection{stored: map[string]map[string]bool{}, closure: map[string]string{}, delta: delta}
+	for k, rs := range codeSites(headReads) {
+		why := unusable
+		if st != nil {
+			why = st.closureWhy(k, siteFingerprint(rs))
+		}
+		if why != "" {
+			sel.closure[k] = why
+			continue
+		}
+		sel.stored[k] = st.reach[k]
+	}
+	return sel
+}
+
+// closureWhy is why site k with head fingerprint fp must select its package closure; "" when its stored reachers stand.
+func (st *reachStore) closureWhy(k string, fp []string) string {
+	rs := st.reach[k]
+	if len(rs) == 0 {
+		return "the store has no row for the site"
+	}
+	if rs[reachAny] {
+		return "the store does not place the site (`*`)"
+	}
+	stored := map[string]bool{}
+	for _, f := range st.sites[k] {
+		stored[f] = true
+	}
+	for _, f := range fp {
+		if !stored[f] {
+			return "the site has a read the store did not see"
+		}
+	}
+	return ""
+}
+
+// usesStore reports whether some site uses stored reachers: the plan then selects closure(Δ).
+func (s *reachSelection) usesStore() bool { return len(s.stored) > 0 }
+
+// setReachStore makes the plan read the store instead of reach.d (selectReach over the head reads).
+func (t *tables) setReachStore(st *reachStore, unusable string, delta []string, headReads []Read) {
+	t.reachSel = selectReach(st, unusable, delta, headReads)
 }
 
 // validFilter: `*`, or `*` and a suffix with no slash and no other wildcard.

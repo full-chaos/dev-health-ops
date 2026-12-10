@@ -24,7 +24,9 @@ import (
 // rows to the key with a digest; the digest catches accident and is NOT authentication: CI therefore lets only pull
 // requests read a store (--reach-cache-fresh on every other event), and the stored result is compared with reach.d
 // like a computed one. Any doubt (a go command failing, a replace outside the repository, a foreign store) recomputes.
-const reachCacheSchema = "reach-cache-v2"
+// Schema v3 (CHAOS-15209) adds the commit (sha) to the header and a fingerprint line per code-scope site to the body: the
+// plan reads a store of an older commit (--reach-store) and uses its rows only for sites whose reads it has not changed.
+const reachCacheSchema = "reach-cache-v3"
 
 var embedLine = regexp.MustCompile(`(?m)^//go:embed[ \t]+(.+)$`)
 
@@ -279,18 +281,81 @@ func goEnvLine(root string) (string, error) {
 	return strings.Join(parts, "|"), nil
 }
 
-func reachRowsText(rows map[string]bool) string {
+// reachStoreName is the store file `plan-reads --reach-store-out DIR` writes, and the file `--reach-store DIR` and
+// `--reach-assert DIR` read.
+const reachStoreName = "reach-store.tsv"
+
+// reachSiteLine starts a fingerprint line of the store body: `#site package<TAB>site<TAB>fp,fp,...` (siteFingerprint).
+const reachSiteLine = "#site "
+
+// reachStore is one parsed store: the rows reachRows computed for the tree of commit sha (key: its reachKey), the
+// fingerprint of each code-scope site those rows were computed for, and the rows by site.
+type reachStore struct {
+	key, sha string
+	rows     map[string]bool            // package<TAB>site<TAB>reacher
+	sites    map[string][]string        // package<TAB>site -> read fingerprints
+	reach    map[string]map[string]bool // package<TAB>site -> reachers (`*` and `-` included)
+}
+
+// reachStoreBody is the store body: the #site lines, then the rows, each sorted.
+func reachStoreBody(rows map[string]bool, sites map[string][]string) string {
 	var b strings.Builder
+	for _, k := range sortedKeys(sites) {
+		b.WriteString(reachSiteLine + k + "\t" + strings.Join(sites[k], ",") + "\n")
+	}
 	for _, r := range sortedKeys(rows) {
 		b.WriteString(r + "\n")
 	}
 	return b.String()
 }
 
-// reachStoreHeader binds the rows to the key: a store whose rows were edited after it was written fails the digest.
-func reachStoreHeader(key, rows string) string {
-	sum := sha256.Sum256([]byte(rows))
-	return "# " + reachCacheSchema + " key " + key + " rows-sha256 " + hex.EncodeToString(sum[:])
+// reachStoreHeader binds the body to the schema, the key and the commit: the digest covers the header's own fields and
+// the body, so a store whose rows, fingerprints, key or commit were edited after it was written fails it. sha is `-` in
+// a store of --reach-cache (bound to the key only).
+func reachStoreHeader(key, sha, body string) string {
+	head := "# " + reachCacheSchema + " key " + key + " sha " + sha
+	sum := sha256.Sum256([]byte(head + "\n" + body))
+	return head + " rows-sha256 " + hex.EncodeToString(sum[:])
+}
+
+// parseReachStore checks the schema and the digest of a store and parses it; reason names why it was refused.
+func parseReachStore(b []byte) (*reachStore, string) {
+	head, body, found := strings.Cut(string(b), "\n")
+	f := strings.Split(head, " ")
+	if !found || len(f) != 8 || f[0] != "#" || f[2] != "key" || f[4] != "sha" || f[6] != "rows-sha256" {
+		return nil, "its first line is not a reach store header"
+	}
+	if f[1] != reachCacheSchema {
+		return nil, "schema " + f[1] + " is not " + reachCacheSchema
+	}
+	if head != reachStoreHeader(f[3], f[5], body) {
+		return nil, "its header does not bind its rows (rows-sha256)"
+	}
+	st := &reachStore{key: f[3], sha: f[5], rows: map[string]bool{}, sites: map[string][]string{}, reach: map[string]map[string]bool{}}
+	for _, l := range strings.Split(body, "\n") {
+		if l == "" {
+			continue
+		}
+		if fp, ok := strings.CutPrefix(l, reachSiteLine); ok {
+			p := strings.Split(fp, "\t")
+			if len(p) != 3 || p[2] == "" {
+				return nil, "a malformed #site line: " + l
+			}
+			st.sites[p[0]+"\t"+p[1]] = strings.Split(p[2], ",")
+			continue
+		}
+		p := strings.Split(l, "\t")
+		if len(p) != 3 {
+			return nil, "a malformed row: " + l
+		}
+		st.rows[l] = true
+		k := p[0] + "\t" + p[1]
+		if st.reach[k] == nil {
+			st.reach[k] = map[string]bool{}
+		}
+		st.reach[k][p[2]] = true
+	}
+	return st, ""
 }
 
 // loadReachStore returns the rows stored for key. ok is false when there is no usable store; reason names why a file that
@@ -300,32 +365,28 @@ func loadReachStore(dir, key string) (rows map[string]bool, reason string, ok bo
 	if err != nil {
 		return nil, "", false
 	}
-	head, body, found := strings.Cut(string(b), "\n")
-	if !found || head != reachStoreHeader(key, body) {
+	st, reason := parseReachStore(b)
+	if st == nil {
+		return nil, reason, false
+	}
+	if st.key != key {
 		return nil, "its header does not bind its rows to this key", false
 	}
-	rows = map[string]bool{}
-	for _, l := range strings.Split(body, "\n") {
-		if l != "" {
-			rows[l] = true
-		}
-	}
-	return rows, "", true
+	return st.rows, "", true
 }
 
-// writeReachStore writes the rows for key atomically.
-func writeReachStore(dir, key string, rows map[string]bool) error {
+// writeReachStore writes the rows and the site fingerprints for key and commit sha atomically to file.
+func writeReachStore(file, key, sha string, rows map[string]bool, sites map[string][]string) error {
+	dir := filepath.Dir(file)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	body := reachRowsText(rows)
-	var b strings.Builder
-	b.WriteString(reachStoreHeader(key, body) + "\n" + body)
+	body := reachStoreBody(rows, sites)
 	tmp, err := os.CreateTemp(dir, "reach-tmp-*")
 	if err != nil {
 		return err
 	}
-	if _, err := tmp.WriteString(b.String()); err != nil {
+	if _, err := tmp.WriteString(reachStoreHeader(key, sha, body) + "\n" + body); err != nil {
 		tmp.Close()
 		os.Remove(tmp.Name())
 		return err
@@ -334,5 +395,5 @@ func writeReachStore(dir, key string, rows map[string]bool) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	return os.Rename(tmp.Name(), reachStoreFile(dir, key))
+	return os.Rename(tmp.Name(), file)
 }

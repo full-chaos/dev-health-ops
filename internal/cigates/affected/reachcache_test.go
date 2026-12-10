@@ -261,12 +261,12 @@ func TestReachCacheStoreIsNeverTrusted(t *testing.T) {
 	if lines := strings.Split(strings.TrimRight(string(good), "\n"), "\n"); len(lines) > 2 {
 		refused("a missing row", strings.Join(lines[:len(lines)-1], "\n")+"\n")
 	}
-	refused("a header without the rows digest", "# reach-cache-v2 key "+key+"\n"+strings.SplitN(string(good), "\n", 2)[1])
+	refused("a header without the rows digest", "# reach-cache-v3 key "+key+" sha -\n"+strings.SplitN(string(good), "\n", 2)[1])
 	// A store whose header digest matches its rows but whose rows differ from reach.d is still compared: RED.
 	rows := strings.SplitN(string(good), "\n", 2)[1]
 	rows += "b\tghost.go\tc\n"
-	digest := sha256.Sum256([]byte(rows))
-	write("# reach-cache-v2 key " + key + " rows-sha256 " + hex.EncodeToString(digest[:]) + "\n" + rows)
+	digest := sha256.Sum256([]byte("# reach-cache-v3 key " + key + " sha -\n" + rows))
+	write("# reach-cache-v3 key " + key + " sha - rows-sha256 " + hex.EncodeToString(digest[:]) + "\n" + rows)
 	if res := reachRun(t, f.root, env, "--reach", "--reach-cache", store); res.code != 1 || !strings.Contains(res.stdout, "reach: reused") {
 		t.Fatalf("a consistent store that differs from reach.d must be reused and compared (RED), exit %d:\n%s%s", res.code, res.stdout, res.stderr)
 	}
@@ -275,7 +275,7 @@ func TestReachCacheStoreIsNeverTrusted(t *testing.T) {
 		"other key":  strings.Replace(string(good), key, strings.Repeat("0", 64), 1),
 		"empty":      "",
 		"no header":  "b\tb.go\tc\n",
-		"old schema": strings.Replace(string(good), "reach-cache-v2", "reach-cache-v1", 1),
+		"old schema": strings.Replace(string(good), "reach-cache-v3", "reach-cache-v2", 1),
 	} {
 		write(body)
 		res := reachRun(t, f.root, env, "--reach", "--reach-cache", store)
@@ -442,8 +442,8 @@ func TestReachCacheFreshNeverReadsAndOverwritesAForgedStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := strings.SplitN(string(good), "\n", 2)[1] + "b\tghost.go\tc\n"
-	digest := sha256.Sum256([]byte(rows))
-	forged := "# reach-cache-v2 key " + key + " rows-sha256 " + hex.EncodeToString(digest[:]) + "\n" + rows
+	digest := sha256.Sum256([]byte("# reach-cache-v3 key " + key + " sha -\n" + rows))
+	forged := "# reach-cache-v3 key " + key + " sha - rows-sha256 " + hex.EncodeToString(digest[:]) + "\n" + rows
 	if err := os.WriteFile(file, []byte(forged), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +502,7 @@ func TestReachCacheACorruptStoreIsAMissNotAFailure(t *testing.T) {
 	}
 	env := reachEnv()
 	key := reachKeyOf(t, f.root, env)
-	for name, body := range map[string][]byte{"binary": {0x00, 0xff, 0xfe, 0x01}, "truncated header": []byte("# reach-cache-v2 key " + key[:10])} {
+	for name, body := range map[string][]byte{"binary": {0x00, 0xff, 0xfe, 0x01}, "truncated header": []byte("# reach-cache-v3 key " + key[:10])} {
 		store := t.TempDir()
 		if err := os.WriteFile(filepath.Join(store, "reach-"+key+".tsv"), body, 0o644); err != nil {
 			t.Fatal(err)

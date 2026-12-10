@@ -1,9 +1,17 @@
 package racescope
 
-import "github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
+import (
+	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/cacheinputs"
+)
 
 // Names of the shared repo-input helpers in this package.
-var (
-	trackRepo    = cacheinputs.TrackRepo
-	testLogOpens = cacheinputs.OpenedByTestRun
-)
+func trackRepo(root string) error {
+	return cacheinputs.TrackRepo(root)
+}
+
+func testLogOpens(t *testing.T, args ...string) map[string]bool {
+	t.Helper()
+	return cacheinputs.OpenedByTestRun(t, args...)
+}

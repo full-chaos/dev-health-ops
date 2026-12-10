@@ -34,7 +34,10 @@ func TestGoAPIToolsRuntimeStageInstallsCACertificates(t *testing.T) {
 
 func TestDockerImagesWorkflowChecksTheCABundleInTheBuiltImage(t *testing.T) {
 	root := rootOf(t)
-	if !strings.Contains(readFile(t, filepath.Join(root, ".github", "workflows", "docker-images.yml")), "/etc/ssl/certs/ca-certificates.crt") {
-		t.Fatal("docker-images.yml no longer checks /etc/ssl/certs/ca-certificates.crt in the built image")
+	for _, step := range stepsOf(jobsOf(loadWf(t, root, "docker-images.yml"))["go-api-tools-build"]) {
+		if strings.Contains(asString(step["run"]), "/etc/ssl/certs/ca-certificates.crt") {
+			return
+		}
 	}
+	t.Fatal("job go-api-tools-build of docker-images.yml no longer checks /etc/ssl/certs/ca-certificates.crt in the built image")
 }

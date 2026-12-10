@@ -213,27 +213,25 @@ func TestEveryVenueGoAPIStartSetsUsersOwned(t *testing.T) {
 // (ci/check_auth_k8s.sh, ci/rehearse_auth_key_rotation_k3s.sh, ci/pdp_load_k3s.sh) render through deploy/helm at authService.phase 1 or 2,
 // where the chart sets no AUTH_USERS_OWNED: that is the chart's usersOwnedStage key, CHAOS-13351 PR-C, and not this cell.
 
-// composeServiceBlock is the text of a top-level compose service: from its header to the next service header.
-func composeServiceBlock(text, name string) string {
-	header := "\n  " + name + ":\n"
-	from := strings.Index(text, header)
-	if from < 0 {
-		return ""
-	}
-	rest := text[from+len(header):]
-	if to := regexp.MustCompile("\n  [a-z0-9-]+:\n").FindStringIndex(rest); to != nil {
-		rest = rest[:to[0]]
-	}
-	return rest
+// composeUsersOwned reports whether the parsed environment of a compose service defaults AUTH_USERS_OWNED to true.
+func composeUsersOwned(env map[string]*string) bool {
+	v := env["AUTH_USERS_OWNED"]
+	return v != nil && *v == "true"
 }
 
-func hasUsersOwnedTrue(text string) bool {
-	for _, line := range strings.Split(text, "\n") {
-		if usersOwnedTrueRe.MatchString(line) {
-			return true
-		}
+func withKey(env map[string]*string, key, value string) map[string]*string {
+	out := map[string]*string{}
+	for k, v := range env {
+		out[k] = v
 	}
-	return false
+	out[key] = &value
+	return out
+}
+
+func withoutKey(env map[string]*string, key string) map[string]*string {
+	out := withKey(env, key, "")
+	delete(out, key)
+	return out
 }
 
 func authFlagsRowOwned(tsv string) bool {
@@ -316,12 +314,14 @@ func TestEveryVenueAuthServiceStartSetsUsersOwned(t *testing.T) {
 		}
 		return string(raw)
 	}
-	compose, stack, flags := read("compose.yml"), read("ci/live_e2e_auth_stack.sh"), read("ci/live_e2e_auth_flags.tsv")
-	block := composeServiceBlock(compose, "auth-service")
-	if block == "" || !strings.Contains(block, "DEV_HEALTH_GO_AUTH_SERVICE_IMAGE") {
-		t.Fatal("FAIL: compose.yml has no auth-service service block that runs the auth-service image")
+	stack, flags := read("ci/live_e2e_auth_stack.sh"), read("ci/live_e2e_auth_flags.tsv")
+	composePath := filepath.Join(root, "compose.yml")
+	service := asMap(asMap(parseYAML(t, read("compose.yml"), "compose.yml")["services"])["auth-service"])
+	if !strings.Contains(asString(service["image"]), "DEV_HEALTH_GO_AUTH_SERVICE_IMAGE") {
+		t.Fatal("FAIL: compose.yml has no auth-service service that runs the auth-service image")
 	}
-	if !hasUsersOwnedTrue(block) {
+	env := mergedServiceEnv(readEnvCompose(t, composePath), nil)["auth-service"]
+	if !composeUsersOwned(env) {
 		t.Errorf("FAIL: compose.yml auth-service never sets AUTH_USERS_OWNED to true; unset is false, users not owned (CHAOS-13356)")
 	}
 	if !strings.Contains(stack, `with-env auth-service "${STATE}" -- "${STATE}/bin/auth-service"`) {
@@ -336,8 +336,8 @@ func TestEveryVenueAuthServiceStartSetsUsersOwned(t *testing.T) {
 		name string
 		got  bool
 	}{
-		{"M1 compose auth-service without the switch", hasUsersOwnedTrue(strings.ReplaceAll(block, "AUTH_USERS_OWNED", "AUTH_USERS_OWNED_X"))},
-		{"M2 compose auth-service switch false", hasUsersOwnedTrue(strings.ReplaceAll(block, "${AUTH_USERS_OWNED:-true}", "false"))},
+		{"M1 compose auth-service without the switch", composeUsersOwned(withoutKey(env, "AUTH_USERS_OWNED"))},
+		{"M2 compose auth-service switch false", composeUsersOwned(withKey(env, "AUTH_USERS_OWNED", "false"))},
 		{"M3 flags row absent", authFlagsRowOwned(strings.ReplaceAll(flags, "auth-service\tAUTH_USERS_OWNED\ttrue", "auth-service\tAUTH_X\ttrue"))},
 		{"M4 flags row false", authFlagsRowOwned(strings.ReplaceAll(flags, "auth-service\tAUTH_USERS_OWNED\ttrue", "auth-service\tAUTH_USERS_OWNED\tfalse"))},
 	} {

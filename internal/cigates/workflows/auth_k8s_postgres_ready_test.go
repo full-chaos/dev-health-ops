@@ -1,10 +1,15 @@
 package workflows_test
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // The postgres image's entrypoint runs initdb scripts on a temporary server that listens on the unix
@@ -16,16 +21,30 @@ func TestAuthK8sProofPostgresReadinessProbeUsesTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var probe string
-	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.Contains(line, "pg_isready") {
-			probe = line
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	var command []any
+	for {
+		var doc yamlMap
+		if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatalf("parse ci/auth_k8s/postgres.yaml: %v", err)
+		}
+		if doc["kind"] != "Deployment" {
+			continue
+		}
+		podSpec := asMap(asMap(asMap(doc["spec"])["template"])["spec"])
+		for _, c := range asList(podSpec["containers"]) {
+			if asMap(c)["name"] == "postgres" {
+				command = asList(asMap(asMap(asMap(c)["readinessProbe"])["exec"])["command"])
+			}
 		}
 	}
-	if probe == "" {
-		t.Fatal("the proof's postgres has no pg_isready readiness probe")
+	if !slices.Contains(command, any("pg_isready")) {
+		t.Fatal("the proof's postgres container has no pg_isready readiness probe")
 	}
-	if !strings.Contains(probe, "-h, 127.0.0.1") {
-		t.Errorf("readiness probe %q uses the unix socket, which the init-time server also answers", strings.TrimSpace(probe))
+	at := slices.Index(command, any("-h"))
+	if at < 0 || at+1 >= len(command) || command[at+1] != "127.0.0.1" {
+		t.Errorf("readiness probe %v uses the unix socket, which the init-time server also answers", command)
 	}
 }

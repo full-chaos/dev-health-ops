@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 // The auth PITR drill runs in CI (CHAOS-14915): .github/workflows/drill-auth-pitr.yml runs ci/check_auth_pitr_drill.sh, which
@@ -38,12 +36,31 @@ func authPitrMap(v any) map[string]any {
 	return m
 }
 
-func authPitrDrillViolations(t *testing.T, text string) []string {
-	t.Helper()
-	var wf map[string]any
-	if err := yaml.Unmarshal([]byte(text), &wf); err != nil {
-		t.Fatalf("parse %s: %v", authPitrDrillWorkflow, err)
+// parsedScalars returns every key and string value of a parsed YAML document, so a comment is never part of it.
+func parsedScalars(v any) []string {
+	var out []string
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			out = append(out, k)
+			out = append(out, parsedScalars(e)...)
+		}
+	case map[any]any:
+		for k, e := range x {
+			out = append(out, fmt.Sprint(k))
+			out = append(out, parsedScalars(e)...)
+		}
+	case []any:
+		for _, e := range x {
+			out = append(out, parsedScalars(e)...)
+		}
+	case string:
+		out = append(out, x)
 	}
+	return out
+}
+
+func authPitrDrillViolations(wf yamlMap) []string {
 	var out []string
 	add := func(format string, args ...any) {
 		out = append(out, authPitrDrillWorkflow+": "+fmt.Sprintf(format, args...))
@@ -139,155 +156,118 @@ func authPitrDrillViolations(t *testing.T, text string) []string {
 	} else if uploadAt < drillAt {
 		add("the upload step must come after the drill step (it reads steps.drill.outputs.scan_complete; before the drill the output is empty and the upload skips)")
 	}
-	for _, m := range regexp.MustCompile(`\$\{\{\s*(.*?)\s*\}\}`).FindAllStringSubmatch(text, -1) {
-		if !slices.Contains(authPitrExprAllowed, m[1]) {
-			add("expression %q is not on the allowlist (the workflow name, run id, workspace, runner.temp, the PR number or ref, the event name)", m[1])
+	exprRe := regexp.MustCompile(`\$\{\{\s*(.*?)\s*\}\}`)
+	for _, scalar := range parsedScalars(wf) {
+		for _, m := range exprRe.FindAllStringSubmatch(scalar, -1) {
+			if !slices.Contains(authPitrExprAllowed, m[1]) {
+				add("expression %q is not on the allowlist (the workflow name, run id, workspace, runner.temp, the PR number or ref, the event name)", m[1])
+			}
 		}
-	}
-	for _, needle := range []string{
-		"sec" + "rets", "self-" + "hosted", "oci" + "-", "/home/" + "ubuntu", "ghcr" + ".io", "GH_" + "TOKEN", "github." + "token", "arc" + "-runner", "|| " + "true",
-	} {
-		if strings.Contains(text, needle) {
-			add("the workflow holds %q", needle)
+		for _, needle := range []string{
+			"sec" + "rets", "self-" + "hosted", "oci" + "-", "/home/" + "ubuntu", "ghcr" + ".io", "GH_" + "TOKEN", "github." + "token", "arc" + "-runner", "|| " + "true",
+		} {
+			if strings.Contains(scalar, needle) {
+				add("the workflow holds %q", needle)
+			}
 		}
 	}
 	return out
 }
 
-func readAuthPitrDrillWorkflow(t *testing.T) string {
+func readAuthPitrDrillWorkflow(t *testing.T) yamlMap {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(authPitrDrillWorkflow)))
 	if err != nil {
 		t.Fatalf("the auth PITR drill workflow is missing: %v", err)
 	}
-	return string(raw)
+	return parseYAML(t, string(raw), authPitrDrillWorkflow)
 }
 
 func TestAuthPitrDrillWorkflowShape(t *testing.T) {
-	expectNoViolations(t, authPitrDrillViolations(t, readAuthPitrDrillWorkflow(t)))
+	expectNoViolations(t, authPitrDrillViolations(readAuthPitrDrillWorkflow(t)))
+}
+
+func authPitrSteps(wf yamlMap) []any {
+	steps, _ := authPitrMap(authPitrMap(wf["jobs"])["auth-pitr-drill"])["steps"].([]any)
+	return steps
+}
+
+func authPitrStep(t *testing.T, wf yamlMap, name string) map[string]any {
+	t.Helper()
+	for _, raw := range authPitrSteps(wf) {
+		if st := authPitrMap(raw); st["name"] == name {
+			return st
+		}
+	}
+	t.Fatalf("the workflow has no step named %q: the plant measures nothing", name)
+	return nil
 }
 
 func TestAuthPitrDrillWorkflowPlantedDefects(t *testing.T) {
-	text := readAuthPitrDrillWorkflow(t)
-	type plant struct{ from, to, want string }
-	plants := map[string]plant{
-		"a push trigger":                         {"  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n", "exactly pull_request and workflow_dispatch"},
-		"a masked drill step":                    {"        run: bash ci/check_auth_pitr_drill.sh\n", "        continue-on-error: true\n        run: bash ci/check_auth_pitr_drill.sh\n", "continue-on-error"},
-		"a skipped drill":                        {"      - name: Run the auth PITR drill\n", "      - name: Run the auth PITR drill\n        if: false\n", "no if"},
-		"a private runner":                       {"runs-on: ubuntu-latest", "runs-on: self-" + "hosted", "ubuntu-latest"},
-		"a token":                                {"          DRILL_FENCE: \"1\"\n", "          DRILL_FENCE: \"1\"\n          GH_" + "TOKEN: x\n", "GH_" + "TOKEN"},
-		"an upload name without the run attempt": {"auth-pitr-drill-${{ github.run_id }}-${{ github.run_attempt }}", "auth-pitr-drill-${{ github.run_id }}", "run attempt"},
-		"a wider permission":                     {"  contents: read\n", "  contents: write\n", "contents: read"},
-		"a skippable upload":                     {"        if: always() && steps.drill.outputs.scan_complete == 'true'\n", "        if: success()\n", "scan_complete"},
-		"an upload that ignores the marker":      {"        if: always() && steps.drill.outputs.scan_complete == 'true'\n", "        if: always()\n", "scan_complete"},
-		"a drill step without its id":            {"        id: drill\n", "", "id: drill"},
+	const drillName, uploadName = "Run the auth PITR drill", "Upload the drill evidence"
+	plants := []struct {
+		name string
+		edit func(t *testing.T, wf yamlMap)
+		want string
+	}{
+		{"a push trigger", func(t *testing.T, wf yamlMap) {
+			authPitrMap(wf["on"])["push"] = nil
+		}, "exactly pull_request and workflow_dispatch"},
+		{"a masked drill step", func(t *testing.T, wf yamlMap) {
+			authPitrStep(t, wf, drillName)["continue-on-error"] = true
+		}, "continue-on-error"},
+		{"a skipped drill", func(t *testing.T, wf yamlMap) {
+			authPitrStep(t, wf, drillName)["if"] = false
+		}, "no if"},
+		{"a private runner", func(t *testing.T, wf yamlMap) {
+			authPitrMap(authPitrMap(wf["jobs"])["auth-pitr-drill"])["runs-on"] = "self-" + "hosted"
+		}, "ubuntu-latest"},
+		{"a token", func(t *testing.T, wf yamlMap) {
+			authPitrMap(authPitrStep(t, wf, drillName)["env"])["GH_"+"TOKEN"] = "x"
+		}, "GH_" + "TOKEN"},
+		{"an upload name without the run attempt", func(t *testing.T, wf yamlMap) {
+			authPitrMap(authPitrStep(t, wf, uploadName)["with"])["name"] = "auth-pitr-drill-${{ github.run_id }}"
+		}, "run attempt"},
+		{"a wider permission", func(t *testing.T, wf yamlMap) {
+			authPitrMap(wf["permissions"])["contents"] = "write"
+		}, "contents: read"},
+		{"a skippable upload", func(t *testing.T, wf yamlMap) {
+			authPitrStep(t, wf, uploadName)["if"] = "success()"
+		}, "scan_complete"},
+		{"an upload that ignores the marker", func(t *testing.T, wf yamlMap) {
+			authPitrStep(t, wf, uploadName)["if"] = "always()"
+		}, "scan_complete"},
+		{"a drill step without its id", func(t *testing.T, wf yamlMap) {
+			delete(authPitrStep(t, wf, drillName), "id")
+		}, "id: drill"},
 	}
-	for name, p := range plants {
-		t.Run(name, func(t *testing.T) {
-			if !strings.Contains(text, p.from) {
-				t.Fatalf("%s: the anchor is not in the workflow", name)
-			}
-			expectViolation(t, authPitrDrillViolations(t, strings.Replace(text, p.from, p.to, 1)), p.want)
+	for _, p := range plants {
+		t.Run(p.name, func(t *testing.T) {
+			wf := readAuthPitrDrillWorkflow(t)
+			p.edit(t, wf)
+			expectViolation(t, authPitrDrillViolations(wf), p.want)
 		})
 	}
 	t.Run("an upload before the drill", func(t *testing.T) {
-		drillName := "      - name: Run the auth PITR drill\n"
-		uploadName := "      - name: Upload the drill evidence\n"
-		insertAfter := func(s, line, add string) string { return strings.Replace(s, line, line+add, 1) }
-		insertBefore := func(s, line, add string) string { return strings.Replace(s, line, add+line, 1) }
-		variants := []struct {
-			name  string
-			edit  func(string) string
-			noEOL bool
-		}{
-			{"as written", func(s string) string { return s }, false},
-			{"a comment at step indent after the drill name", func(s string) string { return insertAfter(s, drillName, "      # Run the fenced drill.\n") }, false},
-			{"a comment at key indent after the drill name", func(s string) string { return insertAfter(s, drillName, "        # Run the fenced drill.\n") }, false},
-			{"no final newline", func(s string) string { return authPitrTrimEOL(s) }, true},
-			{"no final newline after a trailing blank line", func(s string) string { return authPitrTrimEOL(s + "\n") }, true},
-			{"no final newline after a final CRLF", func(s string) string { return authPitrTrimEOL(strings.TrimSuffix(s, "\n") + "\r\n") }, true},
-			{"a commented drill name before the drill step", func(s string) string { return insertBefore(s, drillName, "      #"+drillName) }, false},
-			{"a commented upload name before the upload step", func(s string) string { return insertBefore(s, uploadName, "      #"+uploadName) }, false},
+		wf := readAuthPitrDrillWorkflow(t)
+		steps := authPitrSteps(wf)
+		drillAt, uploadAt := -1, -1
+		for i, raw := range steps {
+			switch authPitrMap(raw)["name"] {
+			case drillName:
+				drillAt = i
+			case uploadName:
+				uploadAt = i
+			}
 		}
-		for _, v := range variants {
-			t.Run(v.name, func(t *testing.T) {
-				src := v.edit(text)
-				if v.noEOL && strings.TrimRight(src, "\r\n") != src {
-					t.Fatalf("%s: the edited workflow still ends in a line end", v.name)
-				}
-				if v.name != "as written" && src == text {
-					t.Fatalf("%s: the edit does not change the workflow", v.name)
-				}
-				expectNoViolations(t, authPitrDrillViolations(t, src))
-				if !strings.HasSuffix(src, "\n") {
-					src += "\n"
-				}
-				drillAt, uploadAt := authPitrLineAt(src, drillName), authPitrLineAt(src, uploadName)
-				if drillAt < 0 || uploadAt < drillAt {
-					t.Fatal("the drill step and then the upload step are not each one line of the workflow, in that order")
-				}
-				drillEnd, uploadEnd := authPitrStepEnd(src, drillAt), authPitrStepEnd(src, uploadAt)
-				if drillEnd > uploadAt {
-					t.Fatal("the drill step does not end before the upload step")
-				}
-				swapped := src[:drillAt] + src[uploadAt:uploadEnd] + src[drillEnd:uploadAt] + src[drillAt:drillEnd] + src[uploadEnd:]
-				if got := authPitrDrillViolations(t, swapped); len(got) != 1 || !strings.Contains(got[0], "after the drill step") {
-					t.Fatalf("want exactly the violation \"after the drill step\", got:\n%s", strings.Join(got, "\n"))
-				}
-			})
+		if drillAt < 0 || uploadAt < drillAt {
+			t.Fatal("the drill step and then the upload step are not both steps of the job, in that order")
+		}
+		steps[drillAt], steps[uploadAt] = steps[uploadAt], steps[drillAt]
+		if got := authPitrDrillViolations(wf); len(got) != 1 || !strings.Contains(got[0], "after the drill step") {
+			t.Fatalf("want exactly the violation \"after the drill step\", got:\n%s", strings.Join(got, "\n"))
 		}
 	})
-}
-
-// authPitrTrimEOL removes every line end (LF, CRLF, repeated) at the end of the text.
-// CHAOS-14980: the upload name guard matched with strings.Contains, so the literal words "github.run_id" and
-// "github.run_attempt" passed in place of the expressions.
-func TestAuthPitrDrillUploadNameExact(t *testing.T) {
-	text := readAuthPitrDrillWorkflow(t)
-	const want = "auth-pitr-drill-${{ github.run_id }}-${{ github.run_attempt }}"
-	plants := map[string]string{
-		"literal words in place of both expressions": "auth-pitr-drill-github.run_id-github.run_attempt",
-		"a literal run attempt":                      "auth-pitr-drill-${{ github.run_id }}-github.run_attempt",
-		"a literal run id":                           "auth-pitr-drill-github.run_id-${{ github.run_attempt }}",
-		"both expressions in a comment-like suffix":  "auth-pitr-drill-fixed # ${{ github.run_id }} ${{ github.run_attempt }}",
-	}
-	for name, to := range plants {
-		t.Run(name, func(t *testing.T) {
-			if !strings.Contains(text, want) {
-				t.Fatalf("the anchor is not in the workflow")
-			}
-			expectViolation(t, authPitrDrillViolations(t, strings.Replace(text, want, to, 1)), "upload name")
-		})
-	}
-}
-
-func authPitrTrimEOL(s string) string { return strings.TrimRight(s, "\r\n") }
-
-// authPitrLineAt is the offset of the one line of text that is exactly line (a step header at its indent, never text inside a
-// comment or a scalar), or -1 when no line or more than one is.
-func authPitrLineAt(text, line string) int {
-	if strings.Count("\n"+text, "\n"+line) != 1 {
-		return -1
-	}
-	return strings.Index("\n"+text, "\n"+line)
-}
-
-// authPitrStepEnd is the end of the step that starts at start: the next non-blank, non-comment line indented no deeper than
-// the step's "- " line (the next step, or a key after the steps list), or the end of the text.
-func authPitrStepEnd(text string, start int) int {
-	indent := len(text[start:]) - len(strings.TrimLeft(text[start:], " "))
-	i := strings.IndexByte(text[start:], '\n')
-	if i < 0 {
-		return len(text)
-	}
-	for at := start + i + 1; at < len(text); {
-		line, _, _ := strings.Cut(text[at:], "\n")
-		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") && len(line)-len(strings.TrimLeft(line, " ")) <= indent {
-			return at
-		}
-		at += len(line) + 1
-	}
-	return len(text)
 }
 
 const authPitrLockPath = "ci/run_block_lock.tsv"
@@ -311,6 +291,28 @@ func authPitrLockReasonViolations(lock string) []string {
 		out = append(out, fmt.Sprintf("%s: want exactly one row for the upload step of %s, got %d", authPitrLockPath, authPitrDrillWorkflow, rows))
 	}
 	return out
+}
+
+// CHAOS-14980: the upload name guard matched with strings.Contains, so the literal words "github.run_id" and
+// "github.run_attempt" passed in place of the expressions.
+func TestAuthPitrDrillUploadNameExact(t *testing.T) {
+	plants := map[string]string{
+		"literal words in place of both expressions": "auth-pitr-drill-github.run_id-github.run_attempt",
+		"a literal run attempt":                      "auth-pitr-drill-${{ github.run_id }}-github.run_attempt",
+		"a literal run id":                           "auth-pitr-drill-github.run_id-${{ github.run_attempt }}",
+		"both expressions in a comment-like suffix":  "auth-pitr-drill-fixed # ${{ github.run_id }} ${{ github.run_attempt }}",
+	}
+	for name, to := range plants {
+		t.Run(name, func(t *testing.T) {
+			wf := readAuthPitrDrillWorkflow(t)
+			with := authPitrMap(authPitrStep(t, wf, "Upload the drill evidence")["with"])
+			if with["name"] != authPitrUploadName {
+				t.Fatalf("the upload name is not %q: the plant measures nothing", authPitrUploadName)
+			}
+			with["name"] = to
+			expectViolation(t, authPitrDrillViolations(wf), "upload name")
+		})
+	}
 }
 
 func TestAuthPitrDrillUploadLockReason(t *testing.T) {

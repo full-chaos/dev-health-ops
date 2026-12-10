@@ -147,35 +147,77 @@ func TestAuthCorpusBuildCacheIsReadOnlyOnPullRequests(t *testing.T) {
 	}
 }
 
+// corpusStep returns the first step of the job that matches, failing the test when none does: a plant on a missing step proves nothing.
+func corpusStep(t *testing.T, doc yamlMap, job string, match func(yamlMap) bool) yamlMap {
+	t.Helper()
+	for _, s := range stepsOf(jobsOf(doc)[job]) {
+		if match(s) {
+			return s
+		}
+	}
+	t.Fatalf("planted defect did not land: no matching step in job %s", job)
+	return nil
+}
+
+func corpusBake(t *testing.T, doc yamlMap, job string) yamlMap {
+	return corpusStep(t, doc, job, func(s yamlMap) bool { return strings.HasPrefix(asString(s["uses"]), "docker/bake-action@") })
+}
+
+func corpusScriptStep(t *testing.T, doc yamlMap) yamlMap {
+	return corpusStep(t, doc, "auth-corpus-queue", func(s yamlMap) bool { return strings.Contains(asString(s["run"]), "ci/auth_corpus_external.sh") })
+}
+
 func TestAuthCorpusBuildCachePlantedDefectsAreCaught(t *testing.T) {
 	wf, hcl := authCorpusCacheInputs(t, rootOf(t))
-	const legBake = "          AUTH_CORPUS_IMAGE_TAG: ci-prebuilt\n          # Parse-only values"
-	const legStub = legBake + ": bake reads the whole compose set, and these have no default there (the corpus script sets the\n" +
-		"          # real ones at run time; bugsink's image is not built here).\n          BUGSINK_SECRET_KEY: bake-parse-only\n" +
-		"          AUTH_CORPUS_STUB_DIR: ${{ runner.temp }}/corpus-stub-parse-only\n"
-	for _, c := range []struct{ name, file, old, repl, want string }{
-		{"a pull request leg writes the cache", "wf", legBake, "          AUTH_CORPUS_IMAGE_TAG: ci-prebuilt\n          AUTH_CORPUS_CACHE_WRITE: \"1\"\n          # Parse-only values", "must never write the cache"},
-		{"the bake file writes unconditionally", "hcl", `cache-to   = AUTH_CORPUS_CACHE_WRITE == "1" ? ["type=gha,scope=authcorpus-smtpsink,mode=max"] : []`, `cache-to   = ["type=gha,scope=authcorpus-smtpsink,mode=max"]`, "only when AUTH_CORPUS_CACHE_WRITE is 1"},
-		{"a target reads another scope", "hcl", `cache-from = ["type=gha,scope=authcorpus-go-api"]`, `cache-from = ["type=gha,scope=authcorpus-auth-service"]`, "only its own scope"},
-		{"the seed job runs on pull requests", "wf", "  auth-corpus-image-cache:\n    if: github.event_name == 'push' && ", "  auth-corpus-image-cache:\n    if: github.event_name != 'merge_group' && ", "only on a push to main"},
-		{"the seed job gets a wider token", "wf", "    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n",
-			"    permissions:\n      contents: read\n      actions: write\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n", "exactly contents: read"},
-		{"the seed job reads a secret", "wf", "  auth-corpus-image-cache:\n    if: " + seedIf + "\n", "  auth-corpus-image-cache:\n    if: " + seedIf + "\n    env:\n      T: ${{ secrets.GITHUB_TOKEN }}\n", "must read no secret"},
-		{"the bake parse lacks the stub directory", "wf", legStub, strings.TrimSuffix(legStub, "          AUTH_CORPUS_STUB_DIR: ${{ runner.temp }}/corpus-stub-parse-only\n"), "AUTH_CORPUS_STUB_DIR"},
-		{"the legs rebuild instead of using the baked images", "wf", "        env:\n          AUTH_CORPUS_PREBUILT_TAG: ci-prebuilt\n        run: bash ci/auth_corpus_external.sh", "        run: bash ci/auth_corpus_external.sh", "AUTH_CORPUS_PREBUILT_TAG"},
-		{"a shell step reads the cache token", "wf", "        run: bash ci/auth_corpus_external.sh \"${{ matrix.leg }}\"",
-			"        run: echo \"${ACTIONS_RUNTIME_TOKEN}\"; bash ci/auth_corpus_external.sh \"${{ matrix.leg }}\"", "reads the actions cache token"},
+	for _, c := range []struct {
+		name, hclOld, hclNew string
+		edit                 func(t *testing.T, doc yamlMap)
+		want                 string
+	}{
+		{name: "a pull request leg writes the cache", edit: func(t *testing.T, doc yamlMap) {
+			asMap(corpusBake(t, doc, "auth-corpus-queue")["env"])["AUTH_CORPUS_CACHE_WRITE"] = "1"
+		}, want: "must never write the cache"},
+		{name: "the bake file writes unconditionally", hclOld: `cache-to   = AUTH_CORPUS_CACHE_WRITE == "1" ? ["type=gha,scope=authcorpus-smtpsink,mode=max"] : []`, hclNew: `cache-to   = ["type=gha,scope=authcorpus-smtpsink,mode=max"]`, want: "only when AUTH_CORPUS_CACHE_WRITE is 1"},
+		{name: "a target reads another scope", hclOld: `cache-from = ["type=gha,scope=authcorpus-go-api"]`, hclNew: `cache-from = ["type=gha,scope=authcorpus-auth-service"]`, want: "only its own scope"},
+		{name: "the seed job runs on pull requests", edit: func(t *testing.T, doc yamlMap) {
+			asMap(jobsOf(doc)["auth-corpus-image-cache"])["if"] = "github.event_name != 'merge_group' && github.ref == 'refs/heads/main'"
+		}, want: "only on a push to main"},
+		{name: "the seed job gets a wider token", edit: func(t *testing.T, doc yamlMap) {
+			asMap(asMap(jobsOf(doc)["auth-corpus-image-cache"])["permissions"])["actions"] = "write"
+		}, want: "exactly contents: read"},
+		{name: "the seed job reads a secret", edit: func(t *testing.T, doc yamlMap) {
+			asMap(jobsOf(doc)["auth-corpus-image-cache"])["env"] = yamlMap{"T": "${{ secrets.GITHUB_TOKEN }}"}
+		}, want: "must read no secret"},
+		{name: "the bake parse lacks the stub directory", edit: func(t *testing.T, doc yamlMap) {
+			env := asMap(corpusBake(t, doc, "auth-corpus-queue")["env"])
+			if _, ok := env["AUTH_CORPUS_STUB_DIR"]; !ok {
+				t.Fatal("planted defect did not land: the bake step sets no AUTH_CORPUS_STUB_DIR")
+			}
+			delete(env, "AUTH_CORPUS_STUB_DIR")
+		}, want: "AUTH_CORPUS_STUB_DIR"},
+		{name: "the legs rebuild instead of using the baked images", edit: func(t *testing.T, doc yamlMap) {
+			env := asMap(corpusScriptStep(t, doc)["env"])
+			if _, ok := env["AUTH_CORPUS_PREBUILT_TAG"]; !ok {
+				t.Fatal("planted defect did not land: the script step sets no AUTH_CORPUS_PREBUILT_TAG")
+			}
+			delete(env, "AUTH_CORPUS_PREBUILT_TAG")
+		}, want: "AUTH_CORPUS_PREBUILT_TAG"},
+		{name: "a shell step reads the cache token", edit: func(t *testing.T, doc yamlMap) {
+			step := corpusScriptStep(t, doc)
+			step["run"] = "echo \"${ACTIONS_RUNTIME_TOKEN}\"; " + asString(step["run"])
+		}, want: "reads the actions cache token"},
 	} {
-		w, h := wf, hcl
-		target := &w
-		if c.file == "hcl" {
-			target = &h
+		doc, h := parseYAML(t, wf, c.name), hcl
+		if c.edit != nil {
+			c.edit(t, doc)
 		}
-		if strings.Count(*target, c.old) != 1 {
-			t.Fatalf("%s: the plant anchor occurs %d times", c.name, strings.Count(*target, c.old))
+		if c.hclOld != "" {
+			if strings.Count(h, c.hclOld) != 1 {
+				t.Fatalf("%s: the plant anchor occurs %d times", c.name, strings.Count(h, c.hclOld))
+			}
+			h = strings.Replace(h, c.hclOld, c.hclNew, 1)
 		}
-		*target = strings.Replace(*target, c.old, c.repl, 1)
-		v := strings.Join(authCorpusCacheViolations(parseYAML(t, w, c.name), h), "\n")
+		v := strings.Join(authCorpusCacheViolations(doc, h), "\n")
 		if !strings.Contains(v, c.want) {
 			t.Errorf("%s: want a violation naming %q, got:\n%s", c.name, c.want, v)
 		}

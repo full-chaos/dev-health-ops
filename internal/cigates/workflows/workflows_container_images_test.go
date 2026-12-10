@@ -346,14 +346,40 @@ func allWorkflowDocs(t *testing.T, root string) map[string]yamlMap {
 	return docs
 }
 
+// namesDockerHubSecret reports whether a key or string value of the parsed workflow holds DOCKERHUB_; a comment is not parsed.
+func namesDockerHubSecret(doc yamlMap) bool {
+	for _, scalar := range parsedScalars(doc) {
+		if strings.Contains(scalar, "DOCKERHUB_") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCIHoldsNoDockerHubSecretNameControl(t *testing.T) {
+	for i, text := range []string{
+		"jobs:\n  j:\n    steps:\n      - run: echo ${{ secrets.DOCKERHUB_TOKEN }}\n",
+		"jobs:\n  j:\n    env:\n      DOCKERHUB_USER: x\n",
+		"jobs:\n  j:\n    steps:\n      - with:\n          password: ${{ secrets.DOCKERHUB_PASSWORD }}\n",
+	} {
+		if !namesDockerHubSecret(parseYAML(t, text, "plant")) {
+			t.Errorf("plant %d: a scalar naming DOCKERHUB_ was not caught", i)
+		}
+	}
+	comment := "# DOCKERHUB_TOKEN is not used here\njobs:\n  j:\n    steps:\n      - run: echo ok # DOCKERHUB_USER\n"
+	if namesDockerHubSecret(parseYAML(t, comment, "comment")) {
+		t.Error("DOCKERHUB_ in a YAML comment tripped the check")
+	}
+}
+
 func TestCIHoldsNoDockerHubCredentials(t *testing.T) {
 	root := rootOf(t)
 	var offenders []string
 	for _, name := range workflowNames(t, root) {
-		if strings.Contains(readFile(t, filepath.Join(root, ".github", "workflows", name)), "DOCKERHUB_") {
+		doc := loadWf(t, root, name)
+		if namesDockerHubSecret(doc) {
 			offenders = append(offenders, name+": references a DOCKERHUB_* secret")
 		}
-		doc := loadWf(t, root, name)
 		for _, jn := range sortedKeysOf(jobsAsMaps(doc)) {
 			for _, step := range stepsOf(jobsAsMaps(doc)[jn]) {
 				if !isDockerLoginAction(step) {

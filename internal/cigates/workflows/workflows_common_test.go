@@ -531,6 +531,45 @@ func ifTerms(expr string) (op string, terms []string) {
 // ifSame reports whether two expressions hold the same terms under the same operators.
 func ifSame(a, b string) bool { return ifWellFormed(a) && ifWellFormed(b) && ifCanon(a) == ifCanon(b) }
 
+// ifValueSame is ifSame for a value-yielding scalar: one ${{ }} wrapper spans the raw value, the || terms keep their
+// order and each && keeps its last term, since those decide the value it yields.
+func ifValueSame(got, want string) bool {
+	if !strings.HasPrefix(got, "${{") || !strings.HasSuffix(got, "}}") || !ifSame(got, want) {
+		return false
+	}
+	return ifValueShape(ifParseNorm(ifStripExpr(got))) == ifValueShape(ifParseNorm(ifStripExpr(want)))
+}
+
+func ifValueShape(n *ifNode) string {
+	switch n.op {
+	case "":
+		return n.atom
+	case "&&":
+		return "&&(" + ifValueShape(n.kids[len(n.kids)-1]) + ")"
+	}
+	terms := make([]string, len(n.kids))
+	for i, k := range n.kids {
+		terms[i] = ifValueShape(k)
+	}
+	return "||(" + strings.Join(terms, ", ") + ")"
+}
+
+// gatedJobSame reads a GATED_JOB_n value job|mode|expr with expr compared by ifValueSame.
+func gatedJobSame(got, job, mode, expr string) bool {
+	p := strings.SplitN(got, "|", 3)
+	return len(p) == 3 && p[0] == job && p[1] == mode && ifValueSame(p[2], expr)
+}
+
+// runHasLine reports whether one code line of run, read with Bash blanks, is want.
+func runHasLine(run, want string) bool {
+	for _, l := range strings.Split(shellCode(run), "\n") {
+		if squash(l) == squash(want) {
+			return true
+		}
+	}
+	return false
+}
+
 // ifAndTerms returns the top-level && terms; any other expression is one term.
 func ifAndTerms(expr string) []string {
 	if op, terms := ifTerms(expr); op == "&&" || op == "" {

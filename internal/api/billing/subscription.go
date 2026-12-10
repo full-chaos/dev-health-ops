@@ -626,6 +626,8 @@ func planFeatureKeys(ctx context.Context, tx pgx.Tx, plan uuid.UUID) ([]string, 
 		return nil, err
 	}
 	defer rows.Close()
+	// set is filled by addBundleFeatureKeys in the rows loop; an empty set gives a correct empty result.
+	// nosemgrep: trailofbits.go.iterate-over-empty-map.iterate-over-empty-map
 	set := map[string]bool{}
 	for rows.Next() {
 		var text *string

@@ -1,0 +1,21 @@
+# Semgrep reads this file instead of its built-in ignore list, so the first block repeats that list.
+node_modules/
+build/
+dist/
+vendor/
+.env/
+.venv/
+.tox/
+*.min.js
+.npm/
+.yarn/
+test/
+tests/
+*_test.go
+.semgrep
+.semgrep_logs/
+
+# GENERATED from contracts/ingress/v1/planes.json; proxy_pass targets come from a fixed plane map, not from the request.
+contracts/ingress/v1/compose-router.nginx.conf
+# Test inputs and planted cases for cigates and render goldens; no runtime reads them.
+testdata/

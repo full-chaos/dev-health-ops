@@ -128,6 +128,8 @@ func buildReverseAliasMap(aliases map[string][]string) map[string]string {
 // calls this one implementation instead of carrying its own md5 call
 // site.
 func PersonIDForIdentity(identity string) string {
+	// md5 here is a non-secret id key (Python person_id parity), not a security hash.
+	// nosemgrep: go.lang.security.audit.crypto.use_of_weak_crypto.use-of-md5
 	sum := md5.Sum([]byte(identity)) //nolint:gosec // parity requirement, see package doc comment.
 	return hex.EncodeToString(sum[:])
 }

@@ -88,6 +88,8 @@ func (h *handlers) revokeOrgACRCredentials(ctx context.Context, orgID uuid.UUID,
 		return nil
 	}
 	actor := acrActor(ctx)
+	// got on error is intended: RevokeOrganization returns partial totals for the failure log.
+	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
 	got, err := h.acrOrgRevoker.RevokeOrganization(ctx, orgID.String(), actor, reason)
 	if err != nil {
 		attrs := []any{"org_id", orgID.String(), "event", event, "actor_id", actor, "reason", reason, "calls", got.Calls, "revoked", got.Revoked}

@@ -100,6 +100,8 @@ func verifySchemaOwnerPin(ctx context.Context, conn *pgx.Conn, options Options) 
 		return fmt.Errorf("%w: the pinned schema owner %q holds %s; it must be NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
 			ErrSchemaOwnerPin, options.SchemaOwnerRole, strings.Join(attributes, ", "))
 	}
+	// Query is a const of string literals; every value is bound as $1-$6.
+	// nosemgrep: go.lang.security.audit.sqli.pgx-sqli.pgx-sqli
 	rows, err := conn.Query(ctx, schemaObjectsNotOwnedSQL, options.Schema, options.SchemaOwnerRole,
 		options.PushLifecycleWriterRole, PushLifecycleFunction, options.RepoIdentityWriterRole, RepoIdentityFunction)
 	if err != nil {

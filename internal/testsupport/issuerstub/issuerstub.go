@@ -106,6 +106,8 @@ func Handler(issuer string, jwks []byte) http.Handler {
 	serve := func(body []byte) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			// Test stub: writes a fixed JSON body.
+			// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter
 			_, _ = w.Write(body)
 		}
 	}

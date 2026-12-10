@@ -116,6 +116,8 @@ type Item struct {
 // inventory above Limit (ErrOverLimit) and returns the slugs sorted. An empty
 // inventory is a non-nil empty slice.
 func Canonical(rows []Row) ([]Item, error) {
+	// counts is filled at the += in the loop below; the empty case returns before the range.
+	// nosemgrep: trailofbits.go.iterate-over-empty-map.iterate-over-empty-map
 	counts := map[string]uint64{}
 	for _, row := range rows {
 		value := strings.ToLower(strings.TrimSpace(row.Value))

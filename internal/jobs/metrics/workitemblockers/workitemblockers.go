@@ -139,6 +139,8 @@ func loadRelations(
 	if naming != nil {
 		chunks = querybound.ChunkStringsByRenderedBytes(naming, maxArrayBytes)
 	}
+	// relations is filled by readRelations; the empty case returns before the range.
+	// nosemgrep: trailofbits.go.iterate-over-empty-map.iterate-over-empty-map
 	relations := map[relationKey]workitemmetrics.BlockingRelation{}
 	firstSeen := map[relationKey]time.Time{}
 	for _, chunk := range chunks {

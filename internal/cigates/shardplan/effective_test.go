@@ -135,18 +135,18 @@ func TestCutStillRefusesAStaleCommittedRowEvenWithLaxTests(t *testing.T) {
 	}
 }
 
-func slowConfig(warnOnly bool) shardplan.SlowConfig {
+func effectiveSlowConfig(warnOnly bool) shardplan.SlowConfig {
 	return shardplan.SlowConfig{Weights: tbl("w.tsv", "TestOther\t5\n"), WarnOnly: warnOnly, Label: "the shard-weights artifact"}
 }
 
 func TestUnweightedSlowWarnOnlyNamesAnUnmeasuredTestAndExitsZero(t *testing.T) {
 	t.Parallel()
 	stream := `{"Action":"pass","Test":"TestSlow","Elapsed":50}` + "\n"
-	r, summary := shardplan.UnweightedSlow(slowConfig(true), stream)
+	r, summary := shardplan.UnweightedSlow(effectiveSlowConfig(true), stream)
 	if r.Code != 0 || !strings.Contains(r.Stderr, "::warning::unmeasured: TestSlow took 50s") || !strings.Contains(summary, "unmeasured: TestSlow") {
 		t.Errorf("exit %d, stderr %q, summary %q: want exit 0 and an unmeasured warning", r.Code, r.Stderr, summary)
 	}
-	if r, _ := shardplan.UnweightedSlow(slowConfig(false), stream); r.Code != 1 || !strings.Contains(r.Stderr, "unweighted-slow-test: TestSlow") {
+	if r, _ := shardplan.UnweightedSlow(effectiveSlowConfig(false), stream); r.Code != 1 || !strings.Contains(r.Stderr, "unweighted-slow-test: TestSlow") {
 		t.Errorf("without warn-only: exit %d, stderr %q, want the hard fail", r.Code, r.Stderr)
 	}
 }
@@ -154,7 +154,7 @@ func TestUnweightedSlowWarnOnlyNamesAnUnmeasuredTestAndExitsZero(t *testing.T) {
 func TestUnweightedSlowWarnOnlyStillFailsAStartedTestThatNeverEnded(t *testing.T) {
 	t.Parallel()
 	stream := `{"Action":"pass","Test":"TestFast","Elapsed":1}` + "\n" + `{"Action":"run","Test":"TestHang"}` + "\n"
-	r, _ := shardplan.UnweightedSlow(slowConfig(true), stream)
+	r, _ := shardplan.UnweightedSlow(effectiveSlowConfig(true), stream)
 	if r.Code != 1 || !strings.Contains(r.Stderr, "unfinished-test: TestHang") {
 		t.Errorf("exit %d, stderr %q, want exit 1 and unfinished-test", r.Code, r.Stderr)
 	}

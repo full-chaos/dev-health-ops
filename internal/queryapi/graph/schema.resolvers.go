@@ -668,7 +668,7 @@ func (r *queryResolver) FeatureFlagEvents(ctx context.Context, orgID string, fla
 // signal is tracked as a follow-up.
 //
 // Registration: registeredWorkItemTeamAttributionsDocument in
-// query_route.go, hand-written against the published SDL (no real web
+// query_documents_workgraph.go, hand-written against the published SDL (no real web
 // caller yet, same CHAOS-7042/7070 precedent) -- registration is not
 // enablement, no request reaches this resolver until a routing row for
 // workItemTeamAttributions is enabled.
@@ -723,7 +723,7 @@ func (r *queryResolver) WorkItemTeamAttributions(ctx context.Context, orgID stri
 // caller-supplied value.
 //
 // The web's document for this field is registered as a routeswitch document in
-// query_route.go (registeredWorkUnitTeamAttributionsDocument): a real request
+// query_documents_workgraph.go (registeredWorkUnitTeamAttributionsDocument): a real request
 // digests to it and the two-plane proof covers it. Registration is not
 // enablement: no request reaches this resolver until a routing row for
 // workUnitTeamAttributions is enabled.

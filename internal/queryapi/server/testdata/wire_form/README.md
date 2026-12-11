@@ -2,7 +2,7 @@
 
 `capacityForecast.graphql`, `capacityForecasts.graphql` and
 `throughputForecast.graphql` are the exact document text
-`query_route.go`'s `registeredCapacityForecastDocument`,
+`query_documents_forecast.go`'s `registeredCapacityForecastDocument`,
 `registeredCapacityForecastsDocument` and
 `registeredThroughputForecastDocument` must digest to for a real client's
 request to reach this route at all.

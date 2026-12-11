@@ -961,7 +961,7 @@ func flowMatrixVariables() map[string]any {
 // PostgresSwitch, real gqlgen server, real internal identity carrier) to the
 // flowMatrix operation -- the ONLY analytics-touching document this PR
 // registers; see registeredFlowMatrixDocument's doc comment in
-// query_route.go for why INVESTMENT_BREAKDOWN_QUERY/INVESTMENT_FULL_QUERY
+// query_documents_investment.go for why INVESTMENT_BREAKDOWN_QUERY/INVESTMENT_FULL_QUERY
 // are deliberately NOT registered yet.
 func TestFlowMatrixRoute_IsServedByTheCatalog(t *testing.T) {
 	pool := startTestRegistryPostgres(t)

@@ -421,7 +421,7 @@ func attachReportCompleteness(results, from []model.TimeseriesResult) {
 // REACHABILITY / CHAOS-4658 hazard, checked by mechanism, NOT assumed
 // identical to breakdown.go's (2026-08-31 lane-4657 sweep): the batch
 // `analytics.timeseries` field this function serves is NOT selected by
-// EITHER investmentBreakdown or investmentFull (query_route.go's
+// EITHER investmentBreakdown or investmentFull (query_documents_investment.go's
 // registeredInvestmentBreakdownDocument/registeredInvestmentFullDocument
 // select only breakdowns/evidenceQuality*/sankey -- confirmed by
 // reading both document literals). Its REAL web consumers are four

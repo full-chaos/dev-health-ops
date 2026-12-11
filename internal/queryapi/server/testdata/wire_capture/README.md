@@ -66,7 +66,7 @@ These two digests are DIFFERENT for TWO reasons, not one:
 
 Both are part of CHAOS-4696's defect -- a fix that only reflowed the
 argument list (skipping `__typename`) would still digest-miss a real
-request; see `scripts/graphql-wire-parity.ts` in the web repo. `internal/queryapi/server/query_route.go`'s
+request; see `scripts/graphql-wire-parity.ts` in the web repo. `internal/queryapi/server/query_documents_featureflags.go`'s
 `registeredFeatureFlagsDocument` const must digest to
 `06ca28a0517a34c0f5a6cc25b193da7b5682bea5192ae93e5a79edc7e7742208`, not
 `555bc9f82339b8321f309a26d310c4a7e41e79b9b155da41f62d8e97b50da8b7`, for
@@ -109,7 +109,7 @@ enough to stay under the 2047-character threshold).
 Same CHAOS-4696-class divergence as featureFlags: `cacheExchange`'s
 `formatDocument` injects `__typename` into every non-root selection set,
 and `fetchExchange`'s real `print()` reflows the `featureFlagEvents(...)`
-field's argument list onto its own lines. `internal/queryapi/server/query_route.go`'s
+field's argument list onto its own lines. `internal/queryapi/server/query_documents_featureflags.go`'s
 `registeredFeatureFlagEventsDocument` const must digest to
 `e5e5fd3aba6d00c5413407046dfa68acadeb72c6ff1bb5f40b983bd0ddc3b632`, not
 `4a3e3f98adb538466e4a7963af6ba88bc1b1fbcc4c08c56895f838c1d00210b9`, for
@@ -155,7 +155,7 @@ describes as the last resort when no tool is available.
 | --- | --- |
 | this captured fixture (wireForm(PR_DETAIL_QUERY)) | `564852769ff2397df5c7c0364ee6d1cf7ef0172e62566d575c2b9d5c9e77d577` |
 
-`internal/queryapi/server/query_route.go`'s `registeredPrDetailDocument` const must
+`internal/queryapi/server/query_documents_workgraph.go`'s `registeredPrDetailDocument` const must
 digest to `564852769ff2397df5c7c0364ee6d1cf7ef0172e62566d575c2b9d5c9e77d577`
 -- verified equal by
 `query_route_wire_capture_test.go`'s

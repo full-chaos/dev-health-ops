@@ -2305,3 +2305,7 @@ const registeredHomeV1Document = `query Home($orgId: String!, $filters: FilterIn
     __typename
   }
 }`
+
+var homeDocumentRegistrations = []documentRegistration{
+	{Operation: "home", Current: registeredHomeDocument, Legacy: []string{registeredHomeV1Document, registeredHomeV2Document, registeredHomeV3Document, registeredHomeV4Document, registeredHomeV5Document, registeredHomeV6Document, registeredHomeV7Document, registeredHomeV8Document, registeredHomeV9Document, registeredHomeV10Document, registeredHomeV11Document, registeredHomeV12Document, registeredHomeV13Document}},
+}

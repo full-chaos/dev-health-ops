@@ -341,3 +341,17 @@ const registeredInvestmentFullDocument = `query InvestmentFull($orgId: String!, 
     __typename
   }
 }`
+
+// "investmentBreakdown" and "investmentFull" (CHAOS-4538) are this route's own operation keys for two documents that
+// both select the GraphQL root field analytics; "investmentBreakdownTeam" and "investmentBreakdownRepository"
+// (CHAOS-12698) are two more, the investmentBreakdown body under acr's operation names. operationForDocument
+// resolves by document digest, never by GraphQL operation or field name.
+var investmentDocumentRegistrations = []documentRegistration{
+	{Operation: "flowMatrix", Current: registeredFlowMatrixDocument},
+	{Operation: "investmentBreakdown", Current: registeredInvestmentBreakdownDocument, Legacy: []string{registeredInvestmentBreakdownV1Document}},
+	{Operation: "investmentBreakdownTeam", Current: registeredInvestmentBreakdownTeamDocument},
+	{Operation: "investmentBreakdownRepository", Current: registeredInvestmentBreakdownRepositoryDocument},
+	{Operation: "teamWorkItemBreakdown", Current: registeredTeamWorkItemBreakdownDocument},
+	{Operation: "investmentEvidenceQuality", Current: registeredInvestmentEvidenceQualityDocument},
+	{Operation: "investmentFull", Current: registeredInvestmentFullDocument, Legacy: []string{registeredInvestmentFullV1Document}},
+}

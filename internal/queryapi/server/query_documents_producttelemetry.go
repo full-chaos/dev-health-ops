@@ -140,3 +140,8 @@ const registeredProductTelemetryPlatformDashboardDocument = `query ProductTeleme
     __typename
   }
 }`
+
+var productTelemetryDocumentRegistrations = []documentRegistration{
+	{Operation: "productTelemetryDashboard", Current: registeredProductTelemetryDashboardDocument},
+	{Operation: "productTelemetryPlatformDashboard", Current: registeredProductTelemetryPlatformDashboardDocument},
+}

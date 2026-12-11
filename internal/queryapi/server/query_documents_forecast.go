@@ -708,3 +708,10 @@ const registeredThroughputForecastV1Document = `query ThroughputForecast($orgId:
     __typename
   }
 }`
+
+var forecastDocumentRegistrations = []documentRegistration{
+	{Operation: "capacityForecast", Current: registeredCapacityForecastDocument, Legacy: []string{registeredCapacityForecastV2Document, registeredCapacityForecastV3Document}},
+	{Operation: "capacityCompletionDistribution", Current: registeredCapacityCompletionDistributionDocument},
+	{Operation: "capacityForecasts", Current: registeredCapacityForecastsDocument, Legacy: []string{registeredCapacityForecastsV1Document}},
+	{Operation: "throughputForecast", Current: registeredThroughputForecastDocument, Legacy: []string{registeredThroughputForecastV1Document, registeredThroughputForecastV2Document, registeredThroughputForecastV3Document, registeredThroughputForecastV4Document}},
+}

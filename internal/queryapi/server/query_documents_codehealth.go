@@ -385,3 +385,12 @@ const registeredBusFactorDocument = `query BusFactor($orgId: String!, $scope: Bu
     __typename
   }
 }`
+
+var codeHealthDocumentRegistrations = []documentRegistration{
+	{Operation: "reviewEdges", Current: registeredReviewEdgesDocument, Legacy: []string{registeredReviewEdgesV1Document}},
+	{Operation: "cognitiveLoad", Current: registeredCognitiveLoadDocument, Legacy: []string{registeredCognitiveLoadV1Document}},
+	{Operation: "complexityTimeseries", Current: registeredComplexityTimeseriesDocument},
+	{Operation: "hotspots", Current: registeredHotspotsDocument, Legacy: []string{registeredHotspotsV1Document}},
+	{Operation: "busFactor", Current: registeredBusFactorDocument},
+	{Operation: "compoundingRisk", Current: registeredCompoundingRiskDocument, Legacy: []string{registeredCompoundingRiskV1Document, registeredCompoundingRiskV2Document}},
+}

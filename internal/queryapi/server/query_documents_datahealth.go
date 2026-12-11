@@ -289,3 +289,13 @@ const registeredMappingCoverageHealthV1Document = `query GetMappingCoverageHealt
     __typename
   }
 }`
+
+var dataHealthDocumentRegistrations = []documentRegistration{
+	{Operation: "sourceHealth", Current: registeredSourceHealthDocument},
+	{Operation: "catalogValues", Current: registeredCatalogValuesDocument},
+	{Operation: "acrRepositoryScopes", Current: registeredAcrRepositoryScopesDocument},
+	{Operation: "connectorsDataHealth", Current: registeredConnectorsDataHealthDocument, Legacy: []string{registeredConnectorsDataHealthV1Document}},
+	{Operation: "dataHealthIdentity", Current: registeredDataHealthIdentityDocument, Legacy: []string{registeredDataHealthIdentityV1Document, registeredDataHealthIdentityV2Document}},
+	{Operation: "metricLineage", Current: registeredMetricLineageDocument, Legacy: []string{registeredMetricLineageV1Document}},
+	{Operation: "mappingCoverageHealth", Current: registeredMappingCoverageHealthDocument, Legacy: []string{registeredMappingCoverageHealthV1Document}},
+}

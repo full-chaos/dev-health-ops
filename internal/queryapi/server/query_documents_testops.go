@@ -733,3 +733,13 @@ const registeredTestopsRiskV1Document = `query TestOpsRisk($orgId: String!, $inp
     __typename
   }
 }`
+
+var testOpsDocumentRegistrations = []documentRegistration{
+	{Operation: "testOpsPipeline", Current: registeredTestOpsPipelineDocument, Legacy: []string{registeredTestOpsPipelineV1Document, registeredTestOpsPipelineV2Document, registeredTestOpsPipelineV3Document}},
+	{Operation: "testOpsCoverage", Current: registeredTestOpsCoverageDocument, Legacy: []string{registeredTestOpsCoverageV1Document, registeredTestOpsCoverageV2Document}},
+	{Operation: "testopsJobFailures", Current: registeredTestopsJobFailuresDocument, Legacy: []string{registeredTestopsJobFailuresV1Document}},
+	{Operation: "testopsTestWindow", Current: registeredTestopsTestWindowDocument, Legacy: []string{registeredTestopsTestWindowV1Document, registeredTestopsTestWindowV2Document}},
+	{Operation: "testopsRisk", Current: registeredTestopsRiskDocument, Legacy: []string{registeredTestopsRiskV1Document, registeredTestopsRiskV2Document, registeredTestopsRiskV3Document, registeredTestopsRiskV4Document, registeredTestopsRiskV5Document}},
+	{Operation: "coverageBaselines", Current: registeredCoverageBaselinesDocument},
+	{Operation: "coverageScopeBaseline", Current: registeredCoverageScopeBaselineDocument, Legacy: []string{registeredCoverageScopeBaselineV1Document}},
+}

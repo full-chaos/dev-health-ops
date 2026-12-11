@@ -857,3 +857,18 @@ const registeredRecommendationsDocument = `query Recommendations($orgId: String!
     __typename
   }
 }`
+
+var aiDocumentRegistrations = []documentRegistration{
+	{Operation: "aiImpactSummary", Current: registeredAiImpactSummaryDocument},
+	{Operation: "aiComparison", Current: registeredAiComparisonDocument},
+	{Operation: "aiReviewLoad", Current: registeredAiReviewLoadDocument, Legacy: []string{registeredAiReviewLoadV1Document}},
+	{Operation: "aiOpportunities", Current: registeredAiOpportunitiesDocument, Legacy: []string{registeredAiOpportunitiesV1Document}},
+	{Operation: "improveOpportunities", Current: registeredImproveOpportunitiesDocument, Legacy: []string{registeredImproveOpportunitiesV1Document, registeredImproveOpportunitiesV2Document}},
+	{Operation: "aiGovernanceSummary", Current: registeredAiGovernanceSummaryDocument, Legacy: []string{registeredAiGovernanceSummaryV1Document}},
+	{Operation: "aiWorkflowDrilldown", Current: registeredAiWorkflowDrilldownDocument, Legacy: []string{registeredAiWorkflowDrilldownV1Document}},
+	{Operation: "aiRiskBreakdown", Current: registeredAiRiskBreakdownDocument},
+	{Operation: "aiAttributedPrs", Current: registeredAiAttributedPrsDocument},
+	{Operation: "aiAttributionOverview", Current: registeredAiAttributionOverviewDocument, Legacy: []string{registeredAiAttributionOverviewV1Document}},
+	{Operation: "experiments", Current: registeredExperimentsDocument},
+	{Operation: "recommendations", Current: registeredRecommendationsDocument},
+}

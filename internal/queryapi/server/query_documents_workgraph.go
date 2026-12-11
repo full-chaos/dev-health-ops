@@ -241,3 +241,13 @@ const registeredWorkItemTeamAttributionsDocument = `query WorkItemTeamAttributio
     __typename
   }
 }`
+
+var workGraphDocumentRegistrations = []documentRegistration{
+	{Operation: "workGraphEdges", Current: registeredWorkGraphEdgesDocument},
+	{Operation: "releaseImpact", Current: registeredReleaseImpactDocument},
+	{Operation: "workUnitTeamAttributions", Current: registeredWorkUnitTeamAttributionsDocument},
+	{Operation: "workGraphFlow", Current: registeredWorkGraphFlowDocument},
+	{Operation: "workGraphArtifacts", Current: registeredWorkGraphArtifactsDocument},
+	{Operation: "workItemTeamAttributions", Current: registeredWorkItemTeamAttributionsDocument},
+	{Operation: "pr", Current: registeredPrDetailDocument},
+}

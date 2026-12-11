@@ -138,3 +138,14 @@ const registeredTriggerReportDocument = `mutation triggerReport($orgId: String!,
     __typename
   }
 }`
+
+var reportDocumentRegistrations = []documentRegistration{
+	{Operation: "savedReports", Current: registeredSavedReportsDocument},
+	{Operation: "savedReport", Current: registeredSavedReportDocument},
+	{Operation: "reportRuns", Current: registeredReportRunsDocument},
+	{Operation: "createSavedReport", Current: registeredCreateSavedReportDocument},
+	{Operation: "updateSavedReport", Current: registeredUpdateSavedReportDocument},
+	{Operation: "deleteSavedReport", Current: registeredDeleteSavedReportDocument},
+	{Operation: "cloneSavedReport", Current: registeredCloneSavedReportDocument},
+	{Operation: "triggerReport", Current: registeredTriggerReportDocument},
+}

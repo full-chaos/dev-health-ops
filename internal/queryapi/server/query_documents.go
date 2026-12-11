@@ -11,6 +11,10 @@ type documentRegistration struct {
 	Legacy    []string
 }
 
+// Each family file query_documents_<family>.go declares its registration table after its documents: one row per
+// served operation, keyed and on one line, never written after its declaration; each Legacy list keeps the order
+// of the texts it accepted before (CHAOS-8000 dual accept).
+//
 // documentRegistrationTables lists every registration table, and only those. cmd/registrydump refuses a table
 // missing here and any write to a table, or to the maps built from them, after its declaration.
 var documentRegistrationTables = [][]documentRegistration{

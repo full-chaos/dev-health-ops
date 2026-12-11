@@ -360,3 +360,7 @@ const registeredOperatingReviewV1Document = `query OperatingReview($orgId: Strin
     __typename
   }
 }`
+
+var operatingReviewDocumentRegistrations = []documentRegistration{
+	{Operation: "operatingReview", Current: registeredOperatingReviewDocument, Legacy: []string{registeredOperatingReviewV1Document, registeredOperatingReviewV2Document, registeredOperatingReviewV3Document, registeredOperatingReviewV4Document, registeredOperatingReviewV5Document, registeredOperatingReviewV6Document}},
+}

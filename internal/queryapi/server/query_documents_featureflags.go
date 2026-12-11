@@ -179,3 +179,9 @@ const registeredFeatureFlagTimeseriesDocument = `query FeatureFlagTimeseries($or
     __typename
   }
 }`
+
+var featureFlagDocumentRegistrations = []documentRegistration{
+	{Operation: "featureFlags", Current: registeredFeatureFlagsDocument},
+	{Operation: "featureFlagEvents", Current: registeredFeatureFlagEventsDocument},
+	{Operation: "featureFlagTimeseries", Current: registeredFeatureFlagTimeseriesDocument},
+}

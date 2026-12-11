@@ -73,3 +73,8 @@ const registeredSecurityAlertsDocument = `query SecurityAlerts($orgId: String!, 
     __typename
   }
 }`
+
+var securityDocumentRegistrations = []documentRegistration{
+	{Operation: "securityOverview", Current: registeredSecurityOverviewDocument},
+	{Operation: "securityAlerts", Current: registeredSecurityAlertsDocument},
+}

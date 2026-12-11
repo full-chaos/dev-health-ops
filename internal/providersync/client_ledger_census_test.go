@@ -38,28 +38,38 @@ func clientTypeName(e ast.Expr) string {
 		return clientTypeName(x.X) + "." + x.Sel.Name
 	case *ast.StarExpr:
 		return clientTypeName(x.X)
+	case *ast.ParenExpr:
+		return clientTypeName(x.X)
 	}
 	return ""
 }
 
-func isHTTPClientType(e ast.Expr) bool {
+const providerFoundationPath = "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
+
+// isHTTPClientType reads the type under the file's own name for the providerfoundation import, so a renamed
+// import and a parenthesized type are the client too.
+func isHTTPClientType(f *ast.File, e ast.Expr) bool {
 	name := clientTypeName(e)
-	return name == "providerfoundation.HTTPClient" || name == "HTTPClient"
+	if name == "HTTPClient" {
+		return true
+	}
+	imported := astcensus.ImportName(f, providerFoundationPath)
+	return imported != "" && name == imported+".HTTPClient"
 }
 
-func matchClientSite(_ *ast.File, stack []ast.Node) []string {
+func matchClientSite(f *ast.File, stack []ast.Node) []string {
 	switch x := stack[len(stack)-1].(type) {
 	case *ast.TypeSpec:
 		structType, ok := x.Type.(*ast.StructType)
 		if !ok {
-			if isHTTPClientType(x.Type) {
+			if isHTTPClientType(f, x.Type) {
 				return []string{"alias " + x.Name.Name}
 			}
 			return nil
 		}
 		var kinds []string
 		for _, field := range structType.Fields.List {
-			if !isHTTPClientType(field.Type) {
+			if !isHTTPClientType(f, field.Type) {
 				continue
 			}
 			if len(field.Names) == 0 {
@@ -71,7 +81,7 @@ func matchClientSite(_ *ast.File, stack []ast.Node) []string {
 		}
 		return kinds
 	case *ast.CompositeLit:
-		if isHTTPClientType(x.Type) {
+		if isHTTPClientType(f, x.Type) {
 			return []string{"literal HTTPClient"}
 		}
 	case *ast.CallExpr:
@@ -203,8 +213,8 @@ func TestTheCensusFindsARenamedImportAndAParenthesizedHTTPClient(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sources := map[string]string{
-		"renamed.go": `package providersync
+	sources := []struct{ name, src string }{
+		{"renamed.go", `package providersync
 
 import pf "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 
@@ -219,8 +229,8 @@ type renamedEmbed struct {
 type renamedNamed struct {
 	Second *pf.HTTPClient
 }
-`,
-		"parenthesized.go": `package providersync
+`},
+		{"parenthesized.go", `package providersync
 
 import "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 
@@ -231,10 +241,10 @@ type parenDefined (*providerfoundation.HTTPClient)
 type parenNamed struct {
 	Second (*providerfoundation.HTTPClient)
 }
-`,
+`},
 	}
-	for name, src := range sources {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+	for _, source := range sources {
+		if err := os.WriteFile(filepath.Join(dir, source.name), []byte(source.src), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

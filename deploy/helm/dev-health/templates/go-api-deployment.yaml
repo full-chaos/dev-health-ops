@@ -393,6 +393,11 @@ spec:
             - name: AUTH_PROXY_SERVICE_ACCOUNT_KEYS
               value: "true"
             {{- end }}
+            {{- /* CHAOS-12255: rendered only when on; the render refuses it below phase 2 and without the auth-service OAuth issuer and web origin. */}}
+            {{- if eq (default false (default dict .Values.goApi.authProxy).oauth) true }}
+            - name: AUTH_PROXY_OAUTH
+              value: "true"
+            {{- end }}
             {{- if and $sessionsOn $wb }}
             - name: AUTH_SESSION_ISSUE_CREDENTIAL
               value: "workload"

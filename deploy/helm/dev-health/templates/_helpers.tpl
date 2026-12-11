@@ -743,16 +743,17 @@ public.memberships stay the authority), refuses AUTH_ORGS_OWNED in every extraEn
 */}}
 {{- define "dev-health.authPhase" -}}
 {{- $v := .Values -}}
-{{- /* goApi.authProxy keeps three keys: orgProvisioning (CHAOS-11858, CHAOS-10988), the go-api switch AUTH_PROXY_ORG_PROVISIONING, impersonation (CHAOS-12914), the go-api switch AUTH_PROXY_IMPERSONATION, and serviceAccountKeys (CHAOS-14689), the go-api switch AUTH_PROXY_SERVICE_ACCOUNT_KEYS. Every other key is a routing flag authService.phase owns. */ -}}
+{{- /* goApi.authProxy keeps four keys: orgProvisioning (CHAOS-11858, CHAOS-10988), the go-api switch AUTH_PROXY_ORG_PROVISIONING, impersonation (CHAOS-12914), the go-api switch AUTH_PROXY_IMPERSONATION, serviceAccountKeys (CHAOS-14689), the go-api switch AUTH_PROXY_SERVICE_ACCOUNT_KEYS, and oauth (CHAOS-12255), the go-api switch AUTH_PROXY_OAUTH. Every other key is a routing flag authService.phase owns. */ -}}
 {{- if hasKey $v.goApi "authProxy" }}
 {{- if or (not (kindIs "map" $v.goApi.authProxy)) (eq (len $v.goApi.authProxy) 0) }}{{- fail "goApi.authProxy is replaced by authService.phase (0 go-api only, 1 auth-service dark, 2 sessions, 3 login and social sign-in, 4 users owned, 5 orgs owned): remove goApi.authProxy and set authService.phase" }}{{- end }}
-{{- range $key, $_ := $v.goApi.authProxy }}{{- if not (has $key (list "orgProvisioning" "impersonation" "serviceAccountKeys")) }}{{- fail "goApi.authProxy is replaced by authService.phase (0 go-api only, 1 auth-service dark, 2 sessions, 3 login and social sign-in, 4 users owned, 5 orgs owned): remove goApi.authProxy and set authService.phase" }}{{- end }}{{- end }}
+{{- range $key, $_ := $v.goApi.authProxy }}{{- if not (has $key (list "orgProvisioning" "impersonation" "serviceAccountKeys" "oauth")) }}{{- fail "goApi.authProxy is replaced by authService.phase (0 go-api only, 1 auth-service dark, 2 sessions, 3 login and social sign-in, 4 users owned, 5 orgs owned): remove goApi.authProxy and set authService.phase" }}{{- end }}{{- end }}
 {{- if and (hasKey $v.goApi.authProxy "orgProvisioning") (not (kindIs "bool" $v.goApi.authProxy.orgProvisioning)) }}{{- fail "goApi.authProxy.orgProvisioning must be true or false" }}{{- end }}
 {{- if and (hasKey $v.goApi.authProxy "impersonation") (not (kindIs "bool" $v.goApi.authProxy.impersonation)) }}{{- fail "goApi.authProxy.impersonation must be true or false" }}{{- end }}
 {{- if and (hasKey $v.goApi.authProxy "serviceAccountKeys") (not (kindIs "bool" $v.goApi.authProxy.serviceAccountKeys)) }}{{- fail "goApi.authProxy.serviceAccountKeys must be true or false" }}{{- end }}
+{{- if and (hasKey $v.goApi.authProxy "oauth") (not (kindIs "bool" $v.goApi.authProxy.oauth)) }}{{- fail "goApi.authProxy.oauth must be true or false" }}{{- end }}
 {{- end -}}
 {{- /* CHAOS-14700: a switch name in config (the platform ConfigMap) or secrets.data (the chart Secret) would reach go-api through a goApi.envFrom of either, around its value. */ -}}
-{{- range $key, $name := dict "orgProvisioning" "AUTH_PROXY_ORG_PROVISIONING" "impersonation" "AUTH_PROXY_IMPERSONATION" "serviceAccountKeys" "AUTH_PROXY_SERVICE_ACCOUNT_KEYS" }}
+{{- range $key, $name := dict "orgProvisioning" "AUTH_PROXY_ORG_PROVISIONING" "impersonation" "AUTH_PROXY_IMPERSONATION" "serviceAccountKeys" "AUTH_PROXY_SERVICE_ACCOUNT_KEYS" "oauth" "AUTH_PROXY_OAUTH" }}
 {{- range $source, $data := dict "config" ($v.config | default dict) "secrets.data" ((default dict $v.secrets).data | default dict) }}
 {{- range $k, $_ := $data }}{{- if eq (upper (trim (toString $k))) $name }}{{- fail (printf "%s must not set %s: goApi.authProxy.%s renders it, and a goApi.envFrom of this source would set it around that value" $source $name $key) }}{{- end }}{{- end }}
 {{- end }}
@@ -777,6 +778,14 @@ public.memberships stay the authority), refuses AUTH_ORGS_OWNED in every extraEn
 {{- if eq (default false (default dict $v.goApi.authProxy).orgProvisioning) true }}
 {{- $routes := false }}{{- range ($v.authService.extraEnv | default list) }}{{- if eq (toString .name) "AUTH_MEMBERSHIP_ROUTES" }}{{- $routes = and (kindIs "string" .value) (eq .value "true") }}{{- end }}{{- end }}
 {{- if not $routes }}{{- fail "goApi.authProxy.orgProvisioning needs authService.extraEnv AUTH_MEMBERSHIP_ROUTES=true (the exact name; the last entry with that name must be the string \"true\", not a YAML boolean): go-api calls auth-service's provisioning routes, which auth-service mounts only with that setting" }}{{- end }}
+{{- end -}}
+{{- /* CHAOS-12255: go-api mounts /oauth/authorize with the switch on and forwards it to auth-service, which mounts the OAuth routes only with AUTH_TOKEN_ISSUER_URL and refuses the start on a web origin of the wrong form (internal/auth/authconfig oauthWebOriginPattern). */ -}}
+{{- if eq (default false (default dict $v.goApi.authProxy).oauth) true }}
+{{- if not $v.goApi.enabled }}{{- fail "goApi.authProxy.oauth needs goApi.enabled: the switch is an env entry of the go-api Deployment, and without go-api it would be accepted and absent" }}{{- end }}
+{{- if lt (int $p) 2 }}{{- fail "goApi.authProxy.oauth needs authService.phase 2 or higher: the chart renders AUTH_PROXY_URL and AUTH_PROXY_SESSIONS only from phase 2, and the authorize route needs both" }}{{- end }}
+{{- if not (trim (toString (default "" (default dict $v.authService.accessToken).issuerURL))) }}{{- fail "goApi.authProxy.oauth needs authService.accessToken.issuerURL: auth-service mounts the OAuth routes only with AUTH_TOKEN_ISSUER_URL, and go-api would forward to a route that does not exist" }}{{- end }}
+{{- $origin := "" }}{{- range ($v.authService.extraEnv | default list) }}{{- if eq (toString .name) "AUTH_OAUTH_WEB_ORIGIN" }}{{- $origin = ternary (toString .value) "" (and (kindIs "string" .value) (not (hasKey . "valueFrom"))) }}{{- end }}{{- end }}
+{{- if not (regexMatch "^https://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:[0-9]{1,5})?$" $origin) }}{{- fail "goApi.authProxy.oauth needs authService.extraEnv AUTH_OAUTH_WEB_ORIGIN (the exact name; the last entry with that name must be a literal https origin, not valueFrom: a lowercase host, no path, trailing slash, userinfo or query): auth-service refuses an authorize with no redirect, and does not start on a value of any other form" }}{{- end }}
 {{- end -}}
 {{- if ge (int $p) 5 }}{{- fail (printf "authService.phase %d: phase 5 (orgs owned) is cancelled (D6651): public.organizations and public.memberships stay the authority, so phase 4 is the highest phase; set authService.phase to 4 or lower" (int $p)) }}{{- end -}}
 {{- /* CHAOS-13360: phase 4 alone is users owned; the key is a retired no-op, owned or empty. */ -}}

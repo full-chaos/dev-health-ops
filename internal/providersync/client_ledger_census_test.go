@@ -139,7 +139,12 @@ import "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 
 type newRouteHandler struct {
 	SecondaryClient *providerfoundation.HTTPClient
+	*providerfoundation.HTTPClient
 }
+
+type clientAlias = providerfoundation.HTTPClient
+
+type clientDefined providerfoundation.HTTPClient
 
 func (h newRouteHandler) Collect(client *providerfoundation.HTTPClient) {
 	own, _ := providerfoundation.NewHTTPClient("x", "https://x.test", nil, nil, providerfoundation.RetryPolicy{}, nil)
@@ -162,6 +167,9 @@ func (h newRouteHandler) Collect(client *providerfoundation.HTTPClient) {
 		astcensus.Key(clientDir+"planted.go", "newRouteHandler.Collect", "call client.Doer.Do"),
 		astcensus.Key(clientDir+"planted.go", "newRouteHandler.Collect", "literal HTTPClient"),
 		astcensus.Key(clientDir+"planted.go", "<decl>", "field newRouteHandler.SecondaryClient"),
+		astcensus.Key(clientDir+"planted.go", "<decl>", "field newRouteHandler.HTTPClient"),
+		astcensus.Key(clientDir+"planted.go", "<decl>", "alias clientAlias"),
+		astcensus.Key(clientDir+"planted.go", "<decl>", "alias clientDefined"),
 	}
 	if len(problems) != len(keys) {
 		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))

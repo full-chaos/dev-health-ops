@@ -84,6 +84,9 @@ func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d
 	recorder.mu.Unlock()
 	if stall {
 		enteredLive := ctx.Err() == nil
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= 0 {
+			enteredLive = false
+		}
 		<-ctx.Done()
 		recorder.mu.Lock()
 		recorder.stalled = stallRecord{ran: true, enteredLive: enteredLive, leftOn: ctx.Err()}
@@ -93,9 +96,7 @@ func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d
 }
 
 func (recorder *sqlRecorder) stallNext(fragment string) {
-	recorder.mu.Lock()
-	recorder.stall, recorder.stallArg = fragment, ""
-	recorder.mu.Unlock()
+	recorder.stallNextFor(fragment, "")
 }
 
 // stallRecorded returns what the stall hook saw.

@@ -6,8 +6,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
@@ -28,8 +31,6 @@ var baseImageDockerfiles = []string{
 var baseImageFiles = append([]string{
 	"compose.yml", "ci/builder_images.sh", "ci/builder_images.tsv", "ci/base_images.tsv", "ci/verify_base_images.sh", mirrorWf,
 }, baseImageDockerfiles...)
-
-var composeGoImage = regexp.MustCompile(`(?m)^[[:space:]]*image:[[:space:]]*([^[:space:]]*/library/golang:[^[:space:]]*)[[:space:]]*$`)
 
 var baseImageArg = regexp.MustCompile(`(?m)^ARG (GO_BUILD_IMAGE|TOOLS_RUNTIME_IMAGE)="([^"]+)"$`)
 
@@ -97,11 +98,32 @@ func baseImagesViolations(t *testing.T, root string) []string {
 		out = append(out, fmt.Sprintf("the Dockerfile walk found GO_BUILD_IMAGE x%d and TOOLS_RUNTIME_IMAGE x%d, want x5 and x1: the walk found nothing to hold", seen["GO_BUILD_IMAGE"], seen["TOOLS_RUNTIME_IMAGE"]))
 	}
 
-	composeRefs := composeGoImage.FindAllStringSubmatch(readFile(t, filepath.Join(root, "compose.yml")), -1)
-	if len(composeRefs) != 1 {
-		out = append(out, fmt.Sprintf("compose.yml: found %d image refs naming library/golang:, want exactly 1 (the GO_BUILD_IMAGE builder): the walk found nothing to hold", len(composeRefs)))
-	} else if wantRef := "ghcr.io/" + baseImagesOwner + "/" + want["GO_BUILD_IMAGE"]; composeRefs[0][1] != wantRef {
-		out = append(out, fmt.Sprintf("compose.yml: builder image pins %q, but ci/base_images.tsv go-build (GO_BUILD_IMAGE) declares %q (the digest and tag must match)", composeRefs[0][1], wantRef))
+	var compose struct {
+		Services map[string]struct {
+			Image string `yaml:"image"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, filepath.Join(root, "compose.yml"))), &compose); err != nil {
+		t.Fatalf("compose.yml: %v", err)
+	}
+	var goServices, goImages []string
+	names := make([]string, 0, len(compose.Services))
+	for name := range compose.Services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if img := expandDefaults(compose.Services[name].Image, nil); strings.Contains(img, "/library/golang:") {
+			goServices = append(goServices, name)
+			goImages = append(goImages, img)
+		}
+	}
+	if len(goServices) != 1 {
+		out = append(out, fmt.Sprintf("compose.yml: found %d image refs naming library/golang: (one per service), want exactly 1 (the GO_BUILD_IMAGE builder): the walk found nothing to hold", len(goServices)))
+	} else if wantRef := "ghcr.io/" + baseImagesOwner + "/" + want["GO_BUILD_IMAGE"]; goImages[0] != wantRef {
+		out = append(out, fmt.Sprintf("compose.yml: service %s builder image pins %q, but ci/base_images.tsv go-build (GO_BUILD_IMAGE) declares %q (the digest and tag must match)", goServices[0], goImages[0], wantRef))
+	} else if goServices[0] != "auth-issuer-tls-init" {
+		out = append(out, fmt.Sprintf("compose.yml: the GO_BUILD_IMAGE builder must be the service auth-issuer-tls-init, got %s", goServices[0]))
 	}
 
 	doc := loadWf(t, root, "mirror-test-images.yml")
@@ -166,6 +188,10 @@ func TestBaseImagesPlantedDefects(t *testing.T) {
 		{"a Dockerfile digest drifts from the tsv", []mutation{{"docker/smtpsink.Dockerfile", "@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d", "@sha256:" + strings.Repeat("b", 64)}}, []string{"docker/smtpsink.Dockerfile", "GO_BUILD_IMAGE", "digest and tag must match"}},
 		{"the compose builder digest drifts alone", []mutation{{"compose.yml", "library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d", "library/golang:1.27.5-alpine@sha256:" + strings.Repeat("b", 64)}}, []string{"compose.yml", "GO_BUILD_IMAGE", "ci/base_images.tsv"}},
 		{"the compose builder ref drops the library golang name", []mutation{{"compose.yml", "image: ghcr.io/full-chaos/library/golang:", "image: ghcr.io/full-chaos/library/golangx:"}}, []string{"compose.yml", "found 0 image refs"}},
+		{"an x- extension holds the right ref while the service image drifts", []mutation{
+			{"compose.yml", "library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d", "library/golang:1.27.5-alpine@sha256:" + strings.Repeat("b", 64) + " # builder"},
+			{"compose.yml", "\nservices:\n", "\nx-go-builder:\n  image: ghcr.io/full-chaos/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d\n\nservices:\n"},
+		}, []string{"compose.yml", "auth-issuer-tls-init", "GO_BUILD_IMAGE", "ci/base_images.tsv"}},
 		{"the runtime pin drifts", []mutation{{"docker/go-api-tools.Dockerfile", "@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171", "@sha256:" + strings.Repeat("c", 64)}}, []string{"TOOLS_RUNTIME_IMAGE"}},
 		{"a Dockerfile pin names another registry", []mutation{{"docker/providerstub.Dockerfile", "ARG GO_BUILD_IMAGE=\"ghcr.io/full-chaos/", "ARG GO_BUILD_IMAGE=\"mirror.gcr.io/"}}, []string{"names a registry other than"}},
 		{"the precheck resolve step stops reading the tsv", []mutation{{mirrorWf, `bash ci/builder_images.sh "${OWNER}" ci/base_images.tsv`, `bash ci/builder_images.sh "${OWNER}"`}}, []string{"job precheck", "does not read ci/base_images.tsv"}},
@@ -176,6 +202,22 @@ func TestBaseImagesPlantedDefects(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			tree := plantTree(t, root, baseImageFiles, c.muts...)
 			expectViolation(t, baseImagesViolations(t, tree), c.want...)
+		})
+	}
+}
+
+// The compose.yml builder pin is read as YAML: a quoted value or a trailing comment is the same pin.
+func TestBaseImagesComposeBuilderSpellingsPass(t *testing.T) {
+	root := repoRoot(t)
+	const line = "image: ghcr.io/full-chaos/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d"
+	for _, c := range []struct{ name, to string }{
+		{"quoted", "image: \"ghcr.io/full-chaos/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d\""},
+		{"trailing comment", line + " # the Go builder"},
+		{"quoted with trailing comment", "image: \"ghcr.io/full-chaos/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d\" # the Go builder"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tree := plantTree(t, root, baseImageFiles, mutation{"compose.yml", line, c.to})
+			expectNoViolations(t, baseImagesViolations(t, tree))
 		})
 	}
 }

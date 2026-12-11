@@ -9,7 +9,7 @@ func plantAuthPitrUpload(t *testing.T, wf yamlMap) []string {
 	t.Helper()
 	var uploads []map[string]any
 	for _, raw := range authPitrSteps(wf) {
-		if st := authPitrMap(raw); strings.HasPrefix(asString(st["uses"]), "actions/upload-artifact") {
+		if st := authPitrMap(raw); usesAction(st, "actions/upload-artifact") {
 			uploads = append(uploads, st)
 		}
 	}
@@ -18,6 +18,15 @@ func plantAuthPitrUpload(t *testing.T, wf yamlMap) []string {
 	}
 	uploads[0]["if"] = "steps.drill.outputs.scan_complete == 'true' && always()"
 	return authPitrDrillViolations(wf)
+}
+
+// An upload-artifact sub-action (merge) in the job is not the upload step: the plant and the guard agree on one.
+func TestWholeIfPinsUploadMatcherSkipsSubpathAction(t *testing.T) {
+	wf := readAuthPitrDrillWorkflow(t)
+	job := authPitrMap(authPitrMap(wf["jobs"])["auth-pitr-drill"])
+	job["steps"] = append(authPitrSteps(wf), yamlMap{"name": "Merge", "uses": "actions/upload-artifact/merge@" + strings.Repeat("a", 40)})
+	expectNoViolations(t, plantAuthPitrUpload(t, wf))
+	expectNoViolations(t, authPitrDrillViolations(wf))
 }
 
 // CHAOS-15249: a guard reads an if: as terms and operators, not as text. Each case rewrites one pinned if in the real
@@ -89,7 +98,7 @@ func TestWholeIfPinsReadTermsNotText(t *testing.T) {
 		{"auth pitr drill upload, another equivalent spelling", func(t *testing.T) []string {
 			wf := readAuthPitrDrillWorkflow(t)
 			for _, raw := range authPitrSteps(wf) {
-				if st := authPitrMap(raw); strings.HasPrefix(asString(st["uses"]), "actions/upload-artifact") {
+				if st := authPitrMap(raw); usesAction(st, "actions/upload-artifact") {
 					st["if"] = "(steps.drill.outputs.scan_complete == 'true') && always()"
 				}
 			}

@@ -120,7 +120,7 @@ func authPitrDrillViolations(wf yamlMap) []string {
 			if !pin.MatchString(uses) {
 				add("step %q uses %q: not pinned to a 40-hex sha", name, uses)
 			}
-			if strings.HasPrefix(uses, "actions/upload-artifact@") {
+			if usesAction(st, "actions/upload-artifact") {
 				uploadSteps++
 				uploadAt = i
 				if !ifSame(asString(st["if"]), authPitrUploadIf) {

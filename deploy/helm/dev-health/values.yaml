@@ -70,6 +70,14 @@ goApi:
   #    Absent or false renders nothing (docs/reference/auth/configuration.md).
   #    authProxy:
   #      serviceAccountKeys: true
+  # -- CHAOS-12255: the fourth goApi.authProxy key. oauth=true renders AUTH_PROXY_OAUTH=true: go-api mounts GET and POST
+  #    /oauth/authorize and forwards them to auth-service. Needs goApi.enabled, authService.phase 2 or higher,
+  #    authService.accessToken.issuerURL (auth-service mounts the OAuth routes only with it) and authService.extraEnv
+  #    AUTH_OAUTH_WEB_ORIGIN as a literal https origin (lowercase host, no path or trailing slash): the render refuses
+  #    the switch without them. Turning it on is the X1 decision (CHAOS-12258). Absent or false renders nothing
+  #    (docs/reference/auth/configuration.md).
+  #    authProxy:
+  #      oauth: true
   # -- The api listener (requests). The Service targets this port.
   port: 8000
   # -- The operator listener: /healthz, /readyz and /metrics. Probes use it.

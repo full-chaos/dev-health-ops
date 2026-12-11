@@ -99,7 +99,7 @@ func oauthEnv(upstream string, oauth bool) map[string]string {
 // The proxy's OAuth routes are the authorize pair alone, with auth-service's own bounds: the GET takes no body, the
 // POST at most 16 KiB; the limit in front of the GET is pinned. With the flag off there is none.
 func TestAuthProxyOAuthRoutesAreTheAuthorizePairOnly(t *testing.T) {
-	routes := newAuthProxy(mustProxyConfig(t, oauthEnv("http://127.0.0.1:1", true)), quietLogger()).oauthRoutes(httpapi.NewMemoryCounters(time.Now))
+	routes := guardedProxy(t, mustProxyConfig(t, oauthEnv("http://127.0.0.1:1", true)), quietLogger()).oauthRoutes(httpapi.NewMemoryCounters(time.Now))
 	if len(routes) != len(wantOAuthProxyRoutes) {
 		t.Fatalf("%d OAuth routes, want %d", len(routes), len(wantOAuthProxyRoutes))
 	}
@@ -133,6 +133,45 @@ func TestAuthProxyOAuthRoutesAreTheAuthorizePairOnly(t *testing.T) {
 	}
 	if routes := newAuthProxy(mustProxyConfig(t, oauthEnv("http://127.0.0.1:1", false)), quietLogger()).oauthRoutes(nil); len(routes) != 0 {
 		t.Errorf("flag off: %d OAuth routes, want none", len(routes))
+	}
+}
+
+// guardedProxy is the proxy of cfg with go-api's impersonating-caller refusal, as Routes builds it.
+func guardedProxy(t *testing.T, cfg AuthProxyConfig, logger *slog.Logger) *authProxy {
+	t.Helper()
+	guard := policy.NewGuard(proxyTokens.AuthenticatorOver(t, scopeStore{}, quietLogger()), quietLogger())
+	return newAuthProxy(cfg, logger).withImpersonatingCallerRefusal(guard)
+}
+
+// With the flag on, the OAuth routes are not built without go-api's rate limit store (a nil limiter admits every
+// request) or its impersonating-caller refusal (the decision is scope-exempt): no route, so go-api serves no
+// /oauth/authorize, and one ERROR line naming the flag and what is missing. Both present: the pair.
+func TestAuthProxyOAuthRoutesAreNotBuiltWithoutALimiterStoreOrGuard(t *testing.T) {
+	on := mustProxyConfig(t, oauthEnv("http://127.0.0.1:1", true))
+	for _, c := range []struct {
+		name, missing string
+		guarded       bool
+		limits        httpapi.CounterStore
+	}{
+		{"no rate limit store", "rate_limit_store", true, nil},
+		{"no guard", "guard", false, httpapi.NewMemoryCounters(time.Now)},
+	} {
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logs, nil))
+		proxy := newAuthProxy(on, logger)
+		if c.guarded {
+			proxy = guardedProxy(t, on, logger)
+		}
+		if routes := proxy.oauthRoutes(c.limits); len(routes) != 0 {
+			t.Errorf("%s: %d OAuth routes, want none", c.name, len(routes))
+		}
+		text := logs.String()
+		if strings.Count(text, `"level":"ERROR"`) != 1 || !strings.Contains(text, "AUTH_PROXY_OAUTH") || !strings.Contains(text, `"`+c.missing+`":false`) {
+			t.Errorf("%s: want one ERROR line naming AUTH_PROXY_OAUTH and %s=false:\n%s", c.name, c.missing, text)
+		}
+	}
+	if routes := guardedProxy(t, on, quietLogger()).oauthRoutes(httpapi.NewMemoryCounters(time.Now)); len(routes) != 2 {
+		t.Errorf("both present: %d OAuth routes, want the pair", len(routes))
 	}
 }
 

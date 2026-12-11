@@ -359,7 +359,7 @@ jwt_lit="ey""JhbGciOiJFZERTQSJ9.   ey""JzdWIiOiJ4In0.c2ln"
 plant_case "a JWT whose claims segment starts with spaces" "token $jwt_lit"
 # CHAOS-14970 red: a string held directly in an array, and registered values shorter than 12 characters
 mkdir -p "$root/leakev2" "$root/leak2"
-printf '{"list":["array-held-value-0123456789","x"],"auth":{"email":"a@b","principal_id":"p1","old":"short-old","new":"n3w"},"cred":[{"name":"c1","value":"tiny","credential_id":"id1"}]}\n' >"$root/leakev2/attempt-secrets.json"
+printf '{"list":["array-held-value-0123456789","x",""],"empty":"","auth":{"email":"a@b","principal_id":"p1","old":"short-old","new":"n3w"},"cred":[{"name":"c1","value":"tiny","credential_id":"id1"}]}\n' >"$root/leakev2/attempt-secrets.json"
 : >"$root/leak2-extra"
 # shellcheck disable=SC1090
 (source "$ci"; leak_values "$root/leak2-values" "$root/leak2-extra" "$root/leakev2") >/dev/null 2>&1 || true
@@ -384,6 +384,53 @@ o="$( (source "$ci"; leak_scan "$root/leak" "$root/leak2-one") 2>&1 )" && rc=0 |
 rm -f "$root/leak/evidence/x.txt"
 [[ "$o" == "evidence/x.txt" && "$rc" -eq 1 ]] && r=ok || r=bad
 check "the leak scan catches a registered value shorter than 12 characters, names the file and prints no line" "$r"
+
+# CHAOS-15254: a value holding a newline, JWT shapes with a short or odd-start segment, and keyword values that start with ; or &
+mkdir -p "$root/leakev3" "$root/leakev4" "$root/leak3"
+printf '{"value":"\\n","other":"keep-me-0123456789"}\n' >"$root/leakev3/attempt-secrets.json"
+: >"$root/leak3-extra"
+# shellcheck disable=SC1090
+(source "$ci"; leak_values "$root/leak3-values" "$root/leak3-extra" "$root/leakev3") >/dev/null 2>&1 || true
+! grep -qx '' "$root/leak3-values" 2>/dev/null && grep -qxF -- keep-me-0123456789 "$root/leak3-values" 2>/dev/null && r=ok || r=bad
+check "a value of only a newline leaves no empty line in the values file" "$r"
+printf 'ordinary text\n' >"$root/leak3/a.txt"
+# shellcheck disable=SC1090
+o="$( (source "$ci"; leak_scan "$root/leak3" "$root/leak3-values") 2>&1 )" && rc=0 || rc=$?
+[[ -z "$o" && "$rc" -eq 0 ]] && r=ok || r=bad
+check "a clean directory passes the leak scan when a value was only a newline" "$r"
+printf '{"value":"ab\\nreal-secret-0123"}\n' >"$root/leakev4/attempt-secrets.json"
+# shellcheck disable=SC1090
+(source "$ci"; leak_values "$root/leak4-values" "$root/leak3-extra" "$root/leakev4") >/dev/null 2>&1 || true
+grep -qxF -- real-secret-0123 "$root/leak4-values" 2>/dev/null && ! grep -qxF -- ab "$root/leak4-values" 2>/dev/null && r=ok || r=bad
+check "a value with a newline registers the fragment of 4 or more characters and drops the shorter one" "$r"
+printf 'text about the topic\n' >"$root/leak3/a.txt"
+# shellcheck disable=SC1090
+o="$( (source "$ci"; leak_scan "$root/leak3" "$root/leak4-values") 2>&1 )" && rc=0 || rc=$?
+[[ -z "$o" && "$rc" -eq 0 ]] && r=ok || r=bad
+check "a 2-character fragment of a multi-line value does not flag a clean file" "$r"
+printf 'x real-secret-0123 y\n' >"$root/leak3/a.txt"
+# shellcheck disable=SC1090
+o="$( (source "$ci"; leak_scan "$root/leak3" "$root/leak4-values") 2>&1 )" && rc=0 || rc=$?
+[[ "$o" == "a.txt" && "$rc" -eq 1 ]] && r=ok || r=bad
+check "a file holding the long fragment of a multi-line value is caught" "$r"
+rm -f "$root/leak3/a.txt"
+jwt_e30="ey""JhbGciOiJFZERTQSJ9.e30.c2ln"
+plant_case "a JWT whose claims segment is e30" "token $jwt_e30"
+hdr_sp="$(printf ' {"alg":"none"}' | base64 | tr '+/' '-_' | tr -d '=\n')"
+plant_case "a JWT whose header starts with an encoded space" "token $hdr_sp.ey""JzdWIiOiJ4In0.c2ln"
+control_case() { # name, line planted in evidence/x.txt
+  printf 'ok line\n%s\n' "$2" >"$root/leak/evidence/x.txt"
+  local got
+  got="$(leak_of "$root/leak")"
+  rm -f "$root/leak/evidence/x.txt"
+  [[ "$got" == "|rc=0" ]] && r=ok || r=bad
+  check "the leak scan does not flag $1" "$r"
+}
+control_case "a dotted identifier (Deployment.spec.template)" "Deployment.spec.template"
+control_case "a.b.c" "a.b.c"
+plant_case "a keyword value that starts with ;" "DB_PASSWORD=;$dsn_pw"
+plant_case "a keyword value that starts with &" "DB_PASSWORD=&$dsn_pw"
+control_case "a password keyword at the end of a line" "password="
 
 # the whole CI script when the drill leaks a value into its console: red, the console is removed, the VERDICT names the file only
 rc=0

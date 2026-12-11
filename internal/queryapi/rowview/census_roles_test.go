@@ -14,7 +14,7 @@ package rowview
 var readerRoles = map[string]struct{ role, why string }{
 	"internal/orgactivity/chread/chread.go":                                {"names", "reads one aggregate row per table (count() > 0 and max(computed_at) of an organization), which duplicate work-scope rows cannot change"},
 	"internal/cigates/metricsproof/proof.go":                               {"names", "guard, spec, grant, doc comment or fixture: no row read of its own"},
-	"internal/jobruntime/telemetry.go":                                     {"names", "table names in telemetry labels"},
+	"internal/jobruntime/telemetry_daily_metrics.go":                       {"names", "table names in telemetry labels"},
 	"internal/jobs/metrics/daily/benchmarking/clickhouse.go":               {"reader-sum", "sums rows of several work scopes: takes the org predicate (CHAOS-8863 PR2)"},
 	"internal/jobs/metrics/daily/icfinalize/executor.go":                   {"reader-sum", "merges the person rows of every work scope into one user row (MergeICUserMetrics sums them): takes the org view (CHAOS-8863 PR2c)"},
 	"internal/jobs/metrics/daily/icfinalize/loader.go":                     {"writer", "writes the table or builds its rows"},

@@ -15,7 +15,7 @@ const (
 	dailyBlockedReconcile   = "DailyMetricsBlockedReconcileFailing"
 	dailyBlockedMarked      = "dev_health_daily_metrics_runs_blocked_marked_total"
 	dailyBlockedReconcileMn = "dev_health_daily_metrics_runs_blocked_reconcile_failed_total"
-	dailyBlockedGoRel       = "internal/jobruntime/telemetry.go"
+	dailyBlockedGoRel       = "internal/jobruntime/telemetry_daily_metrics.go"
 	dailyBlockedDocs        = "docs/operate/observe/dashboards-and-alerts.md"
 	dailyBlockedReasonsRel  = "internal/jobs/metrics/daily/blocked.go"
 	dailyBlockedFinalize    = "finalize_failed"

@@ -486,7 +486,7 @@ groups:
   # ---------------------------------------------------------------------------
   # A daily metrics partition that ends for good is written failed_permanent, and the
   # nightly blocked-run pass marks a run that can never finish. Both counters are
-  # cumulative, exported by the worker (internal/jobruntime/telemetry.go). The
+  # cumulative, exported by the worker (internal/jobruntime/telemetry_daily_metrics.go). The
   # reconcile-failed rule exists because the pass is fail-open: marked and cleared
   # sitting at zero cannot tell a healthy org from a pass that never ran.
   - name: daily_metrics_blocked_runs

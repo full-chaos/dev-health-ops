@@ -383,7 +383,7 @@ type DailyMetricsFinalizeLedgerRepairObserver interface {
 // succeeded); "redriven_failed" (CHAOS-4405 escalation) is observed by
 // PostgresStore.transitionFinalize instead, the moment a redriven finalize's
 // own claim resolves as a failure -- see that outcome's own doc comment in
-// telemetry.go for why it is counted differently from the other three. A nil
+// telemetry_daily_metrics.go for why it is counted differently from the other three. A nil
 // observer makes this a silent no-op, matching every other observer in this
 // package: telemetry must never gate durable state.
 type DailyMetricsFinalizeRedriveObserver interface {

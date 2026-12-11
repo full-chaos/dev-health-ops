@@ -1876,7 +1876,7 @@ func (handler *FinalizeHandler) finalizeNow() time.Time {
 // whether that failure left any trace. A family whose outcome telemetry
 // silently fails to record is invisible in exactly the same way an
 // unregistered family is (see dailyMetricsNativeFamilies' doc comment in
-// telemetry.go): the counter this call was supposed to move never moves, and
+// telemetry_daily_metrics.go): the counter this call was supposed to move never moves, and
 // nothing says why. run carries the identifiers (run_id, org_id, target_day)
 // this call site has and the observer interface itself does not -- logged
 // here, not inside the observer, because only the caller knows which run and

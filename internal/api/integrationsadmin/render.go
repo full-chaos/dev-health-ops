@@ -7,7 +7,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pydict"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 )
 
 // storedDict is dict(getattr(row, column) or {}) over the column's JSON text,
@@ -20,7 +20,7 @@ func storedDict(text string) (*pyjson.Object, error) {
 	return pydict.Dict(value)
 }
 
-func timeText(at time.Time) string { return pytime.Pydantic(pytime.UTC(at)) }
+func timeText(at time.Time) string { return wiretime.UTCZ(at) }
 
 func timeOrNull(at *time.Time) pyjson.Value {
 	if at == nil {

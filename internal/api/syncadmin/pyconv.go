@@ -8,7 +8,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pydict"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
 
@@ -125,7 +125,7 @@ func pyIntOrZero(value pyjson.Value) (pyjson.Int, error) {
 
 // pyTime is pydantic's JSON form of an aware datetime read from a
 // timestamptz column.
-func pyTime(at time.Time) string { return pytime.Pydantic(pytime.UTC(at)) }
+func pyTime(at time.Time) string { return wiretime.UTCZ(at) }
 
 // pyTimeOrNone is pyTime for a nullable column.
 func pyTimeOrNone(at *time.Time) pyjson.Value {

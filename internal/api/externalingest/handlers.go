@@ -16,7 +16,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
@@ -625,7 +625,7 @@ func batchListItem(row *BatchRow) *pyjson.Object {
 	object.Set("source", sourceRef(row.SourceSystem, row.SourceInstance))
 	object.Set("window", windowRef(row.WindowStartedAt, row.WindowEndedAt))
 	object.Set("producer", optionalStringValue(row.Producer))
-	object.Set("createdAt", pytime.Pydantic(pytime.UTC(row.CreatedAt)))
+	object.Set("createdAt", wiretime.UTCZ(row.CreatedAt))
 	object.Set("completedAt", formatOptionalRFC3339(row.CompletedAt))
 	return object
 }
@@ -676,8 +676,8 @@ func batchStatusResponse(row *BatchRow, rejections []RejectionRow, jobs []Recomp
 	object.Set("window", windowRef(row.WindowStartedAt, row.WindowEndedAt))
 	object.Set("producer", optionalStringValue(row.Producer))
 	object.Set("producerVersion", optionalStringValue(row.ProducerVersion))
-	object.Set("createdAt", pytime.Pydantic(pytime.UTC(row.CreatedAt)))
-	object.Set("updatedAt", pytime.Pydantic(pytime.UTC(row.UpdatedAt)))
+	object.Set("createdAt", wiretime.UTCZ(row.CreatedAt))
+	object.Set("updatedAt", wiretime.UTCZ(row.UpdatedAt))
 	object.Set("completedAt", formatOptionalRFC3339(row.CompletedAt))
 	if row.ErrorSummary != nil {
 		object.Set("errorSummary", row.ErrorSummary)
@@ -701,13 +701,13 @@ func batchStatusResponse(row *BatchRow, rejections []RejectionRow, jobs []Recomp
 // mismatch (roughly 1 run in 10, whenever the low-order digit of a
 // timestamp happens to be zero), not a hypothetical one: it flaked
 // TestExternalIngestVenueOracle's required venue-oracles check on main.
-// pytime.Pydantic/pytime.UTC is the same pair scopeDatetimeValue already
+// wiretime.UTCZ is the same form scopeDatetimeValue already
 // uses for this exact contract.
 func formatOptionalRFC3339(t *time.Time) any {
 	if t == nil {
 		return nil
 	}
-	return pytime.Pydantic(pytime.UTC(*t))
+	return wiretime.UTCZ(*t)
 }
 
 func optionalStringValue(s *string) any {

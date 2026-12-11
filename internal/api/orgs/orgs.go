@@ -17,7 +17,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 )
 
@@ -302,7 +302,7 @@ func (h handlers) entitlements(w http.ResponseWriter, r *http.Request) {
 		out.Set("limits_override", nil)
 	}
 	if license != nil && license.ExpiresAt != nil {
-		out.Set("expires_at", pytime.Pydantic(pytime.UTC(*license.ExpiresAt)))
+		out.Set("expires_at", wiretime.UTCZ(*license.ExpiresAt))
 	} else {
 		out.Set("expires_at", nil)
 	}

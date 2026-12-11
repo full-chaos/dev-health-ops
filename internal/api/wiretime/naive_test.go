@@ -1,4 +1,4 @@
-package pytime
+package wiretime
 
 import (
 	"encoding/json"

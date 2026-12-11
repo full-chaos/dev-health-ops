@@ -313,7 +313,7 @@ func loadSummaryGolden(t *testing.T) SummaryResponse {
 // Every spark.ts value is a ClickHouse `Date` (day only, no time zone)
 // coerced by Pydantic's `datetime` field into a NAIVE datetime, and the
 // fixture carries it as Python wrote it: "2024-06-10T00:00:00", no zone
-// (pytime.NaiveDateTime; the live summaryvenue oracle compares the same wire
+// (wiretime.NaiveDateTime; the live summaryvenue oracle compares the same wire
 // text against the real Python service).
 func TestGoldenBuildSummaryResponse(t *testing.T) {
 	t.Setenv("IDENTITY_MAPPING_PATH", t.TempDir()+"/missing.yaml")

@@ -21,7 +21,7 @@ package home
 
 import (
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/changefailure"
 )
 
@@ -52,16 +52,16 @@ func (c Coverage) ObservedValues() map[string]float64 {
 
 // Freshness is the wire shape of Freshness (schemas.py:15-19).
 type Freshness struct {
-	LastIngestedAt         *pytime.NaiveDateTime `json:"last_ingested_at"`
-	LatestSuccessfulSyncAt *MicroDateTime        `json:"latest_successful_sync_at"`
-	Sources                map[string]string     `json:"sources"`
-	Coverage               Coverage              `json:"coverage"`
+	LastIngestedAt         *wiretime.NaiveDateTime `json:"last_ingested_at"`
+	LatestSuccessfulSyncAt *MicroDateTime          `json:"latest_successful_sync_at"`
+	Sources                map[string]string       `json:"sources"`
+	Coverage               Coverage                `json:"coverage"`
 }
 
 // SparkPoint is the wire shape of SparkPoint (schemas.py:22-24).
 type SparkPoint struct {
-	TS    pytime.NaiveDateTime `json:"ts"`
-	Value float64              `json:"value"`
+	TS    wiretime.NaiveDateTime `json:"ts"`
+	Value float64                `json:"value"`
 }
 
 // MetricDelta is the Home domain shape. Its two presence flags and the rate
@@ -195,10 +195,10 @@ type ScopeEntityRef struct {
 
 // HealthState is the wire shape of HomeHealthState (schemas.py:81-85).
 type HealthState struct {
-	Status   string                `json:"status"`
-	Headline string                `json:"headline"`
-	Summary  string                `json:"summary"`
-	AsOf     *pytime.NaiveDateTime `json:"as_of"`
+	Status   string                  `json:"status"`
+	Headline string                  `json:"headline"`
+	Summary  string                  `json:"summary"`
+	AsOf     *wiretime.NaiveDateTime `json:"as_of"`
 }
 
 type WhyParts struct{ Label, Movement, Reason string }
@@ -317,10 +317,10 @@ type DataConfidence struct {
 // assessment, while this value answers whether the selected repository scope
 // has metrics for this response window.
 type ScopeDataConfidence struct {
-	Level          string                `json:"level"`
-	CoveragePct    *float64              `json:"coverage_pct"`
-	LastIngestedAt *pytime.NaiveDateTime `json:"last_ingested_at"`
-	Caveats        []string              `json:"caveats"`
+	Level          string                  `json:"level"`
+	CoveragePct    *float64                `json:"coverage_pct"`
+	LastIngestedAt *wiretime.NaiveDateTime `json:"last_ingested_at"`
+	Caveats        []string                `json:"caveats"`
 }
 
 // Response is Home's domain output. The GraphQL resolver translates it in

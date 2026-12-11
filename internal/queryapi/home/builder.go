@@ -11,7 +11,7 @@ package home
 import (
 	"context"
 	"fmt"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/deltarule"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/teamscope"
 	"log/slog"
@@ -38,7 +38,7 @@ func sparkPoints(rows []dayValueRow, transform func(float64) float64) []SparkPoi
 	points := make([]SparkPoint, 0, len(rows))
 	for _, row := range rows {
 		value := safeFloat(row.Value)
-		points = append(points, SparkPoint{TS: pytime.NaiveDay(row.Day), Value: safeFloat(transform(value))})
+		points = append(points, SparkPoint{TS: wiretime.NaiveDay(row.Day), Value: safeFloat(transform(value))})
 	}
 	return points
 }
@@ -483,7 +483,7 @@ func BuildResponse(ctx context.Context, chClient QueryClient, pgClient PGQueryCl
 
 	return &Response{
 		Freshness: Freshness{
-			LastIngestedAt:         (*pytime.NaiveDateTime)(lastIngested),
+			LastIngestedAt:         (*wiretime.NaiveDateTime)(lastIngested),
 			LatestSuccessfulSyncAt: (*MicroDateTime)(latestSuccessfulSyncAt),
 			Sources:                sources,
 			Coverage:               coverage,
@@ -533,7 +533,7 @@ func noDataResponse(lastIngested *time.Time, latestSuccessfulSyncAt *time.Time, 
 	}
 	return &Response{
 		Freshness: Freshness{
-			LastIngestedAt:         (*pytime.NaiveDateTime)(lastIngested),
+			LastIngestedAt:         (*wiretime.NaiveDateTime)(lastIngested),
 			LatestSuccessfulSyncAt: (*MicroDateTime)(latestSuccessfulSyncAt),
 			Sources:                sources,
 			Coverage:               coverage,
@@ -546,7 +546,7 @@ func noDataResponse(lastIngested *time.Time, latestSuccessfulSyncAt *time.Time, 
 		Events:                []EventItem{},
 		HealthState: HealthState{
 			Status: "no_data",
-			AsOf:   (*pytime.NaiveDateTime)(lastIngested),
+			AsOf:   (*wiretime.NaiveDateTime)(lastIngested),
 		},
 		Signals: []Signal{},
 		LimitingFactor: LimitingFactor{

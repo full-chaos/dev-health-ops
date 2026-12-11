@@ -30,7 +30,6 @@ import (
 	"github.com/99designs/gqlgen/graphql"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
 	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/changefailureevidence"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
@@ -403,11 +402,11 @@ func homeSparkFromResponse(points []home.SparkPoint) []model.SparkPoint {
 	return out
 }
 
-// naiveDateTimeToGraphQL formats a *pytime.NaiveDateTime the same way
+// naiveDateTimeToGraphQL formats a *wiretime.NaiveDateTime the same way
 // its own MarshalJSON does (wiretime.UTCNaive) rather than duplicating
 // that format string here -- nil stays nil, matching schema.py's
 // `str(...) if data["freshness"]["last_ingested_at"] else None`.
-func naiveDateTimeToGraphQL(at *pytime.NaiveDateTime) *string {
+func naiveDateTimeToGraphQL(at *wiretime.NaiveDateTime) *string {
 	if at == nil {
 		return nil
 	}
@@ -417,7 +416,7 @@ func naiveDateTimeToGraphQL(at *pytime.NaiveDateTime) *string {
 
 // microDateTimeToGraphQL formats a *home.MicroDateTime BY CALLING its own
 // MarshalJSON, not by reformatting the time.Time underneath -- unlike
-// pytime.NaiveDateTime, MicroDateTime is tz-aware and always appends "Z"
+// wiretime.NaiveDateTime, MicroDateTime is tz-aware and always appends "Z"
 // (naivetime.go's own doc comment), so reusing naiveDateTimeToGraphQL's
 // pytime.Pydantic formatting here silently drops it. Calling the type's
 // own marshaler keeps this byte-identical to the REST wire shape by

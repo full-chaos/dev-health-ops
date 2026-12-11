@@ -115,3 +115,36 @@ func TestYAMLLoaderLoadsTheRealDocsTree(t *testing.T) {
 		t.Fatalf("%d real YAML inputs; the docs tree has more than 100", n)
 	}
 }
+
+// The text a date or datetime value gets as a nav label or page front matter value (ylString), with and without a zone.
+func TestYAMLStringOfDatesAndDatetimes(t *testing.T) {
+	for _, c := range []struct{ doc, want string }{
+		{"x: 2026-01-01", "2026-01-01"},
+		{"x: 2026-01-01 10:00:01", "2026-01-01 10:00:01"},
+		{"x: 2001-12-14T21:59:43.10-05:00", "2001-12-14 21:59:43.100000-05:00"},
+		{"x: 0099-01-01 1:02:03.5 +5", "0099-01-01 01:02:03.500000+05:00"},
+		{"x: 2001-12-14T21:59:43Z", "2001-12-14 21:59:43+00:00"},
+		{"x: 12", "12"},
+		{"x: [a, 1]", "['a', 1]"},
+	} {
+		v, err := ylLoad(c.doc)
+		if err != nil {
+			t.Errorf("%q: %v", c.doc, err)
+			continue
+		}
+		if got := ylString(v.get("x")); got != c.want {
+			t.Errorf("%q: ylString %q, want %q", c.doc, got, c.want)
+		}
+	}
+	nav, err := ylLoad("- 2001-12-14T21:59:43.10-05:00: a.md\n- 2026-01-02: b.md\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labels []string
+	for _, r := range dcPubFlattenNav(nav, nil) {
+		labels = append(labels, r.label)
+	}
+	if got := strings.Join(labels, "|"); got != "2001-12-14 21:59:43.100000-05:00|2026-01-02" {
+		t.Errorf("nav labels %q", got)
+	}
+}

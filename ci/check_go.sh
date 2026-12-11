@@ -1321,7 +1321,7 @@ GO_TEST_SHARD_WALL_WARN_SECONDS="${GO_TEST_SHARD_WALL_WARN_SECONDS:-600}"
 GO_TEST_SHARD_WALL_FAIL_SECONDS="${GO_TEST_SHARD_WALL_FAIL_SECONDS:-900}"
 
 # shardplan_bin prints the path of internal/cigates/shardplan/cmd/shardplan (the shard planners: plan, cut, providersync, missing-rows,
-# unweighted-slow, test-plan, test-split-rows, test-unweighted-slow) built from this tree, building it once per source and Go version, as
+# unweighted-slow, test-plan, test-split-rows, test-unweighted-slow, split-manifest, split-plan) built from this tree, building it once per source and Go version, as
 # gotestfuncs_bin builds its tool. The program imports the standard library and internal/cigates/shardplan only
 # (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
 SHARDPLAN_BIN=""
@@ -3191,26 +3191,18 @@ split_target_prefix() {
 
 for split_declare_target in "${SPLIT_TEST_TARGETS[@]}"; do
   split_declare_prefix="$(split_target_prefix "${split_declare_target}")"
-  declare -g "${split_declare_prefix}_TEST_SHARD_COUNT=0" "${split_declare_prefix}_INTEGRATION_TEST_WEIGHT=0" \
-    "${split_declare_prefix}_ORDINARY_TEST_WEIGHT=0"
+  declare -g "${split_declare_prefix}_TEST_SHARD_COUNT=0"
   declare -gA "${split_declare_prefix}_INTEGRATION_TEST_NAMES=()" "${split_declare_prefix}_TEST_CLASS=()" \
     "${split_declare_prefix}_TEST_SHARD_BY_NAME=()"
-  declare -ga "${split_declare_prefix}_TEST_NAMES=()" "${split_declare_prefix}_TEST_SHARD_TOTALS=()" \
-    "${split_declare_prefix}_TEST_SHARD_COUNTS=()"
+  declare -ga "${split_declare_prefix}_TEST_NAMES=()" "${split_declare_prefix}_TEST_SHARD_COUNTS=()"
 done
 unset split_declare_target split_declare_prefix
 declare -A PROVIDER_INTEGRATION_TEST_NAMES=()
-declare -A PROVIDER_TEST_WEIGHTS=()
 declare -A PROVIDER_TEST_CLASS=()
-declare -A PROVIDER_MEASURED_WEIGHTS=()
 declare -A PROVIDER_TEST_SHARD_BY_NAME=()
 declare -a PROVIDER_TEST_NAMES=()
-declare -a PROVIDER_TEST_SHARD_TOTALS=()
 declare -a PROVIDER_TEST_SHARD_COUNTS=()
-declare -a PROVIDER_TEST_SHARD_INTEGRATION_COUNTS=()
 PROVIDER_TEST_SHARD_COUNT=0
-PROVIDER_INTEGRATION_TEST_WEIGHT=0
-PROVIDER_ORDINARY_TEST_WEIGHT=0
 
 # scan_listed_go_tests validates the test file names `go list` returned for one package directory, then parses every
 # file in ONE gotestfuncs run (go/parser, so a comment or a string can neither hide nor invent a function). It fills two
@@ -3373,29 +3365,6 @@ split_package_hook() {
     fi
   done <<<"${listed}"
   [ -z "${effect}" ] || printf '%s\n' "${effect}"
-}
-
-# split_test_runs_here CLASS UNFILTERED: true for a test a split shard runs (CHAOS-11407): an integration-tagged test,
-# or any test of a package with a tag-only hook. Untagged tests run in the go-quality test and race legs.
-split_test_runs_here() {
-  [ "$1" = "integration" ] || [ -n "$2" ]
-}
-
-# split_plan_scope LABEL UNFILTERED ALL TAGGED SHARDS COUNTS: prints which tests the split shards leave to the test and
-# race legs, and fails when a shard plans no test (more shards than the tests that run here).
-split_plan_scope() {
-  local label="$1" unfiltered="$2" all="$3" tagged="$4" shards="$5" shard
-  local -n planned_counts="$6"
-  if [ -n "${unfiltered}" ]; then
-    printf '%s test plan: UNFILTERED %s: a tag-only hook changes the process of the untagged tests, so all %d test(s) run here\n' \
-      "${label}" "${unfiltered}" "${all}"
-  else
-    printf '%s test plan: %d untagged test(s) run in the go-quality test and race legs, not here\n' "${label}" "$((all - tagged))"
-  fi
-  for ((shard = 1; shard <= shards; shard++)); do
-    [ "${planned_counts[${shard}]:-0}" -gt 0 ] \
-      || die "${label} test shard ${shard} plans zero tests: the manifest declares more shards than there are ${label} tests that run in a shard"
-  done
 }
 
 # discover_integration_tagged_tests MODULE_DIR PKG...: for module-relative packages ("./dir") of one module, the tests a
@@ -4212,72 +4181,6 @@ plan_integration_shards() {
   done
 }
 
-# The providersync manifest owns only the number of test shards and the two
-# source-derived relative weights. The complete test-name set always comes
-# from the current Go package, so a checked-in list cannot silently drift.
-load_providersync_test_shard_manifest() {
-  local manifest="${DEV_HEALTH_GO_PROVIDER_TEST_SHARD_MANIFEST}"
-  local line_number=0 key value extra
-  local shards_seen=0 integration_weight_seen=0 ordinary_weight_seen=0
-
-  [ -f "${manifest}" ] \
-    || die "provider test shard manifest not found: ${manifest}"
-
-  PROVIDER_TEST_SHARD_COUNT=0
-  PROVIDER_INTEGRATION_TEST_WEIGHT=0
-  PROVIDER_ORDINARY_TEST_WEIGHT=0
-  while IFS=$'\t ' read -r key value extra; do
-    line_number=$((line_number + 1))
-    case "${key}" in
-      ""|\#*) continue ;;
-    esac
-    if [ -n "${extra}" ]; then
-      die "provider test shard manifest ${manifest}:${line_number} must contain exactly two fields"
-    fi
-    case "${value}" in
-      ""|*[!0-9]*)
-        die "provider test shard manifest ${manifest}:${line_number} has non-numeric value '${value}'"
-        ;;
-    esac
-    if [ "${value}" -le 0 ]; then
-      die "provider test shard manifest ${manifest}:${line_number} values must be positive"
-    fi
-
-    case "${key}" in
-      shards)
-        [ "${shards_seen}" -eq 0 ] \
-          || die "provider test shard manifest declares 'shards' more than once"
-        shards_seen=1
-        PROVIDER_TEST_SHARD_COUNT="${value}"
-        ;;
-      integration-test-weight)
-        [ "${integration_weight_seen}" -eq 0 ] \
-          || die "provider test shard manifest declares 'integration-test-weight' more than once"
-        integration_weight_seen=1
-        PROVIDER_INTEGRATION_TEST_WEIGHT="${value}"
-        ;;
-      ordinary-test-weight)
-        [ "${ordinary_weight_seen}" -eq 0 ] \
-          || die "provider test shard manifest declares 'ordinary-test-weight' more than once"
-        ordinary_weight_seen=1
-        PROVIDER_ORDINARY_TEST_WEIGHT="${value}"
-        ;;
-      *)
-        die "provider test shard manifest ${manifest}:${line_number} has unknown key '${key}'"
-        ;;
-    esac
-  done < "${manifest}"
-
-  [ "${shards_seen}" -eq 1 ] \
-    || die "provider test shard manifest must declare one 'shards' row"
-  [ "${integration_weight_seen}" -eq 1 ] \
-    || die "provider test shard manifest must declare one 'integration-test-weight' row"
-  [ "${ordinary_weight_seen}" -eq 1 ] \
-    || die "provider test shard manifest must declare one 'ordinary-test-weight' row"
-  [ "${PROVIDER_TEST_SHARD_COUNT}" -ge 2 ] \
-    || die "provider test shard manifest must declare at least two shards"
-}
-
 # `go list` is the active-file authority for this runner's integration build.
 # Reading the top-level test declarations from those files keeps shard planning
 # independent of a second compile-heavy `go test -list` inside the Python xdist
@@ -4325,215 +4228,67 @@ discover_providersync_tests() {
   [ "${#PROVIDER_INTEGRATION_TEST_NAMES[@]}" -gt 0 ] \
     || die "providersync source discovery returned zero integration-tagged top-level tests"
 
-  load_providersync_measured_weights
-  PROVIDER_TEST_WEIGHTS=()
   PROVIDER_TEST_CLASS=()
   for test_name in "${PROVIDER_TEST_NAMES[@]}"; do
     if [ -n "${PROVIDER_INTEGRATION_TEST_NAMES[${test_name}]+set}" ]; then
-      PROVIDER_TEST_WEIGHTS["${test_name}"]="${PROVIDER_INTEGRATION_TEST_WEIGHT}"
       PROVIDER_TEST_CLASS["${test_name}"]="integration"
     else
-      PROVIDER_TEST_WEIGHTS["${test_name}"]="${PROVIDER_ORDINARY_TEST_WEIGHT}"
       PROVIDER_TEST_CLASS["${test_name}"]="ordinary"
     fi
-    if [ -n "${PROVIDER_MEASURED_WEIGHTS[${test_name}]+set}" ]; then
-      PROVIDER_TEST_WEIGHTS["${test_name}"]="${PROVIDER_MEASURED_WEIGHTS[${test_name}]}"
-    fi
-  done
-  for test_name in "${!PROVIDER_MEASURED_WEIGHTS[@]}"; do
-    [ -n "${PROVIDER_TEST_CLASS[${test_name}]+set}" ] \
-      || die "providersync test weights name '${test_name}', which is not a discovered top-level test: remove or rename the row in ${DEV_HEALTH_GO_PROVIDER_TEST_WEIGHTS}"
-    split_test_runs_here "${PROVIDER_TEST_CLASS[${test_name}]}" "${PROVIDER_UNFILTERED}" \
-      || die "providersync test weights name '${test_name}', an untagged test: ordinary tests do not run in shards (the go-quality test and race legs run them), so remove the row in ${DEV_HEALTH_GO_PROVIDER_TEST_WEIGHTS}"
   done
 }
 
-# ci/go_providersync_test_weights.tsv: `TestName<TAB>seconds` measured per-test wall time of the slow tests (CHAOS-11105).
-# A listed test weighs its measured time in 10 ms units; an unlisted test keeps its class weight from the manifest.
-load_providersync_measured_weights() {
-  local weights="${DEV_HEALTH_GO_PROVIDER_TEST_WEIGHTS}"
-  local line_number=0 line name seconds centis tab=$'\t'
-  PROVIDER_MEASURED_WEIGHTS=()
-  [ -f "${weights}" ] || die "provider test weights file not found: ${weights}"
-  while IFS= read -r line || [ -n "${line}" ]; do
-    line_number=$((line_number + 1))
-    case "${line}" in
-      ""|\#*) continue ;;
-    esac
-    # Split by hand: `read` with a tab IFS collapses consecutive tabs, so an empty field would pass as a missing one.
-    case "${line}" in
-      *"${tab}"*) ;;
-      *) die "provider test weights ${weights}:${line_number} must contain exactly two tab-separated fields" ;;
-    esac
-    name="${line%%"${tab}"*}"
-    seconds="${line#*"${tab}"}"
-    case "${seconds}" in
-      *"${tab}"*) die "provider test weights ${weights}:${line_number} must contain exactly two tab-separated fields" ;;
-    esac
-    case "${name}" in
-      Test*) go_test_name_ok "${name}" || die "provider test weights ${weights}:${line_number} has unsupported test name '${name}'" ;;
-      *) die "provider test weights ${weights}:${line_number} name '${name}' is not a top-level Test function" ;;
-    esac
-    [[ "${seconds}" =~ ^[0-9]+(\.[0-9]{1,2})?$ ]] \
-      || die "provider test weights ${weights}:${line_number} seconds '${seconds}' must be a positive number with at most two decimals"
-    centis="$(awk -v s="${seconds}" 'BEGIN { printf "%d", s * 100 + 0.5 }')"
-    [ "${centis}" -gt 0 ] || die "provider test weights ${weights}:${line_number} seconds must be positive"
-    [ -z "${PROVIDER_MEASURED_WEIGHTS[${name}]+set}" ] \
-      || die "provider test weights ${weights}:${line_number} lists '${name}' more than once"
-    PROVIDER_MEASURED_WEIGHTS["${name}"]="${centis}"
-    if [ "${centis}" -gt "${DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET}" ]; then
-      die "providersync test '${name}' measures ${seconds} s, over the shard budget of $((DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET / 100)) s (75% of the go test timeout); one test cannot be split, so speed it up"
-    fi
-  done < "${weights}"
+# split_plan_read PREFIX FILE: the state the runners and the matrix read (PREFIX_TEST_SHARD_BY_NAME, PREFIX_TEST_SHARD_COUNTS) from
+# the assignment shardplan split-plan wrote: "#shards<TAB>N", then one "name<TAB>shard" line per planned test.
+split_plan_read() {
+  local prefix="$1" file="$2" name shard
+  local -n read_count="${prefix}_TEST_SHARD_COUNT"
+  local -n read_by_name="${prefix}_TEST_SHARD_BY_NAME"
+  local -n read_counts="${prefix}_TEST_SHARD_COUNTS"
+  IFS=$'\t' read -r name shard <"${file}" || true
+  { [ "${name}" = "#shards" ] && [ "${shard}" = "${read_count}" ]; } \
+    || die "shardplan split-plan wrote no assignment of ${read_count} shards for ${prefix}"
+  read_by_name=()
+  read_counts=()
+  for ((shard = 1; shard <= read_count; shard++)); do
+    read_counts[shard]=0
+  done
+  while IFS=$'\t' read -r name shard; do
+    [ "${name}" != "#shards" ] || continue
+    read_by_name["${name}"]="${shard}"
+    read_counts[shard]=$((read_counts[shard] + 1))
+  done <"${file}"
 }
 
-# Deterministic longest-processing-time-first assignment balances the costly
-# integration-tagged top-level tests first. Test names and lowest shard number
-# are the stable tie-breakers, matching the package-level plan above.
+# plan_providersync_test_shards: the manifest first (shardplan split-manifest), then the tests from source, then shardplan
+# split-plan: the measured weights (ci/go_providersync_test_weights.tsv), the longest-processing-time-first placement (test names
+# and the lowest shard number break ties), the shard budget, the printed plan and the assignment split_plan_read reads.
 plan_providersync_test_shards() {
-  local test_name weight shard selected_shard selected_total
-
-  load_providersync_test_shard_manifest
+  local planner assign test_name rc=0
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
+  PROVIDER_TEST_SHARD_COUNT="$("${planner}" split-manifest -target providersync -manifest "${DEV_HEALTH_GO_PROVIDER_TEST_SHARD_MANIFEST}")" \
+    || exit 2
   discover_providersync_tests
-
-  PROVIDER_TEST_SHARD_BY_NAME=()
-  PROVIDER_TEST_SHARD_TOTALS=()
-  PROVIDER_TEST_SHARD_COUNTS=()
-  PROVIDER_TEST_SHARD_INTEGRATION_COUNTS=()
-  for ((shard = 1; shard <= PROVIDER_TEST_SHARD_COUNT; shard++)); do
-    PROVIDER_TEST_SHARD_TOTALS[shard]=0
-    PROVIDER_TEST_SHARD_COUNTS[shard]=0
-    PROVIDER_TEST_SHARD_INTEGRATION_COUNTS[shard]=0
-  done
-
-  while IFS=$'\t' read -r weight test_name; do
-    selected_shard=1
-    selected_total="${PROVIDER_TEST_SHARD_TOTALS[1]}"
-    for ((shard = 2; shard <= PROVIDER_TEST_SHARD_COUNT; shard++)); do
-      if [ "${PROVIDER_TEST_SHARD_TOTALS[${shard}]}" -lt "${selected_total}" ]; then
-        selected_shard="${shard}"
-        selected_total="${PROVIDER_TEST_SHARD_TOTALS[${shard}]}"
-      fi
-    done
-    PROVIDER_TEST_SHARD_BY_NAME["${test_name}"]="${selected_shard}"
-    PROVIDER_TEST_SHARD_TOTALS[selected_shard]=$((
-      PROVIDER_TEST_SHARD_TOTALS[selected_shard] + weight
-    ))
-    PROVIDER_TEST_SHARD_COUNTS[selected_shard]=$((
-      PROVIDER_TEST_SHARD_COUNTS[selected_shard] + 1
-    ))
-    if [ "${PROVIDER_TEST_CLASS[${test_name}]}" = "integration" ]; then
-      PROVIDER_TEST_SHARD_INTEGRATION_COUNTS[selected_shard]=$((
-        PROVIDER_TEST_SHARD_INTEGRATION_COUNTS[selected_shard] + 1
-      ))
-    fi
-  done < <(
-    for test_name in "${PROVIDER_TEST_NAMES[@]}"; do
-      split_test_runs_here "${PROVIDER_TEST_CLASS[${test_name}]}" "${PROVIDER_UNFILTERED}" || continue
-      printf '%s\t%s\n' "${PROVIDER_TEST_WEIGHTS[${test_name}]}" "${test_name}"
-    done | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2
-  )
-
-  for ((shard = 1; shard <= PROVIDER_TEST_SHARD_COUNT; shard++)); do
-    if [ "${PROVIDER_TEST_SHARD_TOTALS[${shard}]}" -gt "${DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET}" ]; then
-      die "providersync test shard ${shard} plans $((PROVIDER_TEST_SHARD_TOTALS[shard] / 100)) s, over the shard budget of $((DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET / 100)) s (75% of the 22 min go test timeout): raise the shard count in ${DEV_HEALTH_GO_PROVIDER_TEST_SHARD_MANIFEST} or refresh ${DEV_HEALTH_GO_PROVIDER_TEST_WEIGHTS}"
-    fi
-  done
-
-  split_plan_scope "providersync" "${PROVIDER_UNFILTERED}" "${#PROVIDER_TEST_NAMES[@]}" "${#PROVIDER_INTEGRATION_TEST_NAMES[@]}" "${PROVIDER_TEST_SHARD_COUNT}" PROVIDER_TEST_SHARD_COUNTS
-  printf 'providersync test plan: %d shard(s), %d top-level test(s), %d integration-tagged\n' \
-    "${PROVIDER_TEST_SHARD_COUNT}" \
-    "${#PROVIDER_TEST_NAMES[@]}" \
-    "${#PROVIDER_INTEGRATION_TEST_NAMES[@]}"
-  for ((shard = 1; shard <= PROVIDER_TEST_SHARD_COUNT; shard++)); do
-    printf 'providersync test shard %d: relative weight %d, %d test(s), %d integration-tagged\n' \
-      "${shard}" \
-      "${PROVIDER_TEST_SHARD_TOTALS[${shard}]}" \
-      "${PROVIDER_TEST_SHARD_COUNTS[${shard}]}" \
-      "${PROVIDER_TEST_SHARD_INTEGRATION_COUNTS[${shard}]}"
-    for test_name in "${PROVIDER_TEST_NAMES[@]}"; do
-      if [ "${PROVIDER_TEST_SHARD_BY_NAME[${test_name}]:-0}" -eq "${shard}" ]; then
-        printf '  PROVIDER-SHARD %d %s weight=%d class=%s\n' \
-          "${shard}" \
-          "${test_name}" \
-          "${PROVIDER_TEST_WEIGHTS[${test_name}]}" \
-          "${PROVIDER_TEST_CLASS[${test_name}]}"
-      fi
-    done
-  done
+  assign="$(mktemp "${TMPDIR:-/tmp}/dev-health-split-assign.XXXXXX")" || die "no temp file for the providersync test assignment"
+  for test_name in "${PROVIDER_TEST_NAMES[@]}"; do
+    printf '%s\t%s\n' "${test_name}" "${PROVIDER_TEST_CLASS[${test_name}]}"
+  done | "${planner}" split-plan -target providersync -prefix PROVIDER -manifest "${DEV_HEALTH_GO_PROVIDER_TEST_SHARD_MANIFEST}" \
+    -weights "${DEV_HEALTH_GO_PROVIDER_TEST_WEIGHTS}" -budget "${DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET}" -unfiltered "${PROVIDER_UNFILTERED}" \
+    -assign "${assign}" || rc=$?
+  [ "${rc}" -eq 0 ] || { rm -f -- "${assign}"; exit 2; }
+  split_plan_read PROVIDER "${assign}"
+  rm -f -- "${assign}"
 }
 
 # The daily, workerservice, queryapiserver and remaining targets are name-partitioned shards of one package each
 # (CHAOS-9672: one planner, four rows in SPLIT_TEST_TARGETS). A target's state is its global PREFIX_* variables:
-# PREFIX_INTEGRATION_PACKAGE_KEY, PREFIX_TEST_SHARD_COUNT, PREFIX_INTEGRATION_TEST_WEIGHT, PREFIX_ORDINARY_TEST_WEIGHT,
-# PREFIX_TEST_NAMES, PREFIX_INTEGRATION_TEST_NAMES, PREFIX_TEST_CLASS, PREFIX_TEST_SHARD_BY_NAME, PREFIX_TEST_SHARD_TOTALS,
-# PREFIX_TEST_SHARD_COUNTS and PREFIX_UNFILTERED. Its manifest path is DEV_HEALTH_GO_PREFIX_TEST_SHARD_MANIFEST.
-# Each manifest owns the number of test shards and the two relative weights. The complete test-name set always comes from the
-# current Go package (go list names the active files; their top-level Test functions are read from source), so a checked-in
-# list cannot drift. Every discovered test is assigned to exactly one shard by construction; tests/tooling asserts the set
-# equals 'go test -list' of the package.
-load_split_test_shard_manifest() {
-  local target="$1" prefix manifest_var manifest
-  prefix="$(split_target_prefix "${target}")" || exit 2
-  manifest_var="DEV_HEALTH_GO_${prefix}_TEST_SHARD_MANIFEST"
-  manifest="${!manifest_var}"
-  local -n shard_count="${prefix}_TEST_SHARD_COUNT"
-  local -n integration_weight="${prefix}_INTEGRATION_TEST_WEIGHT"
-  local -n ordinary_weight="${prefix}_ORDINARY_TEST_WEIGHT"
-  local line_number=0 key value extra
-  local shards_seen=0 integration_weight_seen=0 ordinary_weight_seen=0
-
-  [ -f "${manifest}" ] || die "${target} test shard manifest not found: ${manifest}"
-
-  shard_count=0
-  integration_weight=0
-  ordinary_weight=0
-  while IFS=$'\t ' read -r key value extra; do
-    line_number=$((line_number + 1))
-    case "${key}" in
-      ""|\#*) continue ;;
-    esac
-    [ -z "${extra}" ] \
-      || die "${target} test shard manifest ${manifest}:${line_number} must contain exactly two fields"
-    case "${value}" in
-      ""|*[!0-9]*)
-        die "${target} test shard manifest ${manifest}:${line_number} has non-numeric value '${value}'"
-        ;;
-    esac
-    [ "${value}" -gt 0 ] \
-      || die "${target} test shard manifest ${manifest}:${line_number} values must be positive"
-    case "${key}" in
-      shards)
-        [ "${shards_seen}" -eq 0 ] || die "${target} test shard manifest declares 'shards' more than once"
-        shards_seen=1
-        shard_count="${value}"
-        ;;
-      integration-test-weight)
-        [ "${integration_weight_seen}" -eq 0 ] \
-          || die "${target} test shard manifest declares 'integration-test-weight' more than once"
-        integration_weight_seen=1
-        integration_weight="${value}"
-        ;;
-      ordinary-test-weight)
-        [ "${ordinary_weight_seen}" -eq 0 ] \
-          || die "${target} test shard manifest declares 'ordinary-test-weight' more than once"
-        ordinary_weight_seen=1
-        ordinary_weight="${value}"
-        ;;
-      *)
-        die "${target} test shard manifest ${manifest}:${line_number} has unknown key '${key}'"
-        ;;
-    esac
-  done < "${manifest}"
-
-  [ "${shards_seen}" -eq 1 ] || die "${target} test shard manifest must declare one 'shards' row"
-  [ "${integration_weight_seen}" -eq 1 ] \
-    || die "${target} test shard manifest must declare one 'integration-test-weight' row"
-  [ "${ordinary_weight_seen}" -eq 1 ] \
-    || die "${target} test shard manifest must declare one 'ordinary-test-weight' row"
-  [ "${shard_count}" -ge 2 ] \
-    || die "${target} test shard manifest must declare at least two shards"
-}
+# PREFIX_INTEGRATION_PACKAGE_KEY, PREFIX_TEST_SHARD_COUNT, PREFIX_TEST_NAMES, PREFIX_INTEGRATION_TEST_NAMES, PREFIX_TEST_CLASS,
+# PREFIX_TEST_SHARD_BY_NAME, PREFIX_TEST_SHARD_COUNTS and PREFIX_UNFILTERED. Its manifest is DEV_HEALTH_GO_PREFIX_TEST_SHARD_MANIFEST
+# (the number of test shards and the two relative weights; shardplan split-manifest reads it). The complete test-name set always
+# comes from the current Go package (go list names the active files; their top-level Test functions are read from source), so a
+# checked-in list cannot drift. Every discovered test is assigned to exactly one shard by construction; tests/tooling asserts the
+# set equals 'go test -list' of the package.
 
 discover_split_tests() {
   local target="$1" prefix
@@ -4598,68 +4353,25 @@ discover_split_tests() {
 }
 
 plan_split_test_shards() {
-  local target="$1" prefix
+  local target="$1" prefix manifest_var unfiltered_var planner assign test_name rc=0
   prefix="$(split_target_prefix "${target}")" || exit 2
-  local -n shard_count="${prefix}_TEST_SHARD_COUNT"
-  local -n integration_weight="${prefix}_INTEGRATION_TEST_WEIGHT"
-  local -n ordinary_weight="${prefix}_ORDINARY_TEST_WEIGHT"
+  manifest_var="DEV_HEALTH_GO_${prefix}_TEST_SHARD_MANIFEST"
+  unfiltered_var="${prefix}_UNFILTERED"
+  local -n plan_count="${prefix}_TEST_SHARD_COUNT"
   local -n plan_names="${prefix}_TEST_NAMES"
-  local -n integration_names="${prefix}_INTEGRATION_TEST_NAMES"
   local -n plan_class="${prefix}_TEST_CLASS"
-  local -n shard_by_name="${prefix}_TEST_SHARD_BY_NAME"
-  local -n shard_totals="${prefix}_TEST_SHARD_TOTALS"
-  local -n shard_counts="${prefix}_TEST_SHARD_COUNTS"
-  local unfiltered_var="${prefix}_UNFILTERED"
-  local test_name weight shard selected_shard selected_total
-
-  load_split_test_shard_manifest "${target}"
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
+  plan_count="$("${planner}" split-manifest -target "${target}" -manifest "${!manifest_var}")" || exit 2
   discover_split_tests "${target}"
-  local hook_state="${!unfiltered_var}"
-
-  shard_by_name=()
-  shard_totals=()
-  shard_counts=()
-  for ((shard = 1; shard <= shard_count; shard++)); do
-    shard_totals[shard]=0
-    shard_counts[shard]=0
-  done
-
-  while IFS=$'\t' read -r weight test_name; do
-    selected_shard=1
-    selected_total="${shard_totals[1]}"
-    for ((shard = 2; shard <= shard_count; shard++)); do
-      if [ "${shard_totals[${shard}]}" -lt "${selected_total}" ]; then
-        selected_shard="${shard}"
-        selected_total="${shard_totals[${shard}]}"
-      fi
-    done
-    shard_by_name["${test_name}"]="${selected_shard}"
-    shard_totals[selected_shard]=$((shard_totals[selected_shard] + weight))
-    shard_counts[selected_shard]=$((shard_counts[selected_shard] + 1))
-  done < <(
-    for test_name in "${plan_names[@]}"; do
-      split_test_runs_here "${plan_class[${test_name}]}" "${hook_state}" || continue
-      if [ "${plan_class[${test_name}]}" = "integration" ]; then
-        weight="${integration_weight}"
-      else
-        weight="${ordinary_weight}"
-      fi
-      printf '%s\t%s\n' "${weight}" "${test_name}"
-    done | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2
-  )
-
-  split_plan_scope "${target}" "${hook_state}" "${#plan_names[@]}" "${#integration_names[@]}" "${shard_count}" "${prefix}_TEST_SHARD_COUNTS"
-  printf '%s test plan: %d shard(s), %d top-level test(s), %d integration-tagged\n' \
-    "${target}" "${shard_count}" "${#plan_names[@]}" "${#integration_names[@]}"
-  for ((shard = 1; shard <= shard_count; shard++)); do
-    printf '%s test shard %d: relative weight %d, %d test(s)\n' \
-      "${target}" "${shard}" "${shard_totals[${shard}]}" "${shard_counts[${shard}]}"
-    for test_name in "${plan_names[@]}"; do
-      if [ "${shard_by_name[${test_name}]:-0}" -eq "${shard}" ]; then
-        printf '  %s-SHARD %d %s class=%s\n' "${prefix}" "${shard}" "${test_name}" "${plan_class[${test_name}]}"
-      fi
-    done
-  done
+  assign="$(mktemp "${TMPDIR:-/tmp}/dev-health-split-assign.XXXXXX")" || die "no temp file for the ${target} test assignment"
+  for test_name in "${plan_names[@]}"; do
+    printf '%s\t%s\n' "${test_name}" "${plan_class[${test_name}]}"
+  done | "${planner}" split-plan -target "${target}" -prefix "${prefix}" -manifest "${!manifest_var}" -unfiltered "${!unfiltered_var}" \
+    -assign "${assign}" || rc=$?
+  [ "${rc}" -eq 0 ] || { rm -f -- "${assign}"; exit 2; }
+  split_plan_read "${prefix}" "${assign}"
+  rm -f -- "${assign}"
 }
 
 plan_all_split_test_shards() {

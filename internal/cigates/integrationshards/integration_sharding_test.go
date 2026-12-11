@@ -1945,10 +1945,6 @@ func TestIntegrationManifestDriftAndDuplicatePackagesFailLoudly(t *testing.T) {
 	if r.code != 2 || !strings.Contains(r.stderr, "manifest lists 'internal/providersync' more than once") {
 		t.Errorf("a duplicate row: exit %d: %s", r.code, r.stderr)
 	}
-	r = runCheckGoSharding(t, shardEnv{providerManifest: write("invalid-provider.tsv", "shards\t1\nintegration-test-weight\t100\nordinary-test-weight\t1\n")}, "integration-shard-plan")
-	if r.code != 2 || !strings.Contains(r.stderr, "provider test shard manifest must declare at least two shards") {
-		t.Errorf("a one-shard provider manifest: exit %d: %s", r.code, r.stderr)
-	}
 }
 
 func TestAnIsolatedPackageKeyMatchingNothingFailsLoudlyAndWorkerserviceIsASingleton(t *testing.T) {

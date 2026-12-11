@@ -261,7 +261,7 @@ func (storage *productionStreamStorage) PostureManifestLockstep(
 	return postgres.CheckPostureManifestLockstep(ctx, storage.domainPool, binaryDigest)
 }
 
-// logDependencyCheckFailure mirrors internal/workerservice/dependencies.go's
+// logDependencyCheckFailure mirrors internal/workerservice/dependency_readiness.go's
 // and internal/reconcilerservice/dependencies.go's helper of the same name
 // (CHAOS-5435). health.Registry never surfaces a CheckFunc's returned error
 // anywhere -- before this, ClickHouseReady/DomainPostgresReady/ValkeyReady

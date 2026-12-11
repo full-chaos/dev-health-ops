@@ -1121,7 +1121,7 @@ func (dependencies *reconcilerDependencies) postureManifestLockstepReady(ctx con
 
 // logDependencyCheckFailure is domainReady/queueReady/coordinatorReady/
 // riverSchemaReady's single reporting path (CHAOS-5435), mirroring
-// internal/workerservice/dependencies.go's helper of the same name.
+// internal/workerservice/dependency_readiness.go's helper of the same name.
 // health.Registry never surfaces a CheckFunc's returned error anywhere
 // (registry.go: "Error text is deliberately never returned by the HTTP
 // surface"), so before this existed a readiness refusal reached an operator

@@ -493,10 +493,10 @@ func oauthPairAggregate(method, pattern string) (AuthAggregate, bool) {
 }
 
 // ownerAuthenticatedRoutes are the proxied routes that auth-service alone authenticates, validates and limits once
-// their aggregate is on: go-api forwards them unread, with no guard, body validator or rate limiter of its own, and
-// its scope layers skip them (ScopeExemptRoutes), so a token addressed to auth-service never reaches go-api's verifier
-// or stores (D6440). With the aggregate off the route keeps go-api's whole local chain. POST /oauth/authorize has no
-// local chain: go-api mounts it only with its aggregate on (oauthRoutes).
+// their aggregate is on: go-api forwards them unread, with no body validator or rate limiter of its own, and its scope
+// layers skip them (ScopeExemptRoutes), so go-api reads no store for a token addressed to auth-service (D6440). The one
+// front check left, on switch-org and POST /oauth/authorize, is the guard's impersonating-caller refusal, which passes
+// that token on. Off, a route keeps go-api's local chain; POST /oauth/authorize has none and is mounted only on.
 var ownerAuthenticatedRoutes = map[string]AuthAggregate{
 	"POST /api/v1/auth/change-password": AuthCredentials,
 	"POST /api/v1/auth/switch-org":      AuthSessions,
@@ -728,11 +728,11 @@ func oauthAuthorizeKey(r *http.Request) string {
 	return "unknown"
 }
 
-// oauthRoutes are go-api's routes for oauthProxyRoutes while AUTH_PROXY_OAUTH is on; off, none. The GET is public:
-// go-api's limiter runs, then the forward with the query unchanged. The POST is owner-authenticated
+// oauthRoutes are go-api's routes for oauthProxyRoutes while AUTH_PROXY_OAUTH is on (Routes mounts them); off, none.
+// The GET is public: go-api's limiter runs, then the forward with the query unchanged. The POST is owner-authenticated
 // (ownerAuthenticatedRoutes): go-api refuses a body over maxOAuthProxyBody and a body that is not a form, and forwards
-// the rest unread. go-api's impersonation guard runs on the POST, but it cannot read the auth-service consent bearer,
-// so it does not refuse an impersonating caller here; the impersonation check for these routes comes with the mount.
+// the rest unread. go-api's impersonation guard runs on the POST but cannot read the auth-service consent bearer, so it
+// passes that bearer on; auth-service refuses an impersonating actor at describe, deny and approve.
 // On without go-api's rate limit store (a nil limiter admits every request) or the guard's refusal, it builds no route
 // and logs one ERROR line; it does not stop the start-up (D6465).
 func (p *authProxy) oauthRoutes(limits httpapi.CounterStore) []httpapi.Route {

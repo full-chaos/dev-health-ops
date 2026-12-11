@@ -1045,7 +1045,8 @@ func newHPVenue(t *testing.T, ctx context.Context, now time.Time) *hpVenue {
 		t.Fatalf("ClickHouse HTTP DSN: %v", err)
 	}
 	hpSeed(t, chHTTP, v.orgA, now, false)
-	hpTelemetryRouteCensus(t, chHTTP, v.orgA)
+	hpTelemetryRouteCensus(t, chHTTP, v.orgA, now)
+	hpTelemetryRouteCensusSeesAPlantedTie(t, chHTTP, now)
 	hpSeedPostgres(t, ctx, v.az, v.orgA.String(), now, false)
 	settings := map[string]string{
 		"CLICKHOUSE_URI":               ch.URI,
@@ -1292,7 +1293,15 @@ func hpSeed(t *testing.T, httpDSN string, org uuid.UUID, now time.Time, decoy bo
 // hpTelemetryRouteCensus fails the test when two of org's seeded page_viewed routes have the same event count: topRoutes
 // (internal/queryapi/producttelemetry) orders by events only, so a tie leaves its order undefined and the parity legs may
 // list the tied routes in different orders (CHAOS-15299).
-func hpTelemetryRouteCensus(t *testing.T, httpDSN string, org uuid.UUID) {
+func hpTelemetryRouteCensus(t *testing.T, httpDSN string, org uuid.UUID, now time.Time) {
+	t.Helper()
+	if err := hpTelemetryRouteTie(t, httpDSN, org, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// hpTelemetryRouteTie names the first two or more of org's page_viewed routes with the same event count.
+func hpTelemetryRouteTie(t *testing.T, httpDSN string, org uuid.UUID, now time.Time) error {
 	t.Helper()
 	answer := hpClickHouse(t, httpDSN, "SELECT route_pattern, count() FROM product_telemetry_events WHERE org_id_hash = '"+
 		producttelemetry.OrgHash(org.String())+"' AND name = 'page_viewed' GROUP BY route_pattern ORDER BY route_pattern FORMAT TabSeparated")
@@ -1309,13 +1318,52 @@ func hpTelemetryRouteCensus(t *testing.T, httpDSN string, org uuid.UUID) {
 		routes[count] = append(routes[count], route)
 	}
 	if len(counts) == 0 {
-		t.Fatal("product telemetry seed: no page_viewed route was written (CHAOS-15299)")
+		return fmt.Errorf("product telemetry seed: no page_viewed route was written (CHAOS-15299)")
 	}
 	for _, count := range counts {
 		if len(routes[count]) > 1 {
-			t.Fatalf("product telemetry seed: routes %s all have %s events: topRoutes ties and its order is not defined (CHAOS-15299)",
+			return fmt.Errorf("product telemetry seed: routes %s all have %s events: topRoutes ties and its order is not defined (CHAOS-15299)",
 				strings.Join(routes[count], ", "), count)
 		}
+	}
+	return nil
+}
+
+// hpTelemetryRouteCensusSeesAPlantedTie plants a third org whose two routes tie inside hpWindow (2 and 2 events) but
+// not over all days (route y has a third event the day before the window), and fails unless the census reports that tie.
+// topRoutes counts only the window, so a census over all days would miss it.
+func hpTelemetryRouteCensusSeesAPlantedTie(t *testing.T, httpDSN string, now time.Time) {
+	t.Helper()
+	plant := uuid.New()
+	hash := producttelemetry.OrgHash(plant.String())
+	start, end := hpWindow(now)
+	first, err := time.Parse(time.DateOnly, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := time.Parse(time.DateOnly, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := last.AddDate(0, 0, -1).Add(12 * time.Hour).Format(time.DateTime)
+	before := first.AddDate(0, 0, -1).Add(12 * time.Hour).Format(time.DateTime)
+	var rows []string
+	for _, r := range []struct{ route, at string }{
+		{"hpplant-route-x", inside}, {"hpplant-route-x", inside},
+		{"hpplant-route-y", inside}, {"hpplant-route-y", inside}, {"hpplant-route-y", before},
+	} {
+		rows = append(rows, "('"+hash+"', '"+uuid.NewString()+"', 'page_viewed', '"+r.route+"', '"+r.at+"')")
+	}
+	hpClickHouse(t, httpDSN, "INSERT INTO product_telemetry_events (org_id_hash, event_id, name, route_pattern, occurred_at) VALUES "+
+		strings.Join(rows, ", "))
+	if all := strings.TrimSpace(hpClickHouse(t, httpDSN, "SELECT count() FROM product_telemetry_events WHERE org_id_hash = '"+hash+
+		"' AND route_pattern = 'hpplant-route-y' FORMAT TabSeparated")); all != "3" {
+		t.Fatalf("census plant: route y has %s events over all days, want 3 (one outside the window)", all)
+	}
+	err = hpTelemetryRouteTie(t, httpDSN, plant, now)
+	if err == nil || !strings.Contains(err.Error(), "hpplant-route-x, hpplant-route-y all have 2 events") {
+		t.Fatalf("census plant: the census missed the tie inside the topRoutes window (hpplant-route-x, hpplant-route-y: 2 events each in %s..%s); got %v",
+			start, end, err)
 	}
 }
 

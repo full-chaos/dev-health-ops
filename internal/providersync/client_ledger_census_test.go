@@ -194,3 +194,75 @@ func (h newRouteHandler) Collect(client *providerfoundation.HTTPClient) {
 		}
 	}
 }
+
+// A respelled HTTPClient is still the client: a renamed import of providerfoundation and a parenthesized
+// type name each reach every form the census counts (alias, defined type, embedded field, named field).
+func TestTheCensusFindsARenamedImportAndAParenthesizedHTTPClient(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "providersync")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{
+		"renamed.go": `package providersync
+
+import pf "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
+
+type renamedAlias = pf.HTTPClient
+
+type renamedDefined pf.HTTPClient
+
+type renamedEmbed struct {
+	*pf.HTTPClient
+}
+
+type renamedNamed struct {
+	Second *pf.HTTPClient
+}
+`,
+		"parenthesized.go": `package providersync
+
+import "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
+
+type parenAlias = (providerfoundation.HTTPClient)
+
+type parenDefined (*providerfoundation.HTTPClient)
+
+type parenNamed struct {
+	Second (*providerfoundation.HTTPClient)
+}
+`,
+	}
+	for name, src := range sources {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := clientRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		astcensus.Key(clientDir+"renamed.go", "<decl>", "alias renamedAlias"),
+		astcensus.Key(clientDir+"renamed.go", "<decl>", "alias renamedDefined"),
+		astcensus.Key(clientDir+"renamed.go", "<decl>", "field renamedEmbed.HTTPClient"),
+		astcensus.Key(clientDir+"renamed.go", "<decl>", "field renamedNamed.Second"),
+		astcensus.Key(clientDir+"parenthesized.go", "<decl>", "alias parenAlias"),
+		astcensus.Key(clientDir+"parenthesized.go", "<decl>", "alias parenDefined"),
+		astcensus.Key(clientDir+"parenthesized.go", "<decl>", "field parenNamed.Second"),
+	}
+	if len(problems) != len(keys) {
+		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))
+	}
+	for _, key := range keys {
+		found := false
+		for _, problem := range problems {
+			found = found || strings.Contains(problem, key)
+		}
+		if !found {
+			t.Errorf("no problem names %q in %q", key, problems)
+		}
+	}
+}

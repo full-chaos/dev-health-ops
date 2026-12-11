@@ -26,7 +26,7 @@ type dcRow struct {
 	out   string
 }
 
-const dcRefusalRows = 96
+const dcRefusalRows = 94
 
 func dcPage(body string) string { return "<html><body>" + body + "</body></html>\n" }
 
@@ -143,7 +143,6 @@ func dcRefusalTable() []dcRow {
 		dcCase("search expected is a number", "S132 STRICTER: Python took str() of a truthy number", `{"queries": [{"query": "alpha", "expected": 7}]}`, "expected must be a string"),
 		{name: "search max_rank integer over the digit limit", ref: "S123,134,171 json.loads: ValueError Exceeds the limit (4300 digits) -> ERROR, return 1", files: dcSearchFiles(dcIndexJSON, `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": `+strings.Repeat("9", 4301)+`}]}`), args: dcSearchArgs, rc: 1, err: "4300"},
 		{name: "search max_rank negative integer over the digit limit", ref: "S123,134,171 json.loads: ValueError Exceeds the limit (4300 digits); the sign does not count", files: dcSearchFiles(dcIndexJSON, `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": -`+strings.Repeat("9", 4301)+`}]}`), args: dcSearchArgs, rc: 1, err: "4300"},
-		{name: "search character reference with leading zeros over the digit limit", ref: "S52 html.unescape: int() counts leading zeros (4300 digits) -> ValueError", files: dcSearchFiles(`{"docs": [{"location": "a/", "title": "&#`+strings.Repeat("0", 4299)+`65;"}]}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "4300"},
 		dcCase("search max_rank is a numeric string", "S134 STRICTER: int('3') parsed the string", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": "3"}]}`, "max_rank must be a number"),
 		dcCase("search max_rank is a word", "S134,171 int('abc') raises ValueError -> ERROR, return 1", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": "abc"}]}`, "max_rank must be a number"),
 		dcCase("search max_rank is a list", "S134 int([1]) raises TypeError (uncaught)", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": [1]}]}`, "TypeError"),
@@ -154,7 +153,6 @@ func dcRefusalTable() []dcRow {
 		{name: "search failing query reported", ref: "S205-209 print ERROR failures, return 1", files: dcSearchFiles(`{"docs": [{"location": "a/", "title": "A", "text": "alpha"}, {"location": "b/", "title": "B", "text": "beta"}]}`, `{"queries": [{"query": "alpha", "expected": "/b/", "max_rank": 1}]}`), args: dcSearchArgs, rc: 1, out: "expected /b/ at rank <= 1, found 2; top=/a/"},
 		{name: "search report parent is a file", ref: "S175 Path.mkdir(parents=True, exist_ok=True): FileExistsError", files: map[string]string{"site/search/search_index.json": dcIndexJSON, "q.json": dcOKQuery, "blocked": "x"}, args: []string{"docs", "check-docs-search", "--site-dir", "site", "--queries", "q.json", "--report", "blocked/r.tsv"}, rc: 1, err: "Error"},
 		{name: "search report is a directory", ref: "S177 Path.open('w'): IsADirectoryError", files: map[string]string{"site/search/search_index.json": dcIndexJSON, "q.json": dcOKQuery, "rdir/x": "1"}, args: []string{"docs", "check-docs-search", "--site-dir", "site", "--queries", "q.json", "--report", "rdir"}, rc: 1, err: "IsADirectoryError"},
-		{name: "search character reference with too many digits", ref: "S52 html.unescape: int() of more than 4300 digits raises ValueError", files: dcSearchFiles(`{"docs": [{"location": "a/", "title": "&#`+strings.Repeat("1", 4301)+`;"}]}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "4300"},
 	}
 	return rows
 }

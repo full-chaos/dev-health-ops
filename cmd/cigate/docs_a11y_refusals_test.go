@@ -12,7 +12,7 @@ import (
 // one trigger and the line of the former script that refused it (the script is no longer kept). "STRICTER" marks a
 // place where Python accepted and Go refuses (D6129); the other rows are places where both refuse. The rows run
 // through the live entry point, so a refusal removed from Go, or a row removed from the table, fails the test.
-const acRefusalRows = 76
+const acRefusalRows = 72
 
 const acCSS = ":focus-visible { outline: 2px solid; }\n@media (prefers-reduced-motion: reduce) {}\n"
 
@@ -74,10 +74,6 @@ func acRefusalTable() []dcRow {
 		{name: "a11y page directory named html", ref: "A180-182 read_text on a directory: IsADirectoryError (an OSError) caught", files: map[string]string{"site/odd.html/x": "1", "extra.css": acCSS}, args: acRun(), rc: 1, out: "odd.html: could not parse HTML: [Errno 21] Is a directory: 'site/odd.html'"},
 		{name: "a11y page dangling symlink", ref: "A180-182 read_text on a dangling link: FileNotFoundError caught", files: acFiles(acPage("")), links: [][2]string{{"site/gone.html", "nowhere"}}, args: acRun(), rc: 1, out: "gone.html: could not parse HTML: [Errno 2] No such file or directory: 'site/gone.html'"},
 		{name: "a11y page symlink loop", ref: "A180-182 read_text on a link loop: OSError ELOOP caught", files: acFiles(acPage("")), links: [][2]string{{"site/loop.html", "loop.html"}}, args: acRun(), rc: 1, out: "loop.html: could not parse HTML: [Errno 40] Too many levels of symbolic links: 'site/loop.html'"},
-		{name: "a11y character reference over the digit limit in text", ref: "A180 feed: html.unescape int() of more than 4300 digits raises ValueError (uncaught)", files: acFiles(acPage("<p>&#" + longDigits + ";</p>")), args: acRun(), rc: 1, err: "ValueError: Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits"},
-		{name: "a11y character reference with leading zeros over the digit limit", ref: "A180 feed: int() counts leading zeros", files: acFiles(acPage("<p>&#" + strings.Repeat("0", 4300) + "1;</p>")), args: acRun(), rc: 1, err: "ValueError: Exceeds the limit (4300 digits)"},
-		{name: "a11y character reference over the digit limit in an attribute", ref: "A180 feed: _unescape_attrvalue -> html.unescape ValueError (uncaught)", files: acFiles(acPage("<a href='x' title='&#" + longDigits + ";'>t</a>")), args: acRun(), rc: 1, err: "ValueError: Exceeds the limit (4300 digits)"},
-		{name: "a11y character reference over the digit limit in a title", ref: "A180 feed: RCDATA text is unescaped, ValueError (uncaught)", files: acFiles(acPage("") + "<title>&#" + longDigits + ";</title>"), args: acRun(), rc: 1, err: "ValueError: Exceeds the limit (4300 digits)"},
 		{name: "a11y page name not UTF-8", ref: "A235-237 STRICTER: Python listed the page and printed its name with surrogateescape (a UnicodeEncodeError on error)", files: map[string]string{"site/bad\xffname.html": acPage(""), "extra.css": acCSS}, args: acRun(), rc: 1, err: "not UTF-8"},
 		{name: "a11y named pipe as a page", ref: "A180 STRICTER: read_text on a named pipe blocks forever", files: map[string]string{"extra.css": acCSS}, args: acRun(), rc: 1, err: "special file"},
 		{name: "a11y report parent is a file", ref: "A241 Path.mkdir(parents=True, exist_ok=True): FileExistsError (uncaught)", files: map[string]string{"site/index.html": acPage(""), "extra.css": acCSS, "blocker": "x"}, args: acArgs("--site-dir", "site", "--css", "extra.css", "--report", "blocker/r.tsv"), rc: 1, err: "FileExistsError: [Errno 17] File exists: 'blocker'"},
@@ -90,7 +86,7 @@ func acRefusalTable() []dcRow {
 		acFinding("a11y tabindex hexadecimal text", "A126-127 int('0x1'): ValueError caught (base 10)", "<div tabindex=0x1></div>", "invalid tabindex value: 0x1"),
 		acFinding("a11y tabindex double underscore", "A126-127 int('1__0'): ValueError caught", "<div tabindex=1__0></div>", "invalid tabindex value: 1__0"),
 		acFinding("a11y tabindex single underscore", "A124-125 int('1_0') is 10: positive", "<div tabindex=1_0></div>", "positive tabindex is not allowed: 1_0"),
-		acFinding("a11y tabindex Arabic-Indic digit", "A124-125 int('\\u0663') is 3 (Unicode decimal digit): positive", "<div tabindex=\u0663></div>", "positive tabindex is not allowed: \u0663"),
+		acFinding("a11y tabindex Arabic-Indic digit", "A124-125 int('\\u0663') is 3 in Python; the tabindex reader takes ASCII digits only (CHAOS-15213 slice 4b): invalid", "<div tabindex=\u0663></div>", "invalid tabindex value: \u0663"),
 		acFinding("a11y tabindex Unicode 16 digit (STRICTER than 3.14.7, equal to the 3.13 Workers Builds ran)", "A126-127 int('\U00010d41'): 3.13 (Unicode 15.1) raises ValueError, caught; 3.14.7 (Unicode 16) reads it as 1", "<div tabindex=\U00010d41></div>", "invalid tabindex value: \U00010d41"),
 		acFinding("a11y tabindex no-break space padding", "A124-125 int('\\xa07') strips Unicode space: positive", "<div tabindex=\u00a07></div>", "positive tabindex is not allowed"),
 		acFinding("a11y tabindex control character padding", "A126-127 int('\\x1c7'): ValueError caught (only ASCII spaces strip)", "<div tabindex=\x1c7></div>", "invalid tabindex value"),

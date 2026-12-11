@@ -3,11 +3,8 @@ package docstools
 import (
 	_ "embed"
 	"fmt"
-	"html"
 	"math"
-	"math/big"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,171 +16,13 @@ import (
 
 // Helpers shared by the ported docs candidate checks. Each one is a Python standard-library call the former scripts
 // made (urllib.parse, html.unescape, str.lower, pathlib, posixpath.realpath, csv.writer, repr) and where Python and Go
-// differ it either follows Python or refuses (D6129). Python 3.14.7 (Unicode 16.0.0, the Python the CI jobs run) is the reference; the tables
-// under pytables/ and the cases under testdata/ were recorded from it.
-
-//go:embed pytables/lower.tsv
-var dcLowerTSV string
-
-//go:embed pytables/charref.tsv
-var dcCharrefTSV string
-
-var (
-	dcLowerTable   = dcLoadTable(dcLowerTSV)
-	dcCharrefTable = dcLoadTable(dcCharrefTSV)
-)
-
-// dcLoadTable reads a "<hex code point>\t<hex code points of the result>" table.
-func dcLoadTable(tsv string) map[rune]string {
-	out := map[rune]string{}
-	for _, line := range strings.Split(strings.TrimSuffix(tsv, "\n"), "\n") {
-		key, val, _ := strings.Cut(line, "\t")
-		n, err := strconv.ParseInt(key, 16, 32)
-		if err != nil {
-			panic("docstools: bad pytables row " + line)
-		}
-		var sb strings.Builder
-		for _, h := range strings.Fields(val) {
-			v, err := strconv.ParseInt(h, 16, 32)
-			if err != nil {
-				panic("docstools: bad pytables row " + line)
-			}
-			sb.WriteRune(rune(v))
-		}
-		out[rune(n)] = sb.String()
-	}
-	return out
-}
+// differ it either follows Python or refuses (D6129). Python 3.14.7 is the reference; the cases
+// under testdata/ were recorded from it.
 
 // dcValueError is a Python ValueError (a RuntimeError, OSError... by kind) raised inside a ported call.
 type dcValueError struct{ kind, msg string }
 
 func (e dcValueError) Error() string { return e.kind + ": " + e.msg }
-
-//go:embed pytables/final_sigma.tsv
-var dcSigmaTSV string
-
-type dcRange struct{ lo, hi rune }
-
-var dcCaseIgnorable, dcCasedOnly = dcLoadSigma(dcSigmaTSV)
-
-func dcLoadSigma(tsv string) (ignorable, cased []dcRange) {
-	for _, line := range strings.Split(strings.TrimSuffix(tsv, "\n"), "\n") {
-		f := strings.Split(line, "\t")
-		lo, err1 := strconv.ParseInt(f[1], 16, 32)
-		hi, err2 := strconv.ParseInt(f[2], 16, 32)
-		if len(f) != 3 || err1 != nil || err2 != nil {
-			panic("docstools: bad pytables row " + line)
-		}
-		if f[0] == "I" {
-			ignorable = append(ignorable, dcRange{rune(lo), rune(hi)})
-		} else {
-			cased = append(cased, dcRange{rune(lo), rune(hi)})
-		}
-	}
-	return ignorable, cased
-}
-
-func dcInRanges(r rune, set []dcRange) bool {
-	i := sort.Search(len(set), func(i int) bool { return set[i].hi >= r })
-	return i < len(set) && set[i].lo <= r
-}
-
-// dcLower is str.lower() for Python 3.14.7: the per-character table recorded from it, and the final-sigma rule for
-// U+03A3 (a cased letter before it and none after it, case-ignorable characters skipped on both sides).
-func dcLower(s string) string {
-	ascii := true
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			ascii = false
-			break
-		}
-	}
-	if ascii {
-		return strings.ToLower(s)
-	}
-	runes := []rune(s)
-	var b strings.Builder
-	for i, r := range runes {
-		if r == 0x3a3 {
-			j := i - 1
-			for j >= 0 && dcInRanges(runes[j], dcCaseIgnorable) {
-				j--
-			}
-			final := j >= 0 && dcInRanges(runes[j], dcCasedOnly)
-			if final {
-				j = i + 1
-				for j < len(runes) && dcInRanges(runes[j], dcCaseIgnorable) {
-					j++
-				}
-				final = j == len(runes) || !dcInRanges(runes[j], dcCasedOnly)
-			}
-			if final {
-				b.WriteRune(0x3c2)
-			} else {
-				b.WriteRune(0x3c3)
-			}
-			continue
-		}
-		if low, ok := dcLowerTable[r]; ok {
-			b.WriteString(low)
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-// dcMissingEntities are the two HTML5 names (both with two code points) that Python knows and Go's table lacks;
-// TestHelperUnescapeMatchesPython runs every Python entity name through both.
-var dcMissingEntities = map[string]string{"nGt;": "\u226b\u20d2", "nLt;": "\u226a\u20d2"}
-
-var dcCharrefRe = regexp.MustCompile(`&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)`)
-
-// dcUnescape is html.unescape.
-func dcUnescape(s string) (string, error) {
-	if !strings.Contains(s, "&") {
-		return s, nil
-	}
-	var failure error
-	out := dcCharrefRe.ReplaceAllStringFunc(s, func(m string) string {
-		ref := m[1:]
-		if ref[0] == '#' {
-			digits := strings.TrimRight(ref[1:], ";")
-			base := 10
-			if digits[0] == 'x' || digits[0] == 'X' {
-				digits, base = digits[1:], 16
-			}
-			if base == 10 && len(digits) > 4300 {
-				if failure != nil {
-					return m
-				}
-				failure = dcValueError{"ValueError", fmt.Sprintf("Exceeds the limit (4300 digits) for integer string conversion: value has %d digits; use sys.set_int_max_str_digits() to increase the limit", len(digits))}
-				return m
-			}
-			n := new(big.Int)
-			n.SetString(digits, base)
-			num := rune(0x110000)
-			if n.IsInt64() && n.Int64() < 0x110000 {
-				num = rune(n.Int64())
-			}
-			if res, ok := dcCharrefTable[num]; ok {
-				return res
-			}
-			return string(num)
-		}
-		// Named reference: Go's HTML5 entity table and its longest-prefix rule for names without ';' are the ones Python
-		// uses; a name neither knows stays as it was.
-		if got, ok := dcMissingEntities[ref]; ok {
-			return got
-		}
-		if got := html.UnescapeString("&" + ref); got != "&"+ref {
-			return got
-		}
-		return m
-	})
-	return out, failure
-}
 
 // dcURL is urllib.parse.urlsplit's result.
 type dcURL struct{ scheme, netloc, path, query, fragment string }

@@ -3,6 +3,7 @@ package docstools
 import (
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"math"
 	"math/big"
@@ -50,11 +51,7 @@ func dcNormalizeURL(value string) (string, error) {
 }
 
 func dcPlainText(value string) (string, error) {
-	un, err := dcUnescape(dcTagRe.ReplaceAllString(value, " "))
-	if err != nil {
-		return "", err
-	}
-	return dcLower(un), nil
+	return strings.ToLower(html.UnescapeString(dcTagRe.ReplaceAllString(value, " "))), nil
 }
 
 func dcStem(token string) string {

@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -56,7 +57,7 @@ func matchOriginSite(_ *ast.File, stack []ast.Node) []string {
 			return []string{"compare URL origin"}
 		}
 	case *ast.ImportSpec:
-		if n.Path.Value == `"net/http/cookiejar"` {
+		if path, err := strconv.Unquote(n.Path.Value); err == nil && path == "net/http/cookiejar" {
 			return []string{"import net/http/cookiejar"}
 		}
 	}

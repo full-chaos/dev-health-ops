@@ -16,8 +16,8 @@ import (
 
 const importPath = "github.com/full-chaos/dev-health-ops/internal/queryapi/pepgate"
 
-// scopeRule counts the production calls of pepgate.Organization, pepgate.Allowlist and pepgate.Legacy outside the
-// pepgate package.
+// scopeRule counts the production calls of any pepgate function (Organization, Allowlist and Legacy are the listed
+// ones) outside the pepgate package.
 var scopeRule = astcensus.Rule{
 	Dirs:     []string{"internal", "cmd"},
 	Skip:     func(rel string) bool { return strings.HasPrefix(rel, "internal/queryapi/pepgate/") },
@@ -32,11 +32,6 @@ func matchScopeCall(f *ast.File, stack []ast.Node) []string {
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
-		return nil
-	}
-	switch sel.Sel.Name {
-	case "Organization", "Allowlist", "Legacy":
-	default:
 		return nil
 	}
 	pkg, ok := sel.X.(*ast.Ident)

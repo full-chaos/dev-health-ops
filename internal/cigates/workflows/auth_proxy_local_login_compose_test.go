@@ -211,7 +211,8 @@ func TestComposeRefusesTheSessionsOnlyPosture(t *testing.T) {
 }
 
 // The census refuses a planted sessions-only service, a planted false or blank local login, and a mirror that
-// forwards; it accepts sessions with local login on and a pass-through it cannot read.
+// forwards, and a local login left as a compose interpolation; it accepts sessions with local login on and a
+// pass-through it cannot read.
 func TestSessionsOnlyCensusRefusesAPlantedSessionsOnlyService(t *testing.T) {
 	parse := func(text string) envComposeFile {
 		var f envComposeFile
@@ -238,6 +239,10 @@ func TestSessionsOnlyCensusRefusesAPlantedSessionsOnlyService(t *testing.T) {
 		"sessions blank is off":     {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \" \"\n", false},
 		"local login on":            {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \"true\"\n      AUTH_PROXY_LOCAL_LOGIN: \"on\"\n", false},
 		"override drops local only": {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_LOCAL_LOGIN: \"false\"\n", true},
+		"local login ${V}":          {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \"true\"\n      AUTH_PROXY_LOCAL_LOGIN: ${AUTH_PROXY_LOCAL_LOGIN}\n", true},
+		"local login $V":            {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \"true\"\n      AUTH_PROXY_LOCAL_LOGIN: $AUTH_PROXY_LOCAL_LOGIN\n", true},
+		"local login ${V:+x}":       {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \"true\"\n      AUTH_PROXY_LOCAL_LOGIN: ${AUTH_PROXY_LOCAL_LOGIN:+true}\n", true},
+		"sessions ${V} is on":       {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: ${AUTH_PROXY_SESSIONS}\n", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			base := parse("services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \"true\"\n      AUTH_PROXY_LOCAL_LOGIN: \"true\"\n")

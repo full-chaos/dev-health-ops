@@ -183,8 +183,9 @@ func TestTheWeightsMergeVerbWritesWhatItsPortReturns(t *testing.T) {
 			t.Errorf("%s: %q (%v), want %q", name, got, err, want[name])
 		}
 	}
-	if !strings.Contains(want[shardplan.TestPackagesTable], "\nc\t5\t2\t5.00\n") || !strings.Contains(want[shardplan.TestTestsTable], "\ns\tTestX\t3\t0\t3.00\n") {
-		t.Errorf("the port's tables lost the previous row or the split test: %q", want)
+	// The failed leg test-2-of-2 leaves the split package s unmeasured in this run (review r2), so s gets no test row.
+	if !strings.Contains(want[shardplan.TestPackagesTable], "\nc\t5\t2\t5.00\n") || strings.Contains(want[shardplan.TestTestsTable], "\ns\tTestX") {
+		t.Errorf("the port's tables lost the previous row or measured the split package of a run with a dropped leg: %q", want)
 	}
 	writeFile(t, legs, "test-1-of-2.outcome", "cancelled\n")
 	empty := filepath.Join(dir, "empty")

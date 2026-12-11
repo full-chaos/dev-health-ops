@@ -48,18 +48,18 @@ func (r helperRow) str(t *testing.T, raw json.RawMessage) string {
 }
 
 func TestHelperURLSplitMatchesPython(t *testing.T) {
-	strict := 0
+	bracketed := 0
 	rows := helperRows(t, "urlsplit")
 	if len(rows) != 21 {
 		t.Fatalf("%d rows, pinned 21", len(rows))
 	}
 	for _, r := range rows {
 		in := r.str(t, r.In)
-		got, err := dcURLSplit(in)
+		got, err := puURLSplit(in)
 		if r.Err != nil {
 			if err == nil {
 				t.Errorf("urlsplit(%q): Python raised %q, Go accepted", in, *r.Err)
-			} else if ve, ok := err.(dcValueError); ok && !strings.Contains(ve.msg, "STRICTER") && ve.msg != *r.Err && !strings.HasPrefix(*r.Err, "netloc ") {
+			} else if ve, ok := err.(a1Exception); ok && ve.msg != *r.Err && !strings.HasPrefix(*r.Err, "netloc ") {
 				t.Errorf("urlsplit(%q): message %q, Python %q", in, ve.msg, *r.Err)
 			}
 			continue
@@ -67,11 +67,7 @@ func TestHelperURLSplitMatchesPython(t *testing.T) {
 		var want []string
 		_ = json.Unmarshal(r.Out, &want)
 		if strings.ContainsAny(want[1], "[]") {
-			if err == nil {
-				t.Errorf("urlsplit(%q): bracketed netloc accepted", in)
-			}
-			strict++
-			continue
+			bracketed++
 		}
 		if err != nil {
 			t.Errorf("urlsplit(%q): Go refused (%v), Python gave %q", in, err, want)
@@ -81,7 +77,7 @@ func TestHelperURLSplitMatchesPython(t *testing.T) {
 			t.Errorf("urlsplit(%q) = %q, Python %q", in, g, want)
 		}
 	}
-	if strict == 0 {
+	if bracketed == 0 {
 		t.Error("the corpus has no bracketed netloc that Python accepted")
 	}
 }
@@ -93,7 +89,7 @@ func TestHelperUnquoteMatchesPython(t *testing.T) {
 	}
 	for _, r := range rows {
 		in, want := r.str(t, r.In), r.str(t, r.Out)
-		if got := dcUnquote(in); got != want {
+		if got := puUnquote(in); got != want {
 			t.Errorf("unquote(%q) = %q, Python %q", in, got, want)
 		}
 	}
@@ -364,5 +360,53 @@ func TestHelperPathOpsMatchPython(t *testing.T) {
 	}
 	if len(seen) != dcPathOpRows {
 		t.Fatalf("the table has %d rows, pinned %d", len(seen), dcPathOpRows)
+	}
+}
+
+// Planted inputs run through the one URL splitter and unquote (CHAOS-15213 slice C1). Each row was computed by both
+// twins before the merge: the verdicts are the same except the three bracketed hosts, which the dc twin refused as
+// STRICTER and the splitter now validates ('//[zz]/x' stays refused, with Python's text). Split is
+// scheme|netloc|path|query|fragment or ERR:<error>.
+var urlSplitPlanted = []struct{ in, split, unquote string }{
+	{"//[::1]/x", "|[::1]|/x||", "//[::1]/x"},
+	{"//[::1", "ERR:ValueError: Invalid IPv6 URL", "//[::1"},
+	{"//[zz]/x", "ERR:ValueError: 'zz' does not appear to be an IPv4 or IPv6 address", "//[zz]/x"},
+	{"http://[2001:db8::1]:8080/a", "http|[2001:db8::1]:8080|/a||", "http://[2001:db8::1]:8080/a"},
+	{"https://EXAMPLE.org/a%20b?q=1#f", "https|EXAMPLE.org|/a%20b|q=1|f", "https://EXAMPLE.org/a b?q=1#f"},
+	{"mailto:a@b.c", "mailto||a@b.c||", "mailto:a@b.c"},
+	{"#frag", "||||frag", "#frag"},
+	{"../a.md#x", "||../a.md||x", "../a.md#x"},
+	{"a b.md", "||a b.md||", "a b.md"},
+	{"İ.md", "||İ.md||", "İ.md"},
+	{"x%c3%a9y.md", "||x%c3%a9y.md||", "xéy.md"},
+	{"%zz", "||%zz||", "%zz"},
+	{"a%2Fb", "||a%2Fb||", "a/b"},
+	{"a.", "||a.||", "a."},
+	{"A.MD", "||A.MD||", "A.MD"},
+	{".md", "||.md||", ".md"},
+	{"dir/", "||dir/||", "dir/"},
+	{"//host:99999/x", "|host:99999|/x||", "//host:99999/x"},
+	{"http://a:b@c:80/", "http|a:b@c:80|/||", "http://a:b@c:80/"},
+	{"javascript:alert(1)", "javascript||alert(1)||", "javascript:alert(1)"},
+	{"HTTP://X.Y/", "http|X.Y|/||", "HTTP://X.Y/"},
+	{" lead.md", "||lead.md||", " lead.md"},
+	{"tab\tin.md", "||tabin.md||", "tab\tin.md"},
+	{"//éxample.com/x", "|éxample.com|/x||", "//éxample.com/x"},
+	{"//a＠b.com/x", "ERR:ValueError: netloc 'a＠b.com' contains invalid characters under NFKC normalization", "//a＠b.com/x"},
+}
+
+func TestURLSplitPlantedInputsKeepTheirVerdict(t *testing.T) {
+	for _, r := range urlSplitPlanted {
+		u, err := puURLSplit(r.in)
+		got := strings.Join([]string{u.scheme, u.netloc, u.path, u.query, u.fragment}, "|")
+		if err != nil {
+			got = "ERR:" + err.Error()
+		}
+		if got != r.split {
+			t.Errorf("split(%q) = %q, want %q", r.in, got, r.split)
+		}
+		if got := puUnquote(r.in); got != r.unquote {
+			t.Errorf("unquote(%q) = %q, want %q", r.in, got, r.unquote)
+		}
 	}
 }

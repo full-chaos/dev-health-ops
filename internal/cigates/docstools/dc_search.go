@@ -32,7 +32,7 @@ type dcSearchCase struct {
 }
 
 func dcNormalizeURL(value string) (string, error) {
-	u, err := dcURLSplit(value)
+	u, err := puURLSplit(value)
 	if err != nil {
 		return "", err
 	}
@@ -161,7 +161,7 @@ func dcStringField(raw *dcJValue, key string) (string, error) {
 		return "", nil
 	}
 	if v.kind != dcJString {
-		return "", dcValueError{"ValueError", fmt.Sprintf("%s must be a string, got %s (STRICTER: Python took str() of it)", key, v.typeName())}
+		return "", a1Exception{"ValueError", fmt.Sprintf("%s must be a string, got %s (STRICTER: Python took str() of it)", key, v.typeName())}
 	}
 	return v.s, nil
 }
@@ -180,7 +180,7 @@ func dcLoadDocuments(path string) ([]dcSearchDoc, error) {
 	}
 	rawDocs, _ := payload.get("docs")
 	if rawDocs == nil || rawDocs.kind != dcJArray {
-		return nil, dcValueError{"ValueError", "search index has no docs array: " + path}
+		return nil, a1Exception{"ValueError", "search index has no docs array: " + path}
 	}
 	var docs []dcSearchDoc
 	for _, raw := range rawDocs.arr {
@@ -220,7 +220,7 @@ func dcLoadCases(path string) ([]dcSearchCase, error) {
 	}
 	rawCases, _ := payload.get("queries")
 	if rawCases == nil || rawCases.kind != dcJArray {
-		return nil, dcValueError{"ValueError", "query file has no queries array: " + path}
+		return nil, a1Exception{"ValueError", "query file has no queries array: " + path}
 	}
 	var cases []dcSearchCase
 	for _, raw := range rawCases.arr {
@@ -245,7 +245,7 @@ func dcLoadCases(path string) ([]dcSearchCase, error) {
 			return nil, err
 		}
 		if query == "" || expected == "/" {
-			return nil, dcValueError{"ValueError", "invalid search case: " + raw.repr()}
+			return nil, a1Exception{"ValueError", "invalid search case: " + raw.repr()}
 		}
 		cases = append(cases, dcSearchCase{query, expected, maxRank})
 	}
@@ -267,17 +267,17 @@ func dcMaxRank(raw *dcJValue) (*big.Int, error) {
 		return v.i, nil
 	case dcJFloat:
 		if math.IsNaN(v.f) {
-			return nil, dcValueError{"ValueError", "cannot convert float NaN to integer"}
+			return nil, a1Exception{"ValueError", "cannot convert float NaN to integer"}
 		}
 		if math.IsInf(v.f, 0) {
-			return nil, dcValueError{"OverflowError", "cannot convert float infinity to integer"}
+			return nil, a1Exception{"OverflowError", "cannot convert float infinity to integer"}
 		}
 		n, _ := new(big.Float).SetFloat64(v.f).Int(nil)
 		return n, nil
 	case dcJString:
-		return nil, dcValueError{"ValueError", "max_rank must be a number (STRICTER: Python parsed the string)"}
+		return nil, a1Exception{"ValueError", "max_rank must be a number (STRICTER: Python parsed the string)"}
 	}
-	return nil, dcValueError{"TypeError", "int() argument must be a string, a bytes-like object or a real number, not '" + v.typeName() + "'"}
+	return nil, a1Exception{"TypeError", "int() argument must be a string, a bytes-like object or a real number, not '" + v.typeName() + "'"}
 }
 
 type dcRanked struct {
@@ -327,7 +327,7 @@ func dcSearchVerb(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	loadFail := func(err error) int {
-		var ve dcValueError
+		var ve a1Exception
 		var de a1DecodeError
 		var pe *os.PathError
 		switch {

@@ -25,7 +25,7 @@ type pubRow struct {
 	out   string
 }
 
-const pubRefusalRows = 62
+const pubRefusalRows = 61
 
 const pubMkdocs = "nav:\n  - index.md\n"
 
@@ -108,7 +108,6 @@ func pubRefusalTable() []pubRow {
 		// ---- links (P104-114, P181)
 		{name: "link of blanks", ref: "P181 raw.strip().split()[0]: IndexError", files: pubPage("[a]( )\n"), rc: 1, err: "IndexError: list index out of range"},
 		{name: "link with an unclosed bracketed host", ref: "P104 urlparse: ValueError Invalid IPv6 URL", files: pubPage("[a](//[::1/x)\n"), rc: 1, err: "ValueError: Invalid IPv6 URL"},
-		{name: "link with a bracketed host", ref: "P104 STRICTER: Python validated the host as an IP address and accepted a valid one", files: pubPage("[a](//[::1]/x)\n"), rc: 1, err: "STRICTER"},
 		{name: "link with a NFKC netloc", ref: "P104 urlparse _checknetloc: ValueError", files: pubPage("[a](//a\uff20b.com/x)\n"), rc: 1, err: "ValueError: netloc 'a\uff20b.com' contains invalid characters under NFKC normalization"},
 		{name: "link with a NUL byte", ref: "P113 resolve(): ValueError embedded null", files: pubPage("[a](a\x00b.md)\n"), rc: 1, err: "ValueError: lstat: embedded null character in path"},
 		{name: "link up to the file system root", ref: "P96 with_suffix on '/': ValueError has an empty name", files: pubPage("[a](" + strings.Repeat("../", 63) + "..)\n"), rc: 1, err: "ValueError: PosixPath('/') has an empty name"},

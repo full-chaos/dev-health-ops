@@ -117,9 +117,9 @@ func ivLoadJSON(path string) (any, error) {
 	case err == nil:
 		return v, nil
 	case errors.As(err, &de):
-		return nil, ivExc{"json.decoder.JSONDecodeError", de.Error()}
+		return nil, a1Exception{"json.decoder.JSONDecodeError", de.Error()}
 	case errors.As(err, &ve):
-		return nil, ivExc{"ValueError", ve.Msg}
+		return nil, a1Exception{"ValueError", ve.Msg}
 	case errors.Is(err, pythonparity.ErrLoneSurrogate):
 		return nil, ivStricter(path + " holds a lone surrogate")
 	case errors.Is(err, pythonparity.ErrJSONTooDeep):
@@ -138,7 +138,7 @@ type ivTSVRow struct {
 func (r ivTSVRow) item(key string) (*string, error) {
 	v, ok := r.vals[key]
 	if !ok {
-		return nil, ivExc{"KeyError", pythonparity.StrRepr(key)}
+		return nil, a1Exception{"KeyError", pythonparity.StrRepr(key)}
 	}
 	return v, nil
 }
@@ -173,7 +173,7 @@ func (r ivTSVRow) equal(o ivTSVRow) bool {
 
 func ivNoneStrip(v *string) (string, error) {
 	if v == nil {
-		return "", ivExc{"AttributeError", "'NoneType' object has no attribute 'strip'"}
+		return "", a1Exception{"AttributeError", "'NoneType' object has no attribute 'strip'"}
 	}
 	return pythonparity.Strip(*v), nil
 }
@@ -190,7 +190,7 @@ func ivLoadTSV(path string) ([]ivTSVRow, error) {
 	}
 	recs, err := pythonparity.ReadCSVTab(text)
 	if err != nil {
-		return nil, ivExc{"_csv.Error", err.Error()}
+		return nil, a1Exception{"_csv.Error", err.Error()}
 	}
 	if len(recs) == 0 {
 		return nil, nil
@@ -271,7 +271,7 @@ func ivRowDict(v any) (pythonparity.OrderedObject, error) {
 	case pythonparity.OrderedObject:
 		return x, nil
 	case nil, bool, *big.Int, float64:
-		return nil, ivExc{"TypeError", fmt.Sprintf("'%s' object is not iterable", ivTypeName(v))}
+		return nil, a1Exception{"TypeError", fmt.Sprintf("'%s' object is not iterable", ivTypeName(v))}
 	}
 	return nil, ivStricter("a factual row is a " + ivTypeName(v) + ", not an object")
 }
@@ -485,7 +485,7 @@ func ivAssertEqualFile(actual, expected string) error {
 		return err
 	}
 	if string(a) != string(e) {
-		return ivExc{"ValueError", fmt.Sprintf("Committed snapshot is stale: %s. Regenerate the inventory and review the resulting diff.", expected)}
+		return a1Exception{"ValueError", fmt.Sprintf("Committed snapshot is stale: %s. Regenerate the inventory and review the resulting diff.", expected)}
 	}
 	return nil
 }
@@ -549,13 +549,13 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 		return "", err
 	}
 	if !ivEq(n, expected) {
-		return "", ivExc{"ValueError", "Committed factual inventory row_count is inconsistent"}
+		return "", a1Exception{"ValueError", "Committed factual inventory row_count is inconsistent"}
 	}
 	factualCount, err := ivItem(factual, "row_count")
 	if err != nil {
 		return "", err
 	}
-	countMismatch := ivExc{"ValueError", fmt.Sprintf("Expected %s dev-health-ops rows, found %s", ivStr(expected), ivStr(factualCount))}
+	countMismatch := a1Exception{"ValueError", fmt.Sprintf("Expected %s dev-health-ops rows, found %s", ivStr(expected), ivStr(factualCount))}
 	if !ivEq(factualCount, expected) {
 		return "", countMismatch
 	}
@@ -604,7 +604,7 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 		return "", err
 	}
 	if len(disposition) != ivReviewedDispositionRows {
-		return "", ivExc{"ValueError", fmt.Sprintf("Expected %d disposition rows, found %d", ivReviewedDispositionRows, len(disposition))}
+		return "", a1Exception{"ValueError", fmt.Sprintf("Expected %d disposition rows, found %d", ivReviewedDispositionRows, len(disposition))}
 	}
 	var opsRows, webRows []ivTSVRow
 	for _, repo := range []string{"full-chaos/dev-health-ops", "full-chaos/dev-health-web"} {
@@ -623,10 +623,10 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 		}
 	}
 	if len(opsRows) != ivReviewedOpsRows {
-		return "", ivExc{"ValueError", fmt.Sprintf("Expected %d ops disposition rows, found %d", ivReviewedOpsRows, len(opsRows))}
+		return "", a1Exception{"ValueError", fmt.Sprintf("Expected %d ops disposition rows, found %d", ivReviewedOpsRows, len(opsRows))}
 	}
 	if len(webRows) != ivReviewedWebRows {
-		return "", ivExc{"ValueError", fmt.Sprintf("Expected %d web disposition rows, found %d", ivReviewedWebRows, len(webRows))}
+		return "", a1Exception{"ValueError", fmt.Sprintf("Expected %d web disposition rows, found %d", ivReviewedWebRows, len(webRows))}
 	}
 
 	splitFiles, err := ivGlob(inventoryDir, "ops-*.tsv")
@@ -656,7 +656,7 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 		}
 	}
 	if len(reviewedByPath) != ivReviewedOpsRows || !same {
-		return "", ivExc{"ValueError", "Ops disposition matrix differs from its reviewed split files"}
+		return "", a1Exception{"ValueError", "Ops disposition matrix differs from its reviewed split files"}
 	}
 
 	snapshot, err := ivLoadTSV(ivJoin(inventoryDir, "dev-health-web-snapshot.tsv"))
@@ -668,7 +668,7 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 		same = snapshot[i].equal(webRows[i])
 	}
 	if !same {
-		return "", ivExc{"ValueError", "dev-health-web-snapshot.tsv differs from the reviewed matrix"}
+		return "", a1Exception{"ValueError", "dev-health-web-snapshot.tsv differs from the reviewed matrix"}
 	}
 
 	iaFiles, err := ivGlob(iaDir, "*.tsv")
@@ -747,7 +747,7 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 		if len(errs) > 50 {
 			errs = errs[:50]
 		}
-		return "", ivExc{"ValueError", "Inventory review failed:\n" + strings.Join(errs, "\n")}
+		return "", a1Exception{"ValueError", "Inventory review failed:\n" + strings.Join(errs, "\n")}
 	}
 	return fmt.Sprintf("Validated %s factual ops rows and %d reviewed dispositions against the locked IA.",
 		ivStr(expected), ivReviewedDispositionRows), nil

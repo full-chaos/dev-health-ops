@@ -23,11 +23,7 @@ import (
 // Stricter than PyYAML, on purpose (each is an error here, while Python may accept): anchors and aliases, merge keys
 // (<<) and explicit tags, the non-specific tag "!" included.
 
-// ylError is a refusal of the YAML loader: kind is the Python exception line's kind.
-type ylError struct{ kind, msg string }
-
-func (e ylError) Error() string { return e.kind + ": " + e.msg }
-
+// a1Exception is a refusal of the YAML loader: kind is the Python exception line's kind.
 type ylKind int
 
 const (
@@ -63,18 +59,18 @@ const ylConstructor = "yaml.constructor.ConstructorError"
 func ylLoad(text string) (*ylVal, error) {
 	if loc := ylNonPrintable.FindStringIndex(text); loc != nil {
 		r, _ := utf8.DecodeRuneInString(text[loc[0]:])
-		return nil, ylError{"yaml.reader.ReaderError", fmt.Sprintf("unacceptable character #x%04x: special characters are not allowed", r)}
+		return nil, a1Exception{"yaml.reader.ReaderError", fmt.Sprintf("unacceptable character #x%04x: special characters are not allowed", r)}
 	}
 	dec := yaml.NewDecoder(strings.NewReader(text))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err == io.EOF {
 		return &ylVal{kind: ylNone}, nil
 	} else if err != nil {
-		return nil, ylError{"yaml.YAMLError", err.Error()}
+		return nil, a1Exception{"yaml.YAMLError", err.Error()}
 	}
 	var more yaml.Node
 	if err := dec.Decode(&more); err != io.EOF {
-		return nil, ylError{"yaml.composer.ComposerError", "expected a single document in the stream"}
+		return nil, a1Exception{"yaml.composer.ComposerError", "expected a single document in the stream"}
 	}
 	if len(doc.Content) == 0 {
 		return &ylVal{kind: ylNone}, nil
@@ -102,7 +98,7 @@ func ylLines(text string) [][]rune {
 type ylConstruct struct{ lines [][]rune }
 
 func (c ylConstruct) refuse(n *yaml.Node, what string) error {
-	return ylError{"RefusedYAML", fmt.Sprintf("%s at line %d, column %d is not supported (stricter than yaml.safe_load)", what, n.Line, n.Column)}
+	return a1Exception{"RefusedYAML", fmt.Sprintf("%s at line %d, column %d is not supported (stricter than yaml.safe_load)", what, n.Line, n.Column)}
 }
 
 // bang reports the non-specific tag "!" on the node: yaml.v3 drops it, but the node starts at it.
@@ -148,7 +144,7 @@ func (c ylConstruct) node(n *yaml.Node, isKey bool) (*ylVal, error) {
 				if kn.Kind == yaml.AliasNode || kn.Anchor != "" || kn.Style&yaml.TaggedStyle != 0 {
 					return nil, c.refuse(kn, "an anchor, alias or tag")
 				}
-				return nil, ylError{ylConstructor, "while constructing a mapping: found unhashable key"}
+				return nil, a1Exception{ylConstructor, "while constructing a mapping: found unhashable key"}
 			}
 			k, err := c.node(kn, true)
 			if err != nil {
@@ -188,7 +184,7 @@ func (c ylConstruct) plain(n *yaml.Node, isKey bool) (*ylVal, error) {
 	case in("yYnNtTfFoO") && ylBoolRe.MatchString(m):
 		l := strings.ToLower(v)
 		if v != m {
-			return nil, ylError{"KeyError", a1Repr(l)}
+			return nil, a1Exception{"KeyError", a1Repr(l)}
 		}
 		return &ylVal{kind: ylBool, b: l == "yes" || l == "true" || l == "on"}, nil
 	case in("-+0123456789.") && ylFloatRe.MatchString(m):
@@ -205,7 +201,7 @@ func (c ylConstruct) plain(n *yaml.Node, isKey bool) (*ylVal, error) {
 		if isKey {
 			return &ylVal{kind: ylStr, s: v}, nil
 		}
-		return nil, ylError{ylConstructor, "could not determine a constructor for the tag 'tag:yaml.org,2002:value'"}
+		return nil, a1Exception{ylConstructor, "could not determine a constructor for the tag 'tag:yaml.org,2002:value'"}
 	}
 	return &ylVal{kind: ylStr, s: v}, nil
 }
@@ -226,7 +222,7 @@ func ylParseInt(raw string) (*ylVal, error) {
 	parse := func(s string, base int) error {
 		t := a1Strip(s)
 		if _, ok := n.SetString(t, base); !ok || t == "" || strings.ContainsAny(t, "+-") {
-			return ylError{"ValueError", fmt.Sprintf("invalid literal for int() with base %d: %s", base, a1Repr(s))}
+			return a1Exception{"ValueError", fmt.Sprintf("invalid literal for int() with base %d: %s", base, a1Repr(s))}
 		}
 		return nil
 	}
@@ -279,7 +275,7 @@ func ylParseFloat(raw string) (*ylVal, error) {
 		t := a1Strip(v)
 		parsed, err := strconv.ParseFloat(t, 64)
 		if err != nil && !errors.Is(err, strconv.ErrRange) || strings.HasPrefix(t, ".inf") || strings.HasPrefix(t, ".nan") {
-			return nil, ylError{"ValueError", "could not convert string to float: " + a1Repr(v)}
+			return nil, a1Exception{"ValueError", "could not convert string to float: " + a1Repr(v)}
 		}
 		f = parsed
 	}
@@ -294,11 +290,11 @@ func ylDaysIn(y, m int) int {
 func ylCheckDate(y, m, d int) error {
 	switch {
 	case y < 1 || y > 9999:
-		return ylError{"ValueError", fmt.Sprintf("year must be in 1..9999, not %d", y)}
+		return a1Exception{"ValueError", fmt.Sprintf("year must be in 1..9999, not %d", y)}
 	case m < 1 || m > 12:
-		return ylError{"ValueError", fmt.Sprintf("month must be in 1..12, not %d", m)}
+		return a1Exception{"ValueError", fmt.Sprintf("month must be in 1..12, not %d", m)}
 	case d < 1 || d > ylDaysIn(y, m):
-		return ylError{"ValueError", fmt.Sprintf("day %d must be in range 1..%d for month %d in year %d", d, ylDaysIn(y, m), m, y)}
+		return a1Exception{"ValueError", fmt.Sprintf("day %d must be in range 1..%d for month %d in year %d", d, ylDaysIn(y, m), m, y)}
 	}
 	return nil
 }
@@ -324,7 +320,7 @@ func ylTimestamp(v string) (*ylVal, error) {
 			off = -off
 		}
 		if off <= -86400 || off >= 86400 {
-			return nil, ylError{"ValueError", "offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), not " + ylTimedeltaRepr(off)}
+			return nil, a1Exception{"ValueError", "offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), not " + ylTimedeltaRepr(off)}
 		}
 		out.tz = &off
 	} else if m[8] == "Z" {
@@ -336,11 +332,11 @@ func ylTimestamp(v string) (*ylVal, error) {
 	}
 	switch {
 	case out.h > 23:
-		return nil, ylError{"ValueError", fmt.Sprintf("hour must be in 0..23, not %d", out.h)}
+		return nil, a1Exception{"ValueError", fmt.Sprintf("hour must be in 0..23, not %d", out.h)}
 	case out.mi > 59:
-		return nil, ylError{"ValueError", fmt.Sprintf("minute must be in 0..59, not %d", out.mi)}
+		return nil, a1Exception{"ValueError", fmt.Sprintf("minute must be in 0..59, not %d", out.mi)}
 	case out.sec > 59:
-		return nil, ylError{"ValueError", fmt.Sprintf("second must be in 0..59, not %d", out.sec)}
+		return nil, a1Exception{"ValueError", fmt.Sprintf("second must be in 0..59, not %d", out.sec)}
 	}
 	return out, nil
 }

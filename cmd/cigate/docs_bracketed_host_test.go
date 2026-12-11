@@ -11,6 +11,8 @@ func TestDocsChecksValidateABracketedHost(t *testing.T) {
 		{name: "links valid bracketed host", files: page(`<a href="//[::1]/x">1</a>`), args: dcLinksArgs("--site-dir", "site"), rc: 0, out: "Built-site link check passed"},
 		{name: "links unclosed bracketed host", files: page(`<a href="//[::1/x">1</a>`), args: dcLinksArgs("--site-dir", "site"), rc: 1, err: "Invalid IPv6 URL"},
 		{name: "links bracketed host that is no address", files: page(`<a href="//[zz]/x">1</a>`), args: dcLinksArgs("--site-dir", "site"), rc: 1, err: "ValueError"},
+		{name: "search document location with a valid bracketed host", files: dcSearchFiles(`{"docs": [{"location": "//[::1]/x", "title": "t"}]}`, dcOKQuery), args: dcSearchArgs, rc: 1, out: "top=/x/"},
+		{name: "search expected with a valid bracketed host", files: dcSearchFiles(dcIndexJSON, `{"queries": [{"query": "alpha", "expected": "//[::1]/x"}]}`), args: dcSearchArgs, rc: 1, out: "expected /x/"},
 	} {
 		t.Run(r.name, func(t *testing.T) { dcRunRow(t, r) })
 	}

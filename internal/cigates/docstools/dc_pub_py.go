@@ -93,7 +93,7 @@ func dcCSVParse(text string) ([][]string, error) {
 	saveField := func() { fields = append(fields, string(field)); field = nil }
 	addChar := func(c rune) error {
 		if len(field) >= dcCSVFieldLimit {
-			return ylError{"_csv.Error", fmt.Sprintf("field larger than field limit (%d)", dcCSVFieldLimit)}
+			return a1Exception{"_csv.Error", fmt.Sprintf("field larger than field limit (%d)", dcCSVFieldLimit)}
 		}
 		field = append(field, c)
 		return nil
@@ -182,7 +182,7 @@ func dcCSVParse(text string) ([][]string, error) {
 			case c == eol:
 				state = startRecord
 			default:
-				return ylError{"_csv.Error", "new-line character seen in unquoted field - do you need to open the file with newline=''?"}
+				return a1Exception{"_csv.Error", "new-line character seen in unquoted field - do you need to open the file with newline=''?"}
 			}
 		}
 		return nil

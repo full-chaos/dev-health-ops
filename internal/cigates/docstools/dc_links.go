@@ -57,7 +57,7 @@ func dcShouldSkip(target string) (bool, error) {
 	if strings.Contains(target, "{{") || strings.Contains(target, "{%") || strings.Contains(target, "{#") {
 		return true, nil
 	}
-	u, err := dcURLSplit(target)
+	u, err := puURLSplit(target)
 	if err != nil {
 		return false, err
 	}
@@ -150,11 +150,11 @@ func dcCheckBuiltSite(siteDir string) ([]string, error) {
 	}
 	for _, rel := range dcRglob(siteDir, ".html") {
 		if !utf8.ValidString(rel) { // L59 STRICTER
-			return nil, dcValueError{"ValueError", "a file name that is not UTF-8 is refused (STRICTER): " + a1Repr(strings.ToValidUTF8(rel, "�"))}
+			return nil, a1Exception{"ValueError", "a file name that is not UTF-8 is refused (STRICTER): " + a1Repr(strings.ToValidUTF8(rel, "�"))}
 		}
 		htmlPath := dcJoin(siteDir, rel)
 		if fi, serr := os.Stat(htmlPath); serr == nil && !fi.Mode().IsRegular() && !fi.IsDir() {
-			return nil, dcValueError{"OSError", "a special file named *.html is refused (STRICTER): " + a1Repr(htmlPath)}
+			return nil, a1Exception{"OSError", "a special file named *.html is refused (STRICTER): " + a1Repr(htmlPath)}
 		}
 		text, err := a1ReadText(htmlPath) // L60
 		if err != nil {
@@ -168,11 +168,11 @@ func dcCheckBuiltSite(siteDir string) ([]string, error) {
 			if skip {
 				continue
 			}
-			u, err := dcURLSplit(raw)
+			u, err := puURLSplit(raw)
 			if err != nil {
 				return nil, err
 			}
-			targetPath, anchor := dcUnquote(u.path), dcUnquote(u.fragment)
+			targetPath, anchor := puUnquote(u.path), puUnquote(u.fragment)
 			if targetPath == "" && anchor == "" {
 				continue
 			}

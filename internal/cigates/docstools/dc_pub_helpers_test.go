@@ -73,7 +73,7 @@ func TestHelperCSVRowsMatchPython(t *testing.T) {
 	for _, r := range rows {
 		got, err := dcCSVRows(r.In)
 		if r.Err != nil {
-			var ye ylError
+			var ye a1Exception
 			if !errors.As(err, &ye) || ye.kind+": "+ye.msg != *r.Err {
 				t.Errorf("%q: error %v, Python %q", r.In, err, *r.Err)
 			}

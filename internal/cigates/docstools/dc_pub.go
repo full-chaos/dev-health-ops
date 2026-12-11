@@ -74,7 +74,7 @@ func dcPubLinks(text string) ([][2]string, error) {
 	for _, m := range dcPubLinkRe.FindAllStringSubmatch(text, -1) {
 		fields := strings.FieldsFunc(a1Strip(m[1]), a1IsPySpace)
 		if len(fields) == 0 {
-			return nil, dcValueError{"IndexError", "list index out of range"}
+			return nil, a1Exception{"IndexError", "list index out of range"}
 		}
 		out = append(out, [2]string{m[1], strings.Trim(fields[0], "<>")})
 	}
@@ -132,7 +132,7 @@ func dcPubTruthy(d *ylVal, key string) *ylVal {
 func dcPubWithSuffixMD(p string) (string, error) {
 	s := a1PathStr(p)
 	if s == "." || s == "/" || s == "//" {
-		return "", dcValueError{"ValueError", "PosixPath(" + a1Repr(s) + ") has an empty name"}
+		return "", a1Exception{"ValueError", "PosixPath(" + a1Repr(s) + ") has an empty name"}
 	}
 	name := s[strings.LastIndex(s, "/")+1:]
 	if suffix := dcPathSuffix(s); suffix != "" {
@@ -146,7 +146,7 @@ var dcPubUsesParams = map[string]bool{"": true, "ftp": true, "hdl": true, "prosp
 // dcPubURLParse is the scheme, netloc and path of urllib.parse.urlparse(href): urlsplit, and the path without its
 // parameters for the schemes that take them (the empty scheme is one).
 func dcPubURLParse(href string) (scheme, netloc, path string, err error) {
-	u, err := dcURLSplit(href)
+	u, err := puURLSplit(href)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -208,27 +208,18 @@ func dcPubResolveRelative(page, href, docsDir string) (bool, error) {
 	return false, nil
 }
 
-// dcPubFail is dcFail for the exceptions of the YAML port too.
-func dcPubFail(stderr io.Writer, err error) int {
-	var ye ylError
-	if errors.As(err, &ye) {
-		return a1Traceback(stderr, ye.kind, ye.msg)
-	}
-	return dcFail(stderr, err)
-}
-
 func dcPubNoneStrip() error {
-	return dcValueError{"AttributeError", "'NoneType' object has no attribute 'strip'"}
+	return a1Exception{"AttributeError", "'NoneType' object has no attribute 'strip'"}
 }
 
 func dcPubVerb(args []string, stdout, stderr io.Writer) int {
 	root, err := docsRoot("mkdocs.yml")
 	if err != nil {
-		return dcPubFail(stderr, err)
+		return dcFail(stderr, err)
 	}
 	problems, err := dcPubRun(root, stdout)
 	if err != nil {
-		return dcPubFail(stderr, err)
+		return dcFail(stderr, err)
 	}
 	if len(problems) > 0 {
 		if len(problems) > 100 {
@@ -324,7 +315,7 @@ func dcPubRun(root string, stdout io.Writer) ([]string, error) {
 	actual := map[string]bool{}
 	for _, rel := range dcRglob(docsDir, ".md") {
 		if !utf8.ValidString(rel) {
-			return nil, dcValueError{"ValueError", "a file name that is not UTF-8 is refused (STRICTER): " + a1Repr(strings.ToValidUTF8(rel, "�"))}
+			return nil, a1Exception{"ValueError", "a file name that is not UTF-8 is refused (STRICTER): " + a1Repr(strings.ToValidUTF8(rel, "�"))}
 		}
 		actual[rel] = true
 	}
@@ -528,7 +519,7 @@ func dcPubRun(root string, stdout io.Writer) ([]string, error) {
 		if err := dcPubWriteFile(dcJoin(build, "docs-v2-ia-coverage.tsv"), covHeader); err != nil {
 			return nil, err
 		}
-		return nil, dcValueError{"TypeError", msg}
+		return nil, a1Exception{"TypeError", msg}
 	}
 	order2 := make([]int, len(iaRows))
 	for i := range order2 {
@@ -618,11 +609,11 @@ func dcPubMkdirAll(path string) error {
 		if fi.IsDir() {
 			return nil
 		}
-		return dcValueError{"FileExistsError", "[Errno 17] File exists: " + a1Repr(path)}
+		return a1Exception{"FileExistsError", "[Errno 17] File exists: " + a1Repr(path)}
 	}
 	if err := os.MkdirAll(path, 0o777); err != nil {
 		if errors.Is(err, syscall.EEXIST) {
-			return dcValueError{"FileExistsError", "[Errno 17] File exists: " + a1Repr(path)}
+			return a1Exception{"FileExistsError", "[Errno 17] File exists: " + a1Repr(path)}
 		}
 		return err
 	}

@@ -47,7 +47,7 @@ case "$*" in
     esac
     case "$*" in
       *" go-api")
-        flags="sessions=${AUTH_PROXY_SESSIONS:-} local_login=${AUTH_PROXY_LOCAL_LOGIN:-} credentials=${AUTH_PROXY_CREDENTIALS:-} social=${AUTH_PROXY_SOCIAL:-} oidc=${AUTH_PROXY_OIDC:-} saml=${AUTH_PROXY_SAML:-}"
+        flags="sessions=${AUTH_PROXY_SESSIONS:-} local_login=${AUTH_PROXY_LOCAL_LOGIN:-} credentials=${AUTH_PROXY_CREDENTIALS:-} social=${AUTH_PROXY_SOCIAL:-} oidc=${AUTH_PROXY_OIDC:-} saml=${AUTH_PROXY_SAML:-} oauth=${AUTH_PROXY_OAUTH:-}"
         printf '%s\n' "$flags" >> "` + record + `.goapiup"
         # Leg acp (its state names AUTH_PROXY_URL): go-api runs users owned (compose.yml's default) and refuses to start
         # without sessions, local login and credentials forwarded (apiservice/usersowned.go).
@@ -397,12 +397,13 @@ func goAPIRecreates(calls string) int {
 }
 
 // ownedFlags is the fake docker's record of a go-api start that forwards production's set (users owned).
-const ownedFlags = "sessions=true local_login=true credentials=true social=true oidc= saml="
+const ownedFlags = "sessions=true local_login=true credentials=true social=true oidc= saml= oauth="
 
 // Leg acp forwards an aggregate only when the running auth-service serves every route of it, and the sessions
 // aggregate gates the others: a flag on for a route auth-service does not serve would compare auth-service's 404
 // with go-api's answer. CHAOS-13356: auth-service owns users from bring-up, so credentials and social must be served
-// too, and go-api starts once, with the flags of the forwarded set.
+// too, and go-api starts once, with the flags of the forwarded set. The OAuth authorize pair is probed but kept on
+// go-api (AUTH_PROXY_OAUTH stays off, as in production), served or not.
 func TestAuthCorpusAcpLegForwardsOnlyWhatAuthServiceServes(t *testing.T) {
 	t.Parallel()
 	sessions := "/api/v1/auth/refresh,/api/v1/auth/logout,/api/v1/auth/validate,/api/v1/auth/switch-org"
@@ -418,7 +419,8 @@ func TestAuthCorpusAcpLegForwardsOnlyWhatAuthServiceServes(t *testing.T) {
 	}{
 		"nothing served": {wantError: "required aggregate sessions is not served by auth-service", wantProbes: []string{
 			"probe sessions: not served (4 routes)", "probe local_login: not served (1 routes)", "probe credentials: not served (6 routes)",
-			"probe social: not served (1 routes)", "probe oidc: not served (5 routes)", "probe saml: not served (3 routes)"}},
+			"probe social: not served (1 routes)", "probe oidc: not served (5 routes)", "probe saml: not served (3 routes)",
+			"probe oauth: not served (2 routes)"}},
 		"login without sessions": {served: "/api/v1/auth/login", wantError: "required aggregate sessions is not served by auth-service",
 			wantProbes: []string{"probe sessions: not served (4 routes)", "probe local_login: served (1 routes)"}},
 		"sessions only": {served: sessions, wantError: "required aggregate local_login is not served by auth-service"},
@@ -429,8 +431,12 @@ func TestAuthCorpusAcpLegForwardsOnlyWhatAuthServiceServes(t *testing.T) {
 		"the owned set": {served: ownedServed, metrics: ownedMetrics, wantGoAPI: ownedFlags,
 			wantForwards: "leg acp forwards: sessions local_login credentials social\n"},
 		"the owned set and oidc": {served: ownedServed + "," + oidcServed,
-			metrics: ownedMetrics + "\n" + forwarded("oidc"), wantGoAPI: "sessions=true local_login=true credentials=true social=true oidc=true saml=",
+			metrics: ownedMetrics + "\n" + forwarded("oidc"), wantGoAPI: "sessions=true local_login=true credentials=true social=true oidc=true saml= oauth=",
 			wantForwards: "leg acp forwards: sessions local_login credentials social oidc\n"},
+		"OAuth served by auth-service, kept on go-api": {served: ownedServed + ",/oauth/authorize", metrics: ownedMetrics, wantGoAPI: ownedFlags,
+			wantForwards: "leg acp forwards: sessions local_login credentials social\n", wantProbes: []string{"probe oauth: served (2 routes)"}},
+		"OAuth forwarded while kept on go-api": {served: ownedServed + ",/oauth/authorize", wantGoAPI: ownedFlags,
+			metrics: ownedMetrics + "\n" + forwarded("oauth"), wantError: "go-api forwarded aggregate oauth, whose flag is off"},
 		"half an aggregate": {served: "/api/v1/auth/refresh", wantError: "auth-service serves 1 of the 4 routes of aggregate sessions",
 			wantProbes: []string{"probe sessions: partial (1 of 4 routes served)"}},
 		"half a non-session aggregate": {served: sessions + ",/api/v1/auth/oidc/p-probe/authorize",
@@ -1287,7 +1293,7 @@ func TestAuthCorpusForceSocialNameStaysOutOfProductionCodeAndCharts(t *testing.T
 // login, credentials and social; OIDC and SAML off). On leg go-api the script reads each of go-api's AUTH_PROXY_* keys,
 // one by one, as compose renders them for the leg and hands the corpus exactly the aggregates that are "true", so it
 // classifies auth-service's answers (authrows) instead of comparing them as go-api's own. go-api's own start-up rules
-// are the script's too: an aggregate without sessions, and OIDC or SAML (no corpus rows), fail the leg by name.
+// are the script's too: an aggregate without sessions, and OIDC, SAML or OAuth (no corpus rows), fail the leg by name.
 // CHAOS-13356: go-api must render AUTH_USERS_OWNED true (every leg runs users owned), and with it sessions, local login
 // and credentials forwarded.
 func TestAuthCorpusGoAPILegForwardsSessionsWhenComposeRoutesThem(t *testing.T) {
@@ -1314,6 +1320,7 @@ func TestAuthCorpusGoAPILegForwardsSessionsWhenComposeRoutesThem(t *testing.T) {
 		{"local login without sessions", env(`"AUTH_PROXY_LOCAL_LOGIN":"true"` + owned), "", "AUTH_PROXY_LOCAL_LOGIN=true without AUTH_PROXY_SESSIONS"},
 		{"OIDC on", env(prodSet + owned + `,"AUTH_PROXY_OIDC":"true"`), "", "AUTH_PROXY_OIDC=true"},
 		{"SAML on", env(prodSet + owned + `,"AUTH_PROXY_SAML":"true"`), "", "AUTH_PROXY_SAML=true"},
+		{"AUTH_PROXY_OAUTH on dies", env(prodSet + owned + `,"AUTH_PROXY_OAUTH":"true"`), "", "AUTH_PROXY_OAUTH=true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newFakeDocker(t)

@@ -32,7 +32,7 @@ type proxiedAuthRoute struct {
 }
 
 // proxiedAuthRoutes is a copy of go-api's route table (internal/apiservice
-// authproxy.go sessionProxyRoutes, routeProxyRoutes and oauthPairProxyRoutes); the drift test below
+// authproxy.go sessionProxyRoutes, routeProxyRoutes, oauthPairProxyRoutes and oauthProxyRoutes); the drift test below
 // fails when the two differ. The session issue route (authapi.PatternIssueSession)
 // is not listed: go-api calls it with a service credential and never forwards it.
 var proxiedAuthRoutes = []proxiedAuthRoute{
@@ -56,12 +56,14 @@ var proxiedAuthRoutes = []proxiedAuthRoute{
 	{"GET /api/v1/auth/saml/{provider_id}/metadata", "AuthSAML", 0},
 	{"POST /api/v1/auth/saml/{provider_id}/initiate", "AuthSAML", 0},
 	{"POST /api/v1/auth/saml/{provider_id}/acs", "AuthSAML", 0},
+	{"GET /oauth/authorize", "AuthOAuth", 0},
+	{"POST /oauth/authorize", "AuthOAuth", 0},
 }
 
 var goAPITableLine = regexp.MustCompile(`(?m)^\t"([A-Z]+ /[^"]+)":\s+(Auth[A-Za-z]+),$`)
 
 // goAPIAggregateLadderKey names each go-api aggregate by its ladder key in the chart; an aggregate the chart
-// refuses to turn on (OIDC, SAML) has none.
+// refuses to turn on (OIDC, SAML) or never renders (OAuth: no AUTH_PROXY_OAUTH) has none.
 var goAPIAggregateLadderKey = map[string]string{
 	"AuthSessions": "sessions", "AuthLocalLogin": "localLogin", "AuthCredentials": "credentials", "AuthSocial": "social",
 }

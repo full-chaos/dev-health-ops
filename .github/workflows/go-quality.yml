@@ -555,6 +555,7 @@ jobs:
         run: bash ci/check_go.sh integration-prepull
 
       - name: Run Go quality leg
+        id: leg
         if: steps.relevance.outputs.relevant == 'true'
         env:
           # CHAOS-11448: on merge_group the security packages of ci/security_fresh_packages.txt run with -count=1 (never "ok (cached)").
@@ -575,12 +576,17 @@ jobs:
         continue-on-error: true
         # CHAOS-11684: one row per finished test, package<TAB>test<TAB>action<TAB>elapsed seconds, gzipped. No test output leaves the
         # runner. A line that is not a JSON event is skipped. The leg's pass or fail is decided by the step above, never by this one.
+        # CHAOS-15209: the package events too (empty test: the wall of one go test of the package), and the leg step's outcome in
+        # <leg>.outcome: go-quality-weights merges only the timings of a leg that passed.
+        env:
+          LEG_OUTCOME: ${{ steps.leg.outcome }}
         run: |
           mkdir -p go-test-timings
           for f in "${RUNNER_TEMP}"/go-test-leg-json/*.json; do
             [ -f "${f}" ] || continue
-            jq -R -r 'fromjson? | select(type == "object" and ((.Test // "") != "") and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | [.Package, .Test, .Action, (.Elapsed // 0)] | @tsv' "${f}"
+            jq -R -r 'fromjson? | select(type == "object" and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | [.Package, (.Test // ""), .Action, (.Elapsed // 0)] | @tsv' "${f}"
           done | gzip -9 > "go-test-timings/${{ matrix.name }}.tsv.gz"
+          printf '%s\n' "${LEG_OUTCOME}" > "go-test-timings/${{ matrix.name }}.outcome"
 
       - name: Write JUnit XML parts of the leg's go test -json
         continue-on-error: true
@@ -980,12 +986,102 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # CHAOS-15209: the shard weights of the next plans. A push to main merges the per-test timings of the legs that passed (this
+  # run's; the merge_group run's that tested the same sha when the queue rule skipped the legs) into the table of the nearest
+  # earlier main push (ci/shard_weights_fetch.sh) with shardplan weights-merge, and uploads it as the artifact shard-weights.
+  # Nothing reads it yet. Best effort: nothing needs this job and it is not in the go-quality aggregate.
+  go-quality-weights:
+    name: go-quality-weights
+    needs: [go-quality-plan, go-quality-leg]
+    if: >-
+      !cancelled() && needs.go-quality-plan.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && github.repository == 'full-chaos/dev-health-ops'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # ci/shard_weights_fetch.sh walks the first-parent ancestors of HEAD^.
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Download the per-test timings of the legs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: go-test-timings-*
+          path: ${{ runner.temp }}/leg-timings
+          merge-multiple: true
+          run-id: ${{ needs.go-quality-plan.outputs.queue_run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Merge the passed legs' timings into the shard weights
+        id: merge
+        env:
+          GOWORK: "off"
+          GH_TOKEN: ${{ github.token }}
+          TIMINGS_RUN: ${{ needs.go-quality-plan.outputs.queue_run || github.run_id }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          timings=("${RUNNER_TEMP}"/leg-timings/*.tsv.gz)
+          if [ "${#timings[@]}" -eq 0 ]; then
+            echo "::warning title=NO LEG TIMINGS::run ${TIMINGS_RUN} uploaded no go-test-timings artifact; the previous shard weights stay the newest"
+            exit 0
+          fi
+          gunzip -f -- "${timings[@]}"
+          # Only the root module's packages get rows (a nested module below the root path is not one); -find reads no import.
+          if ! go list -mod=readonly -find -f '{{.ImportPath}}' ./... > "${RUNNER_TEMP}/root-packages.txt"; then
+            echo "::warning title=NO SHARD WEIGHTS WRITTEN::go list of the root module failed; the previous shard weights stay the newest"
+            exit 0
+          fi
+          # The previous table is read only when the fetch returned it (0). A miss (3: no earlier main push has the artifact)
+          # starts a new table. Any other status is an error: nothing is written, so no upload restarts the history.
+          prev=none
+          prev_args=()
+          fetch_rc=0
+          fetched="$(bash ci/shard_weights_fetch.sh "$(git rev-parse HEAD^)" "${RUNNER_TEMP}/prev-weights")" || fetch_rc=$?
+          case "${fetch_rc}" in
+            0) prev="${fetched}"; prev_args=(-prev "${RUNNER_TEMP}/prev-weights") ;;
+            3) echo "::notice title=NO EARLIER SHARD WEIGHTS::no earlier main push has the artifact; the table starts from this run's timings" ;;
+            *) echo "::warning title=SHARD WEIGHTS FETCH FAILED::shard_weights_fetch.sh exited ${fetch_rc}; nothing is written, the previous shard weights stay the newest"; exit 0 ;;
+          esac
+          out="${RUNNER_TEMP}/shard-weights"
+          merge_rc=0
+          go run -trimpath -mod=readonly ./internal/cigates/shardplan/cmd/shardplan weights-merge -mod "$(go list -m)" \
+            -splits ci/go_test_splits.tsv -rsplits ci/go_race_splits.tsv -packages "${RUNNER_TEMP}/root-packages.txt" "${prev_args[@]}" \
+            -legs "${RUNNER_TEMP}/leg-timings" -out "${out}" || merge_rc=$?
+          if [ "${merge_rc}" -ne 0 ]; then
+            echo "::warning title=NO SHARD WEIGHTS WRITTEN::shardplan weights-merge exited ${merge_rc}; the previous shard weights stay the newest"
+            exit 0
+          fi
+          printf 'sha\t%s\nrun\t%s\ntimings-run\t%s\nprevious\t%s\n' "${GITHUB_SHA}" "${GITHUB_RUN_ID}" "${TIMINGS_RUN}" "${prev}" > "${out}/SOURCE"
+          echo "written=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload the shard weights
+        if: steps.merge.outputs.written == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: shard-weights
+          path: ${{ runner.temp }}/shard-weights
+          retention-days: 30
+          if-no-files-found: error
+
   # CHAOS-11733: a merge queue entry can fail first in any workflow, not only go.yml. When any job of this workflow fails on a
   # merge_group run, cancel the runs stacked on this red entry (same job and script as go.yml). Not a required context
   # (no job needs it), continue-on-error, and the checkout is the target branch's tip, never the merge group.
   cancel-stacked-queue-children:
     name: cancel-stacked-queue-children
-    needs: [go-quality-plan, go-quality-leg, go-quality-cache, go-quality, go-quality-coverage]
+    needs: [go-quality-plan, go-quality-leg, go-quality-cache, go-quality, go-quality-coverage, go-quality-weights]
     if: failure() && github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 5

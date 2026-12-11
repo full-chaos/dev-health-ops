@@ -115,6 +115,8 @@ FILES=(
   # CHAOS-15338: the one pull request base of the plan steps, and the one parser of the fetch receipt.
   "${ROOT}/ci/pr_effective_base.sh"
   "${ROOT}/ci/reach_store_receipt.sh"
+  # CHAOS-15209: fetches the shard-weights artifact of the nearest main push (go-quality-weights).
+  "${ROOT}/ci/shard_weights_fetch.sh"
   # CHAOS-9597: opens/updates/closes the one issue for the main venue state.
   "${ROOT}/ci/venue-main-alert.sh"
   # this script itself, AND the self-test that enforces it -- lane-4441's read:

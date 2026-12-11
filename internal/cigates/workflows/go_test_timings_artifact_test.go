@@ -48,8 +48,17 @@ func goTestTimingsViolations(t *testing.T, root string) []string {
 		}
 	}
 	script := asString(reduce["run"])
-	if !strings.Contains(script, "[.Package, .Test, .Action, (.Elapsed // 0)] | @tsv") || strings.Contains(script, ".Output") {
+	if !strings.Contains(script, `[.Package, (.Test // ""), .Action, (.Elapsed // 0)] | @tsv`) || strings.Contains(script, ".Output") {
 		add("go-quality.yml: the reduction must emit package, test, action and elapsed only, never .Output")
+	}
+	// CHAOS-15209: the package events stay (their elapsed is a package's go test wall), and the leg step's outcome rides
+	// beside the rows: go-quality-weights merges only a leg that passed.
+	if strings.Contains(script, `((.Test // "") != "")`) {
+		add("go-quality.yml: the reduction drops the package events (empty test), the package walls of the shard weights")
+	}
+	if asString(leg["id"]) != "leg" || asString(asMap(reduce["env"])["LEG_OUTCOME"]) != "${{ steps.leg.outcome }}" ||
+		!strings.Contains(script, `printf '%s\n' "${LEG_OUTCOME}" > "go-test-timings/${{ matrix.name }}.outcome"`) {
+		add("go-quality.yml: the reduction must write the leg step's outcome (id leg) to go-test-timings/<leg>.outcome")
 	}
 	if !pinnedUpload.MatchString(asString(upload["uses"])) {
 		add("go-quality.yml: the timings upload is not pinned to a commit SHA: %q", asString(upload["uses"]))
@@ -82,6 +91,9 @@ func TestGoTestTimingsGuardPlantedDefectsAreCaught(t *testing.T) {
 		{"the raw events under the uploaded dir", mutation{gq, "GO_TEST_LEG_JSON_DIR: ${{ runner.temp }}/go-test-leg-json", "GO_TEST_LEG_JSON_DIR: go-test-json"}, "outside any uploaded path"},
 		{"pull_request uploads too", mutation{gq, " && github.event_name != 'pull_request' && (startsWith(matrix.name, 'test-') || startsWith(matrix.name, 'race-'))\n        continue-on-error: true\n        # CHAOS-11684: a merge_group", " && (startsWith(matrix.name, 'test-') || startsWith(matrix.name, 'race-'))\n        continue-on-error: true\n        # CHAOS-11684: a merge_group"}, "lacks github.event_name != 'pull_request'"},
 		{"the reduction keeps the output", mutation{gq, "(.Elapsed // 0)] | @tsv'", "(.Elapsed // 0), .Output] | @tsv'"}, "never .Output"},
+		{"the reduction drops the package events", mutation{gq, `select(type == "object" and (.Action == "pass"`, `select(type == "object" and ((.Test // "") != "") and (.Action == "pass"`}, "drops the package events"},
+		{"no outcome beside the rows", mutation{gq, "          printf '%s\\n' \"${LEG_OUTCOME}\" > \"go-test-timings/${{ matrix.name }}.outcome\"\n", ""}, "must write the leg step's outcome"},
+		{"the leg step loses its id", mutation{gq, "      - name: Run Go quality leg\n        id: leg\n", "      - name: Run Go quality leg\n"}, "must write the leg step's outcome"},
 		{"another retention", mutation{gq, "          path: go-test-timings/\n          retention-days: 14", "          path: go-test-timings/\n          retention-days: 90"}, "want 14 days"},
 		{"one name for every leg", mutation{gq, "name: go-test-timings-${{ matrix.name }}", "name: go-test-timings"}, "does not name the leg"},
 		{"the action by tag", mutation{gq, "uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n        with:\n          name: go-test-timings-", "uses: actions/upload-artifact@v4\n        with:\n          name: go-test-timings-"}, "not pinned"},

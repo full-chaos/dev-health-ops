@@ -144,6 +144,69 @@ func TestEveryVerbPrintsWhatItsPortReturns(t *testing.T) {
 	}
 }
 
+// CHAOS-15209: weights-merge reads the legs' <leg>.tsv and <leg>.outcome files and the previous artifact's v1/ tables, and
+// writes what WeightsMerge returns under v1/ of the out directory; a run with no passed leg writes nothing and exits 2.
+func TestTheWeightsMergeVerbWritesWhatItsPortReturns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	legs := filepath.Join(dir, "legs")
+	prev := filepath.Join(dir, "prev")
+	for _, d := range []string{legs, filepath.Join(prev, "v1")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := "m/a\t\tpass\t12\nm/s\tTestX\tpass\t3\nm/s\t\tpass\t4\n"
+	writeFile(t, legs, "test-1-of-2.tsv", rows)
+	writeFile(t, legs, "test-1-of-2.outcome", "success\n")
+	writeFile(t, legs, "test-2-of-2.tsv", "m/b\t\tpass\t99\n")
+	writeFile(t, legs, "test-2-of-2.outcome", "failure\n")
+	writeFile(t, filepath.Join(prev, "v1"), shardplan.TestPackagesTable, "c\t5\t1\t5.00\n")
+	sp := writeFile(t, dir, "sp.tsv", "s\t2\n")
+	pk := writeFile(t, dir, "root-packages.txt", "m/a\nm/b\nm/c\nm/s\n")
+	want, wantR := shardplan.WeightsMerge(shardplan.WeightsConfig{
+		Mod:      "m",
+		Splits:   shardplan.Table{Path: sp, Text: "s\t2\n"},
+		Rsplits:  shardplan.Table{Path: filepath.Join(dir, "none.tsv")},
+		Packages: shardplan.Table{Path: pk, Text: "m/a\nm/b\nm/c\nm/s\n"},
+		Prev:     map[string]string{shardplan.TestPackagesTable: "c\t5\t1\t5.00\n"},
+		Legs:     []shardplan.WeightsLeg{{Name: "test-1-of-2", Outcome: "success", Rows: rows}, {Name: "test-2-of-2", Outcome: "failure", Rows: "m/b\t\tpass\t99\n"}},
+	})
+	out := filepath.Join(dir, "out")
+	stdout, errs, code := runVerb(t, "", "weights-merge", "-mod", "m", "-splits", sp, "-rsplits", filepath.Join(dir, "none.tsv"), "-packages", pk, "-prev", prev, "-legs", legs, "-out", out)
+	if code != 0 || wantR.Code != 0 || stdout != "" || errs != wantR.Stderr {
+		t.Fatalf("weights-merge: exit %d, stdout %q, stderr %q; want exit 0 and %q", code, stdout, errs, wantR.Stderr)
+	}
+	for _, name := range shardplan.WeightsTables {
+		got, err := os.ReadFile(filepath.Join(out, "v1", name))
+		if err != nil || string(got) != want[name] {
+			t.Errorf("%s: %q (%v), want %q", name, got, err, want[name])
+		}
+	}
+	// The failed leg test-2-of-2 leaves the split package s unmeasured in this run (review r2), so s gets no test row.
+	if !strings.Contains(want[shardplan.TestPackagesTable], "\nc\t5\t2\t5.00\n") || strings.Contains(want[shardplan.TestTestsTable], "\ns\tTestX") {
+		t.Errorf("the port's tables lost the previous row or measured the split package of a run with a dropped leg: %q", want)
+	}
+	writeFile(t, legs, "test-1-of-2.outcome", "cancelled\n")
+	empty := filepath.Join(dir, "empty")
+	if _, errs, code := runVerb(t, "", "weights-merge", "-mod", "m", "-packages", pk, "-legs", legs, "-out", empty); code != 2 || !strings.Contains(errs, "no leg passed") {
+		t.Errorf("no passed leg: exit %d, stderr %q; want exit 2", code, errs)
+	}
+	if _, err := os.Stat(empty); !os.IsNotExist(err) {
+		t.Errorf("no passed leg wrote %s (%v)", empty, err)
+	}
+	for _, args := range [][]string{
+		{"weights-merge", "-packages", pk, "-legs", legs, "-out", empty},
+		{"weights-merge", "-mod", "m", "-packages", pk, "-out", empty},
+		{"weights-merge", "-mod", "m", "-packages", pk, "-legs", filepath.Join(dir, "no-such"), "-out", empty},
+		{"weights-merge", "-mod", "m", "-legs", legs, "-out", empty},
+	} {
+		if _, errs, code := runVerb(t, "", args...); code != 2 || errs == "" {
+			t.Errorf("%q: exit %d, stderr %q; want exit 2 and a message", args, code, errs)
+		}
+	}
+}
+
 func TestAWrongCallExitsTwo(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

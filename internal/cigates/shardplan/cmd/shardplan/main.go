@@ -6,6 +6,7 @@
 //	shardplan providersync [flags] < test names    ci/go_providersync_race_shard.awk
 //	shardplan missing-rows -mod M -weights F < packages
 //	shardplan unweighted-slow [flags] JSON         ci/go_race_unweighted_slow.awk
+//	shardplan weights-merge [flags]                the shard-weights artifact of a push to main (CHAOS-15209)
 //
 // A table flag names a file; a missing file reads as empty, as awk's getline reads it. The program imports the standard
 // library and shardplan only (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
@@ -17,6 +18,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
 )
@@ -25,7 +28,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow [flags]"
+const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge [flags]"
 
 // readTable is the table a flag names: its text, or empty when the file cannot be read.
 func readTable(path string) shardplan.Table {
@@ -67,6 +70,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runMissingRows(fs, args[1:], stdin, stdout, stderr)
 	case "unweighted-slow":
 		return runUnweightedSlow(fs, args[1:], stdout, stderr)
+	case "weights-merge":
+		return runWeightsMerge(fs, args[1:], stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "shardplan: unknown verb %q\n%s\n", verb, usage)
 	return 2
@@ -187,6 +192,70 @@ func runUnweightedSlow(fs *flag.FlagSet, args []string, stdout, stderr io.Writer
 		if err := appendFile(*summary, text); err != nil {
 			fmt.Fprintln(stderr, "shardplan unweighted-slow:", err)
 			return 2
+		}
+	}
+	return emit(r, stdout, stderr)
+}
+
+// runWeightsMerge (CHAOS-15209) reads the legs' <leg>.tsv and <leg>.outcome files of -legs and the v1/ tables of -prev (a
+// missing directory or table reads as empty) and writes the shard-weights tables under v1/ of -out.
+func runWeightsMerge(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
+	var c shardplan.WeightsConfig
+	fs.StringVar(&c.Mod, "mod", "", "the root module path")
+	splits := fs.String("splits", "", "the test split table (ci/go_test_splits.tsv)")
+	rsplits := fs.String("rsplits", "", "the race split table (ci/go_race_splits.tsv)")
+	packages := fs.String("packages", "", "the root module's package list (go list ./... at the root)")
+	prev := fs.String("prev", "", "the previous shard-weights artifact directory")
+	legs := fs.String("legs", "", "the directory of the legs' timings")
+	out := fs.String("out", "", "the directory the tables are written to")
+	if !parse(fs, args, stderr) {
+		return 2
+	}
+	if c.Mod == "" || *packages == "" || *legs == "" || *out == "" {
+		fmt.Fprintln(stderr, "shardplan weights-merge: -mod, -packages, -legs and -out are required")
+		return 2
+	}
+	c.Splits = readTable(*splits)
+	c.Rsplits = readTable(*rsplits)
+	c.Packages = readTable(*packages)
+	c.Prev = map[string]string{}
+	if *prev != "" {
+		for _, name := range shardplan.WeightsTables {
+			if b, err := os.ReadFile(filepath.Join(*prev, "v1", name)); err == nil {
+				c.Prev[name] = string(b)
+			}
+		}
+	}
+	entries, err := os.ReadDir(*legs)
+	if err != nil {
+		fmt.Fprintln(stderr, "shardplan weights-merge:", err)
+		return 2
+	}
+	for _, e := range entries {
+		leg, ok := strings.CutSuffix(e.Name(), ".tsv")
+		if !ok || e.IsDir() {
+			continue
+		}
+		rows, err := os.ReadFile(filepath.Join(*legs, e.Name()))
+		if err != nil {
+			fmt.Fprintln(stderr, "shardplan weights-merge:", err)
+			return 2
+		}
+		outcome, _ := os.ReadFile(filepath.Join(*legs, leg+".outcome"))
+		c.Legs = append(c.Legs, shardplan.WeightsLeg{Name: leg, Outcome: strings.TrimSpace(string(outcome)), Rows: string(rows)})
+	}
+	tables, r := shardplan.WeightsMerge(c)
+	if r.Code == 0 {
+		dir := filepath.Join(*out, "v1")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fmt.Fprintln(stderr, "shardplan weights-merge:", err)
+			return 2
+		}
+		for _, name := range shardplan.WeightsTables {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(tables[name]), 0o644); err != nil {
+				fmt.Fprintln(stderr, "shardplan weights-merge:", err)
+				return 2
+			}
 		}
 	}
 	return emit(r, stdout, stderr)

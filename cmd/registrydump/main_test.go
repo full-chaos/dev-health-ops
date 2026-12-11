@@ -522,3 +522,62 @@ func TestTheRealPackageDumpsTheSameBytesWithFileAndDir(t *testing.T) {
 		t.Fatalf("-file %s/query_route.go and -dir %s differ: %d and %d bytes", dir, dir, len(fileOut), len(dirOut))
 	}
 }
+
+const rebindFixtureHead = `package server
+
+const registeredFooDocument = "query Foo { foo }"
+
+var routeDocumentRegistrations = []documentRegistration{{Operation: "Foo", Current: registeredFooDocument}}
+
+var documentRegistrationTables = [][]documentRegistration{routeDocumentRegistrations}
+`
+
+func enumerateRefusesExactly(t *testing.T, dir, want string) {
+	t.Helper()
+	docs, err := enumerate(dir)
+	if err == nil {
+		t.Fatalf("enumerate succeeded (%d docs), want the error %q", len(docs), want)
+	}
+	if err.Error() != want {
+		t.Fatalf("error:\n  got:  %s\n  want: %s", err, want)
+	}
+}
+
+// newQueryHandlerWithEdge binds digestByOperation once, to its copy of registeredDigestByOperation. A second binding
+// would serve a map no table lists, so it is refused, as the base refused a second assignment.
+func TestEnumerate_RebindOfDigestByOperationRefused(t *testing.T) {
+	dir := writeFixture(t, rebindFixtureHead+`
+func newQueryHandlerWithEdge() {
+	digestByOperation := maps.Clone(registeredDigestByOperation)
+	digestByOperation = withExtra(digestByOperation)
+	_ = digestByOperation
+}
+`)
+	path := filepath.Join(dir, "query_route.go")
+	enumerateRefusesExactly(t, dir, path+":11: found MORE THAN ONE assignment to an identifier named digestByOperation (the first is at "+
+		path+":10) -- this tool requires exactly one, the copy of registeredDigestByOperation the routes serve; a second binding would serve a map this tool can never list. Rename the other one, or put the operation in a table row instead")
+}
+
+func TestEnumerate_RebindOfLegacyDigestsByOperationRefused(t *testing.T) {
+	dir := writeFixture(t, rebindFixtureHead+`
+func init() {
+	legacyDigestsByOperation = withExtraLegacy(legacyDigestsByOperation)
+}
+`)
+	enumerateRefusesExactly(t, dir, filepath.Join(dir, "query_route.go")+":10: writes legacyDigestsByOperation after its declaration -- query-api serves only the registration table rows and this tool reads only those; a later write would serve a document this tool can never list. Put the operation in a table row instead")
+}
+
+// A missing or bad -dir is flag misuse just as a missing -file is: exit 2, nothing on stdout.
+func TestABadDirOrFileExitsTwo(t *testing.T) {
+	dir := twoFilePackage(t)
+	for name, args := range map[string][]string{
+		"a missing -dir":  {"-dir", filepath.Join(dir, "nope")},
+		"a file as -dir":  {"-dir", filepath.Join(dir, "query_route.go")},
+		"a missing -file": {"-file", filepath.Join(dir, "nope", "query_route.go")},
+		"a missing file":  {"-file", filepath.Join(dir, "nope.go")},
+	} {
+		if code, out, stderr := runDump(t, args...); code != 2 || len(out) != 0 {
+			t.Errorf("%s: exit %d with %d bytes of output (%s), want exit 2 and no output", name, code, len(out), stderr)
+		}
+	}
+}

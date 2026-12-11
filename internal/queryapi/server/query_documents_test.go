@@ -1,8 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -125,5 +130,63 @@ func TestTheProductionDocumentRegistryBuilds(t *testing.T) {
 	handler, _, _, _, handlerErr := newQueryHandler(nopQueryClient{}, pgPool, "sha256:test-schema-digest", withIssuer)
 	if handlerErr == nil || handler != nil || handlerErr.Error() != "query-api: registered documents: "+want {
 		t.Fatalf("newQueryHandler over a broken registry: handler set %v, error %v; want no handler and %q", handler != nil, handlerErr, "query-api: registered documents: "+want)
+	}
+}
+
+// registrydump reads the registration tables from source; buildDocumentRegistry builds the served maps at run time.
+// Per operation, the current digest and the legacy digests in order must be the same on both sides.
+func TestDocumentRegistryIsWhatRegistrydumpLists(t *testing.T) {
+	command := exec.Command("go", "run", "./cmd/registrydump", "-dir", "internal/queryapi/server")
+	command.Dir = filepath.Join("..", "..", "..")
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	out, err := command.Output()
+	if err != nil {
+		t.Fatalf("registrydump: %v\n%s", err, stderr.String())
+	}
+	var dumped []struct {
+		Operation string `json:"operation"`
+		Digest    string `json:"digest"`
+		Legacy    bool   `json:"legacy"`
+	}
+	if err := json.Unmarshal(out, &dumped); err != nil {
+		t.Fatalf("parse the registrydump output: %v", err)
+	}
+	current := map[string]string{}
+	legacy := map[string][]string{}
+	for _, document := range dumped {
+		if document.Legacy {
+			legacy[document.Operation] = append(legacy[document.Operation], document.Digest)
+			continue
+		}
+		if _, dup := current[document.Operation]; dup {
+			t.Fatalf("registrydump lists two current texts for %q", document.Operation)
+		}
+		current[document.Operation] = document.Digest
+	}
+	if len(current) == 0 {
+		t.Fatal("registrydump listed no operation")
+	}
+
+	operations := map[string]bool{}
+	for operation := range current {
+		operations[operation] = true
+	}
+	for operation := range registeredDigestByOperation {
+		operations[operation] = true
+	}
+	for operation := range legacy {
+		operations[operation] = true
+	}
+	for operation := range legacyDigestsByOperation {
+		operations[operation] = true
+	}
+	for _, operation := range slices.Sorted(maps.Keys(operations)) {
+		if current[operation] != registeredDigestByOperation[operation] {
+			t.Errorf("%q: registrydump lists the current digest %q, query-api serves %q", operation, current[operation], registeredDigestByOperation[operation])
+		}
+		if !slices.Equal(legacy[operation], legacyDigestsByOperation[operation]) {
+			t.Errorf("%q: registrydump lists the legacy digests %v, query-api accepts %v", operation, legacy[operation], legacyDigestsByOperation[operation])
+		}
 	}
 }

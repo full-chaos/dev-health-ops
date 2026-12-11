@@ -259,3 +259,16 @@ func TestUTF8DecodeMessageMatchesPython(t *testing.T) {
 }
 
 // A character reference of more than 4300 digits raises ValueError in Python's html.unescape, uncaught by the audit.
+
+// Script and style bodies are raw text: a tag-like string inside them is not an element of the page.
+func TestAuditHTMLRawTextHoldsNoElements(t *testing.T) {
+	page := "<html lang=en><head><title>T</title><style>a:after{content:\"<img>\"}</style></head><body><a class=md-skip href=#x>skip</a>" +
+		"<main><article class=md-content__inner><h1>H</h1><script>var s = '<img><a href=x></a>';</script></article></main></body></html>"
+	if got, err := dcAuditHTMLText(page, "x.html"); err != nil || len(got) != 0 {
+		t.Errorf("findings %q, %v; want none", got, err)
+	}
+	broken := strings.Replace(page, "var s = '<img><a href=x></a>';", "</script><img>", 1)
+	if got, _ := dcAuditHTMLText(broken, "x.html"); len(got) != 1 || !strings.Contains(got[0], "missing an alt") {
+		t.Errorf("a real <img> without alt: findings %q", got)
+	}
+}

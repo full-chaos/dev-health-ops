@@ -1,7 +1,7 @@
 # Every file under internal/cigates/docstools/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
 # python-recorded set: 105f4e13f2e582818e1a349888f32443b321a87674ccb9201760b1ae754f9174 (746 files)
 # header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-5b9d56653a5ef169ca7528c04d1aa8deda2bdbb83685e591abbea9916cd448a8	hand-written	README.md
+5f1db314e1cc2b9fc63d12231ee09095916f39d6e142a436c80ae4dac2f6eb0b	hand-written	README.md
 773e9bc70b1f74bbc30ec438cdbc73ba1f688b9e2ee643df76a5eda0804109ce	python-recorded	helpers/canonurl.jsonl
 eb54fc299d34b9c73f06f1aad352ff1d5ccd2975258039bda3bc7c34510ad1fe	python-recorded	helpers/frontmatter.jsonl
 63d9592b29908345ca774d94c71f9c09b6a72962c7fa72b9203803208dbeabb6	python-recorded	helpers/jsonloads.jsonl

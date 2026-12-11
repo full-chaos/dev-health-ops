@@ -193,7 +193,7 @@ func dcPubResolveRelative(page, href, docsDir string) (bool, error) {
 			return false, err
 		}
 		candidates = append(candidates, md, dcJoin(target, "index.md"))
-	case dcLower(suffix) == ".html" || dcLower(suffix) == ".htm":
+	case strings.ToLower(suffix) == ".html" || strings.ToLower(suffix) == ".htm":
 		md, err := dcPubWithSuffixMD(target)
 		if err != nil {
 			return false, err

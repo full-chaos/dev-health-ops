@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -17,29 +16,6 @@ import (
 // checks of the built docs HTML. Python 3.14.7 is the contract (D6129); the stricter places are in testdata/README.md.
 
 func init() { register("check-docs-accessibility", dcA11yVerb) }
-
-//go:embed pytables/decimal.tsv
-var dcDecimalTSV string
-
-var dcDecimalTable = dcLoadTable(dcDecimalTSV)
-
-// The decimal digits Unicode 16 added (80 code points). Python 3.14.7 reads them in int(); Python 3.13 (Unicode 15.1),
-// which Cloudflare Workers Builds ran the former script on, refuses them. Go refuses (STRICTER than 3.14.7).
-//
-//go:embed pytables/decimal_unicode16.txt
-var dcDecimalUnicode16 string
-
-var dcDecimalUnicode16Set = func() map[rune]bool {
-	set := map[rune]bool{}
-	for _, h := range strings.Fields(dcDecimalUnicode16) {
-		n, err := strconv.ParseInt(h, 16, 32)
-		if err != nil {
-			panic("docstools: bad pytables/decimal_unicode16.txt row " + h)
-		}
-		set[rune(n)] = true
-	}
-	return set
-}()
 
 var dcGenericLinkText = map[string]bool{"click here": true, "here": true, "learn more": true, "more": true, "read more": true}
 
@@ -155,14 +131,7 @@ func dcPyIntPositive(text string) (positive, ok bool) {
 		case a1IsPySpace(r):
 			ascii.WriteByte(' ')
 		default:
-			if dcDecimalUnicode16Set[r] {
-				return false, false
-			}
-			if d, found := dcDecimalTable[r]; found {
-				ascii.WriteString(d)
-			} else {
-				return false, false
-			}
+			return false, false
 		}
 	}
 	s := strings.Trim(ascii.String(), " \t\n\r\f\v")
@@ -261,7 +230,7 @@ func (a *dcA11yAudit) starttag(tag string, list []dcHTMLAttr) {
 		a.inH1 = true
 		a.h1Parts = nil
 	case a.contentDepth > 0 && tag == "img":
-		decorative := get("role", "") == "presentation" && present["role"] || dcLower(get("aria-hidden", "")) == "true"
+		decorative := get("role", "") == "presentation" && present["role"] || strings.ToLower(get("aria-hidden", "")) == "true"
 		if !present["alt"] {
 			a.errors = append(a.errors, "content image is missing an alt attribute")
 		} else if a1Strip(attrs["alt"]) == "" && !decorative {
@@ -272,7 +241,7 @@ func (a *dcA11yAudit) starttag(tag string, list []dcHTMLAttr) {
 	case tag == "button":
 		a.buttonStack = append(a.buttonStack, &dcA11yButton{audit: a.contentDepth > 0, aria: get("aria-label", ""), title: get("title", "")})
 	case a.contentDepth > 0 && tag == "input":
-		switch dcLower(get("type", "text")) {
+		switch strings.ToLower(get("type", "text")) {
 		case "hidden", "submit", "button", "reset":
 		default:
 			name := get("aria-label", "")
@@ -332,7 +301,7 @@ func (a *dcA11yAudit) endtag(tag string) {
 				}
 				a.errors = append(a.errors, "link has no accessible name: "+href)
 			}
-			if dcGenericLinkText[dcLower(text)] {
+			if dcGenericLinkText[strings.ToLower(text)] {
 				a.errors = append(a.errors, "generic link text is not descriptive: "+a1Repr(text))
 			}
 		}

@@ -281,9 +281,9 @@ func puHostname(netloc string) (string, bool) {
 	}
 	h, zone, has := strings.Cut(host, "%")
 	if has {
-		return puLower(h) + "%" + zone, true
+		return strings.ToLower(h) + "%" + zone, true
 	}
-	return puLower(h), true
+	return strings.ToLower(h), true
 }
 
 // puPort is SplitResult.port: set=false for None, err for the ValueError of a port that is not 0-65535 in ASCII digits.
@@ -369,50 +369,6 @@ func puDecodeReplace(b []byte) string {
 		i = j
 	}
 	return out.String()
-}
-
-// puLower is str.lower(): the full lower-case mapping, so U+0130 becomes "i" + U+0307 and a capital sigma at the end
-// of a word becomes the final sigma U+03C2.
-func puLower(s string) string {
-	rs := []rune(s)
-	var out strings.Builder
-	for i, r := range rs {
-		switch {
-		case r == 0x130:
-			out.WriteString("i̇")
-		case r == 0x3A3 && puFinalSigma(rs, i):
-			out.WriteRune(0x3C2)
-		default:
-			out.WriteRune(unicode.ToLower(r))
-		}
-	}
-	return out.String()
-}
-
-func puCased(r rune) bool {
-	return unicode.IsUpper(r) || unicode.IsLower(r) || unicode.IsTitle(r) ||
-		unicode.Is(unicode.Other_Lowercase, r) || unicode.Is(unicode.Other_Uppercase, r)
-}
-
-func puCaseIgnorable(r rune) bool {
-	switch r {
-	case '\'', '.', ':', 0xB7, 0x387, 0x55F, 0x5F4, 0x2018, 0x2019, 0x2024, 0x2027, 0xFE13, 0xFE52, 0xFE55, 0xFF07, 0xFF0E, 0xFF1A:
-		return true
-	}
-	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk)
-}
-
-func puFinalSigma(rs []rune, i int) bool {
-	j := i - 1
-	for j >= 0 && puCaseIgnorable(rs[j]) {
-		j--
-	}
-	if j < 0 || !puCased(rs[j]) {
-		return false
-	}
-	for j = i + 1; j < len(rs) && puCaseIgnorable(rs[j]); j++ {
-	}
-	return j == len(rs) || !puCased(rs[j])
 }
 
 // puRealpath is os.path.realpath(p) (strict=False), what Path.resolve() returns: symbolic links resolved component by

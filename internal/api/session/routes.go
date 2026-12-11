@@ -18,9 +18,9 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
 	"github.com/full-chaos/dev-health-ops/internal/api/ratelimit"
 	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 )
 
 func optionalPtr(value *string) pyjson.Value {
@@ -111,7 +111,7 @@ func optionalTime(value *time.Time) pyjson.Value {
 	if value == nil {
 		return nil
 	}
-	return pytime.Pydantic(pytime.UTC(*value))
+	return wiretime.UTCZ(*value)
 }
 
 // switchOrg is POST /api/v1/auth/switch-org.

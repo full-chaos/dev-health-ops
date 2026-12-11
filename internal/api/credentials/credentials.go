@@ -24,7 +24,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/egressguard"
 	"github.com/full-chaos/dev-health-ops/internal/httpguard"
@@ -171,8 +171,8 @@ func (c credential) responseJSON() *pyjson.Object {
 	} else {
 		out.Set("last_test_error", nil)
 	}
-	out.Set("created_at", pytime.Pydantic(pytime.UTC(c.CreatedAt)))
-	out.Set("updated_at", pytime.Pydantic(pytime.UTC(c.UpdatedAt)))
+	out.Set("created_at", wiretime.UTCZ(c.CreatedAt))
+	out.Set("updated_at", wiretime.UTCZ(c.UpdatedAt))
 	return out
 }
 
@@ -180,7 +180,7 @@ func timeOrNil(at *time.Time) pyjson.Value {
 	if at == nil {
 		return nil
 	}
-	return pytime.Pydantic(pytime.UTC(*at))
+	return wiretime.UTCZ(*at)
 }
 
 // list is GET /credentials: a truthy `provider` lists that provider's rows

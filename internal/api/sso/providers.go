@@ -13,8 +13,8 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
 	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 )
 
 // providerRow is one sso_providers row as _provider_to_response reads it.
@@ -82,7 +82,7 @@ func optionalTime(at *time.Time) pyjson.Value {
 	if at == nil {
 		return nil
 	}
-	return pytime.Pydantic(pytime.UTC(*at))
+	return wiretime.UTCZ(*at)
 }
 
 // errShape is _string_dict / _string_list's TypeError on a stored value of
@@ -169,8 +169,8 @@ func renderProvider(p *providerRow, raw json.RawMessage) (*pyjson.Object, error)
 		out.Set("last_error", nil)
 	}
 	out.Set("last_error_at", optionalTime(p.LastErrorAt))
-	out.Set("created_at", pytime.Pydantic(pytime.UTC(p.CreatedAt)))
-	out.Set("updated_at", pytime.Pydantic(pytime.UTC(p.UpdatedAt)))
+	out.Set("created_at", wiretime.UTCZ(p.CreatedAt))
+	out.Set("updated_at", wiretime.UTCZ(p.UpdatedAt))
 	return out, nil
 }
 

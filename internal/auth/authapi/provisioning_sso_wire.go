@@ -10,14 +10,14 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/auth/ssoprovider"
 )
 
 // The SSO provider answers are byte-equal to what go-api's providerResponse renders: the times in pydantic's form, the config as
 // stored (key order kept) and a created config stored in the legacy model's field order. go-api passes the config on as it is.
 
-func pydanticTime(t time.Time) string { return pytime.Pydantic(pytime.UTC(t)) }
+func pydanticTime(t time.Time) string { return wiretime.UTCZ(t) }
 
 func ssoAnswer(p ssoprovider.Provider) ssoProviderAnswer {
 	return ssoProviderAnswer{ID: p.ID, OrgID: p.OrgID, Name: p.Name, Protocol: p.Protocol, Status: p.Status, IsDefault: p.IsDefault,

@@ -20,6 +20,9 @@ const clientDir = "internal/providersync/"
 // through a client's Doer without HTTPClient.Do. The census lists every such
 // place in the providersync sources; a new one fails until it is listed with
 // the reason its requests reach the unit's ledger (or why it is not a unit).
+// A field counts embedded or named; a type alias or defined type of HTTPClient
+// counts as a site of its own, so a new name for the client cannot hide its uses.
+// An alias declared outside internal/providersync is outside this rule.
 var clientRule = astcensus.Rule{
 	Dirs:     []string{"internal/providersync"},
 	Skip:     func(rel string) bool { return strings.Contains(strings.TrimPrefix(rel, clientDir), "/") },
@@ -49,14 +52,21 @@ func matchClientSite(_ *ast.File, stack []ast.Node) []string {
 	case *ast.TypeSpec:
 		structType, ok := x.Type.(*ast.StructType)
 		if !ok {
+			if isHTTPClientType(x.Type) {
+				return []string{"alias " + x.Name.Name}
+			}
 			return nil
 		}
 		var kinds []string
 		for _, field := range structType.Fields.List {
-			if isHTTPClientType(field.Type) {
-				for _, name := range field.Names {
-					kinds = append(kinds, "field "+x.Name.Name+"."+name.Name)
-				}
+			if !isHTTPClientType(field.Type) {
+				continue
+			}
+			if len(field.Names) == 0 {
+				kinds = append(kinds, "field "+x.Name.Name+".HTTPClient")
+			}
+			for _, name := range field.Names {
+				kinds = append(kinds, "field "+x.Name.Name+"."+name.Name)
 			}
 		}
 		return kinds

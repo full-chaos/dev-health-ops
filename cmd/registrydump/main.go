@@ -32,11 +32,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"regexp"
 	"sort"
@@ -78,9 +80,20 @@ type registeredDocument struct {
 var documentConstPattern = regexp.MustCompile(`^registered.*Document$`)
 
 func main() {
-	filePath := flag.String("file", "", "path to internal/queryapi/server/query_route.go (required unless -schema-digest)")
-	schemaDigest := flag.Bool("schema-digest", false, "print the canonical schema-digest value and exit (does not need -file)")
-	flag.Parse()
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("registrydump", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	filePath := flags.String("file", "", "path to internal/queryapi/server/query_route.go (required unless -schema-digest)")
+	schemaDigest := flags.Bool("schema-digest", false, "print the canonical schema-digest value and exit (does not need -file)")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
 
 	// CHAOS-4696 PR2: -schema-digest is the ONE producer of the schema
 	// digest used to key proof receipts (go_api_proof_run/go_api_candidate_build)
@@ -95,27 +108,28 @@ func main() {
 	// never disagree with what a query-api binary built from the same
 	// checkout actually uses.
 	if *schemaDigest {
-		fmt.Println(digest.Schema(schemav1.SDL))
-		return
+		fmt.Fprintln(stdout, digest.Schema(schemav1.SDL))
+		return 0
 	}
 
 	if *filePath == "" {
-		fmt.Fprintln(os.Stderr, "registrydump: -file is required (or pass -schema-digest)")
-		os.Exit(2)
+		fmt.Fprintln(stderr, "registrydump: -file is required (or pass -schema-digest)")
+		return 2
 	}
 
 	docs, err := enumerate(*filePath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "registrydump: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "registrydump: %v\n", err)
+		return 1
 	}
 
-	enc := json.NewEncoder(os.Stdout)
+	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(docs); err != nil {
-		fmt.Fprintf(os.Stderr, "registrydump: encode: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "registrydump: encode: %v\n", err)
+		return 1
 	}
+	return 0
 }
 
 func enumerate(filePath string) ([]registeredDocument, error) {

@@ -5,25 +5,20 @@ import (
 	"testing"
 )
 
-// CHAOS-8000: a legacy text is a registered*Document const named in legacyDigestsByOperation and nowhere in
-// digestByOperation; registrydump lists it after its operation's current text, marked legacy.
-const legacyHappySrc = `package main
+// CHAOS-8000: a legacy text is a registered*Document const named in a row's Legacy list; registrydump lists it after
+// its operation's current text, marked legacy, in the order of the list.
+const legacyHappySrc = `package server
 
 const registeredFooDocument = "query Foo { foo new }"
 const registeredFooV1Document = "query Foo { foo }"
 const registeredBarDocument = "query Bar { bar }"
 
-var legacyDigestsByOperation = map[string][]string{
-	"Foo": {digestHex(registeredFooV1Document)},
+var routeDocumentRegistrations = []documentRegistration{
+	{Operation: "Foo", Current: registeredFooDocument, Legacy: []string{registeredFooV1Document}},
+	{Operation: "Bar", Current: registeredBarDocument},
 }
 
-func newQueryHandler() {
-	digestByOperation := map[string]string{
-		"Foo": digestHex(registeredFooDocument),
-		"Bar": digestHex(registeredBarDocument),
-	}
-	_ = digestByOperation
-}
+var documentRegistrationTables = [][]documentRegistration{routeDocumentRegistrations}
 `
 
 func TestEnumerate_LegacyTextIsListedAfterTheCurrentOneAndMarked(t *testing.T) {
@@ -49,20 +44,36 @@ func TestEnumerate_LegacyTextIsListedAfterTheCurrentOneAndMarked(t *testing.T) {
 	}
 }
 
-func TestEnumerate_EmptyLegacyMapOrNoLegacyVarIsFine(t *testing.T) {
-	for name, src := range map[string]string{
-		"empty": strings.Replace(legacyHappySrc, `"Foo": {digestHex(registeredFooV1Document)},`, "", 1),
-		"none":  strings.Replace(legacyHappySrc, "var legacyDigestsByOperation", "var somethingElse", 1),
-	} {
-		src = strings.Replace(src, `const registeredFooV1Document = "query Foo { foo }"`, "", 1)
-		docs, err := enumerate(writeFixture(t, src))
-		if err != nil {
-			t.Fatalf("%s: enumerate: %v", name, err)
-		}
-		for _, d := range docs {
-			if d.Legacy {
-				t.Errorf("%s: %+v is marked legacy with no legacy map", name, d)
-			}
+func TestEnumerate_LegacyOrderIsTheRowOrder(t *testing.T) {
+	src := strings.Replace(legacyHappySrc, "Legacy: []string{registeredFooV1Document}", "Legacy: []string{registeredFooV2Document, registeredFooV1Document}", 1)
+	src = strings.Replace(src, "const registeredBarDocument", "const registeredFooV2Document = \"query Foo { foo v2 }\"\nconst registeredBarDocument", 1)
+	docs, err := enumerate(writeFixture(t, src))
+	if err != nil {
+		t.Fatalf("enumerate: %v", err)
+	}
+	var got []string
+	for _, d := range docs {
+		got = append(got, d.ConstName)
+	}
+	want := "registeredBarDocument registeredFooDocument registeredFooV2Document registeredFooV1Document"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("order %v, want %s", got, want)
+	}
+}
+
+func TestEnumerate_NoLegacyFieldIsFine(t *testing.T) {
+	src := strings.Replace(legacyHappySrc, ", Legacy: []string{registeredFooV1Document}", "", 1)
+	src = strings.Replace(src, `const registeredFooV1Document = "query Foo { foo }"`, "", 1)
+	docs, err := enumerate(writeFixture(t, src))
+	if err != nil {
+		t.Fatalf("enumerate: %v", err)
+	}
+	if len(docs) != 2 {
+		t.Fatalf("got %d documents, want 2: %+v", len(docs), docs)
+	}
+	for _, d := range docs {
+		if d.Legacy {
+			t.Errorf("%+v is marked legacy with no Legacy field", d)
 		}
 	}
 }
@@ -72,17 +83,19 @@ func TestEnumerate_LegacyRefusals(t *testing.T) {
 		mutate func(string) string
 		want   string
 	}{
-		"legacy for an operation digestByOperation does not register": {
-			func(s string) string {
-				return strings.Replace(s, `"Foo": {digestHex(registeredFooV1Document)}`, `"Ghost": {digestHex(registeredFooV1Document)}`, 1)
-			},
-			"not in digestByOperation",
+		"a legacy list that is present but empty": {
+			func(s string) string { return strings.Replace(s, "[]string{registeredFooV1Document}", "[]string{}", 1) },
+			"Legacy is present but empty",
+		},
+		"an element that is not a bare const": {
+			func(s string) string { return strings.Replace(s, "[]string{registeredFooV1Document}", `[]string{"abc"}`, 1) },
+			"not a bare identifier",
 		},
 		"a const named both current and legacy": {
 			func(s string) string {
-				return strings.Replace(s, `"Foo": {digestHex(registeredFooV1Document)}`, `"Foo": {digestHex(registeredFooDocument)}`, 1)
+				return strings.Replace(s, "[]string{registeredFooV1Document}", "[]string{registeredFooDocument}", 1)
 			},
-			"not found among the unreferenced",
+			"already names",
 		},
 		"a legacy text with the same digest as another document": {
 			func(s string) string {
@@ -92,30 +105,27 @@ func TestEnumerate_LegacyRefusals(t *testing.T) {
 		},
 		"a legacy const that does not exist": {
 			func(s string) string {
-				return strings.Replace(s, "digestHex(registeredFooV1Document)", "digestHex(registeredNopeDocument)", 1)
+				return strings.Replace(s, "[]string{registeredFooV1Document}", "[]string{registeredNopeDocument}", 1)
 			},
-			"not found among the unreferenced",
+			"not found among registered",
 		},
-		"a legacy entry with no text": {
-			func(s string) string { return strings.Replace(s, `{digestHex(registeredFooV1Document)}`, `{}`, 1) },
-			"has no text",
-		},
-		"an element that is not digestHex(const)": {
-			func(s string) string { return strings.Replace(s, "digestHex(registeredFooV1Document)", `"abc"`, 1) },
-			"not a digestHex",
-		},
-		"the same operation twice": {
+		"one const in two rows": {
 			func(s string) string {
-				return strings.Replace(s, `"Foo": {digestHex(registeredFooV1Document)},`, `"Foo": {digestHex(registeredFooV1Document)},
-	"Foo": {digestHex(registeredFooV1Document)},`, 1)
+				return strings.Replace(s, "Current: registeredBarDocument}", "Current: registeredBarDocument, Legacy: []string{registeredFooV1Document}}", 1)
 			},
-			"twice",
+			"already names",
 		},
-		"a const left unreferenced by both maps": {
-			func(s string) string {
-				return strings.Replace(s, `"Foo": {digestHex(registeredFooV1Document)},`, "", 1)
-			},
-			"no digestByOperation entry",
+		"a const left unreferenced": {
+			func(s string) string { return strings.Replace(s, ", Legacy: []string{registeredFooV1Document}", "", 1) },
+			"no registration row names",
+		},
+		"an unknown field": {
+			func(s string) string { return strings.Replace(s, "Legacy: []string{", "Older: []string{", 1) },
+			"unknown field Older",
+		},
+		"a legacy list that is not a []string literal": {
+			func(s string) string { return strings.Replace(s, "[]string{registeredFooV1Document}", "fooLegacy()", 1) },
+			"Legacy is not a []string literal",
 		},
 	}
 	for name, c := range cases {

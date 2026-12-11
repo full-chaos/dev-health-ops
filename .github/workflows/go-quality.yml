@@ -90,7 +90,6 @@ jobs:
       race_policy: ${{ steps.legs.outputs.race_policy }}
       draft_skip: ${{ steps.legs.outputs.draft_skip }}
       cache_day: ${{ steps.cache-day.outputs.day }}
-      shard_weights: ${{ steps.shard-weights.outputs.table }}
       shard_weights_sha256: ${{ steps.shard-weights.outputs.sha256 }}
       shard_weights_receipt: ${{ steps.shard-weights.outputs.receipt }}
     steps:
@@ -240,9 +239,10 @@ jobs:
           printf 'verdict=%s\n' "$(head -n 1 "${out}" | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
           { echo 'selection<<GO_QUALITY_PLAN_EOF'; cat "${out}"; echo 'GO_QUALITY_PLAN_EOF'; } >> "${GITHUB_OUTPUT}"
       # CHAOS-15209 S3b: one fetch per run of the shard-weights artifact of the nearest main push (ci/shard_weights_fetch.sh through
-      # ci/shard_weights_handoff.sh pack). The three tables the planners read go to the test and race legs as the job outputs
-      # below, with a sha256 each leg checks (ci/check_go.sh shard_weights_init). A miss, an error or a table over the size cap
-      # writes empty outputs and a ::warning::: the legs then plan from the committed tables. This step never fails the job.
+      # ci/shard_weights_handoff.sh pack). The three tables the planners read are packed into one bundle file and uploaded below as
+      # the run artifact shard-weights-handoff; the job outputs carry only its sha256 and the fetch receipt, and each test and race
+      # leg checks the digest of what it downloaded (ci/check_go.sh shard_weights_init). A miss or an error writes empty outputs, no
+      # bundle and a ::warning::: the legs then plan from the committed tables. This step never fails the job.
       # The token is the job's own (contents: read, actions: read); no secret is added.
       - name: Fetch the shard weights of the nearest main push for the legs
         id: shard-weights
@@ -256,10 +256,22 @@ jobs:
           set -uo pipefail
           if ! mb="$(bash ci/pr_effective_base.sh)"; then
             echo "::warning title=NO SHARD WEIGHTS HANDED TO THE LEGS::no planning base; the legs plan from the committed tables"
-            printf 'table=\nsha256=\nreceipt=\n' >> "${GITHUB_OUTPUT}"
+            printf 'sha256=\nreceipt=\n' >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          bash ci/shard_weights_handoff.sh pack "${mb}"
+          bash ci/shard_weights_handoff.sh pack "${mb}" "${RUNNER_TEMP}/shard-weights-handoff"
+      # The bundle lives for this run only (retention 1 day). Nothing to upload on a miss; a failed upload leaves the legs on the
+      # committed tables and never fails the job.
+      - name: Upload the shard weights bundle for the legs
+        id: shard-weights-upload
+        if: steps.shard-weights.outputs.sha256 != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: shard-weights-handoff
+          path: ${{ runner.temp }}/shard-weights-handoff
+          retention-days: 1
+          if-no-files-found: ignore
       - name: Save the Go module and build caches (main pushes and the merge queue only)
         if: (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && runner.environment == 'github-hosted' && steps.go-cache.outcome == 'success' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -578,6 +590,18 @@ jobs:
         if: steps.relevance.outputs.relevant == 'true'
         run: bash ci/check_go.sh integration-prepull
 
+      # CHAOS-15209 S3b: the bundle of shard weights the plan job uploaded (same run, no API budget beyond this download). Test and
+      # race legs that run, and only when the plan job found an artifact. A failed download is not a failed leg: the leg then plans
+      # from the committed tables with a warning (ci/check_go.sh shard_weights_init).
+      - name: Download the shard weights the plan job fetched
+        id: shard-weights-download
+        if: steps.relevance.outputs.relevant == 'true' && needs.go-quality-plan.outputs.shard_weights_sha256 != '' && (startsWith(matrix.name, 'test-') || startsWith(matrix.name, 'race-'))
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: shard-weights-handoff
+          path: ${{ runner.temp }}/shard-weights-handoff
+
       - name: Run Go quality leg
         id: leg
         if: steps.relevance.outputs.relevant == 'true'
@@ -593,8 +617,8 @@ jobs:
           # that added it ran the same path on pull requests (all 13 test legs green). To turn coverage off, empty this one line.
           GO_TEST_COVER_DIR: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(matrix.name, 'test-') && format('{0}/go-cover', runner.temp) || '' }}
           # CHAOS-15209 S3b: the shard weights the plan job fetched (ci/check_go.sh shard_weights_init: digest check, then the effective
-          # tables). Test and race legs only; empty (a miss) leaves the committed tables in charge.
-          DEV_HEALTH_SHARD_WEIGHTS_B64: ${{ (startsWith(matrix.name, 'test-') || startsWith(matrix.name, 'race-')) && needs.go-quality-plan.outputs.shard_weights || '' }}
+          # tables). Test and race legs only; empty (a miss or a failed download) leaves the committed tables in charge.
+          DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR: ${{ steps.shard-weights-download.outcome == 'success' && format('{0}/shard-weights-handoff', runner.temp) || '' }}
           DEV_HEALTH_SHARD_WEIGHTS_SHA256: ${{ (startsWith(matrix.name, 'test-') || startsWith(matrix.name, 'race-')) && needs.go-quality-plan.outputs.shard_weights_sha256 || '' }}
           DEV_HEALTH_SHARD_WEIGHTS_RECEIPT: ${{ (startsWith(matrix.name, 'test-') || startsWith(matrix.name, 'race-')) && needs.go-quality-plan.outputs.shard_weights_receipt || '' }}
         # Each stage of the leg prints UTC start/done stamps (`==> stage ...`).

@@ -1,24 +1,26 @@
 #!/usr/bin/env bash
 # shard_weights_handoff.sh -- hand the shard-weights tables from the go-quality plan job to its legs (CHAOS-15209).
 #
-#   ci/shard_weights_handoff.sh pack BASE_SHA
+#   ci/shard_weights_handoff.sh pack BASE_SHA BUNDLE_DIR
 #   ci/shard_weights_handoff.sh unpack OUT_DIR
 #
 # pack (plan job; needs GH_TOKEN, GITHUB_REPOSITORY): fetches the shard-weights artifact of the nearest main push at or before
 # BASE_SHA (ci/shard_weights_fetch.sh; SHARD_WEIGHTS_FETCH names another program, tests only), bundles the three tables the
-# readers use (v1/test-packages.tsv, v1/test-tests.tsv, v1/race-tests.tsv) as one gzip, and appends three step outputs to
-# GITHUB_OUTPUT (stdout without it): table (base64, one line), sha256 (of the gzip bytes), receipt (the fetch line
-# `shard-weights <sha> <run>`). A miss, an error, a missing table or a table over 90000 base64 characters (the limit of one
-# environment value of a leg is 128 KiB) writes the three outputs empty, prints a ::warning:: and exits 0: the legs then plan
-# from the committed tables. pack never fails the job.
+# readers use (v1/test-packages.tsv, v1/test-tests.tsv, v1/race-tests.tsv) as one gzip file BUNDLE_DIR/shard-weights.gz (the plan
+# job uploads BUNDLE_DIR as the run artifact shard-weights-handoff), and appends two step outputs to GITHUB_OUTPUT (stdout
+# without it): sha256 (of the gzip bytes) and receipt (the fetch line `shard-weights <sha> <run>`). A ::notice:: names the bundle
+# size. A miss, an error or a missing table writes both outputs empty, writes no bundle, prints a ::warning:: and exits 0: the
+# legs then plan from the committed tables. pack never fails the job. There is no size cap: the bundle is a file, not a job output.
 #
-# unpack (leg; reads DEV_HEALTH_SHARD_WEIGHTS_B64, _SHA256 and _RECEIPT): decodes the table into OUT_DIR/v1/, after the sha256 of
-# the decoded bytes equals the digest, and prints `<receipt> <first 12 of the digest>`. A digest that differs, a table that does
-# not decode or a bundle that holds another file exits 1 and leaves no OUT_DIR: the leg fails (an infra fault, not a weight gate).
+# unpack (leg; reads DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR, _SHA256 and _RECEIPT): takes BUNDLE_DIR/shard-weights.gz, decodes it into
+# OUT_DIR/v1/ after the sha256 of the file equals the digest, and prints `<receipt> <first 12 of the digest>`. No bundle (the
+# download failed or the plan job found none) exits 3 and leaves no OUT_DIR: the caller plans from the committed tables. A digest
+# that differs, a bundle that does not unzip or one that holds another file exits 1 and leaves no OUT_DIR: the leg fails (an infra
+# fault, not a weight gate).
 set -euo pipefail
 
 tables=(test-packages.tsv test-tests.tsv race-tests.tsv)
-max_b64=90000
+bundle_name=shard-weights.gz
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -30,13 +32,13 @@ sha256_of() {
 
 pack_empty() {
   printf '::warning title=NO SHARD WEIGHTS HANDED TO THE LEGS::%s; the legs plan from the committed tables\n' "$1"
-  printf 'table=\nsha256=\nreceipt=\n' >>"${GITHUB_OUTPUT:-/dev/stdout}"
+  printf 'sha256=\nreceipt=\n' >>"${GITHUB_OUTPUT:-/dev/stdout}"
   exit 0
 }
 
 pack() {
-  [ "$#" -eq 1 ] && [ -n "$1" ] || { printf 'usage: shard_weights_handoff.sh pack BASE_SHA\n' >&2; exit 2; }
-  local base="$1" fetch work receipt rc=0 name digest b64
+  [ "$#" -eq 2 ] && [ -n "$1" ] && [ -n "$2" ] || { printf 'usage: shard_weights_handoff.sh pack BASE_SHA BUNDLE_DIR\n' >&2; exit 2; }
+  local base="$1" bundle_dir="$2" fetch work receipt rc=0 name digest size
   fetch="${SHARD_WEIGHTS_FETCH:-$(dirname -- "${BASH_SOURCE[0]}")/shard_weights_fetch.sh}"
   work="$(mktemp -d "${TMPDIR:-/tmp}/shard-weights-handoff.XXXXXX")" || pack_empty "no staging directory"
   # shellcheck disable=SC2064 # the directory is fixed now; the function ends before the trap fires
@@ -52,29 +54,31 @@ pack() {
     cat -- "${work}/art/v1/${name}" >>"${work}/bundle"
     if [ -n "$(tail -c 1 "${work}/art/v1/${name}")" ]; then printf '\n' >>"${work}/bundle"; fi
   done
-  gzip -9n -c "${work}/bundle" >"${work}/bundle.gz"
-  digest="$(sha256_of "${work}/bundle.gz")"
-  b64="$(base64 <"${work}/bundle.gz" | tr -d '\n')"
-  if [ "${#b64}" -gt "${max_b64}" ]; then
-    pack_empty "the tables are too large to hand over (${#b64} base64 characters, limit ${max_b64})"
-  fi
-  printf 'table=%s\nsha256=%s\nreceipt=%s\n' "${b64}" "${digest}" "${receipt}" >>"${GITHUB_OUTPUT:-/dev/stdout}"
+  mkdir -p "${bundle_dir}" || pack_empty "no bundle directory ${bundle_dir}"
+  gzip -9n -c "${work}/bundle" >"${bundle_dir}/${bundle_name}" || pack_empty "the bundle could not be written"
+  digest="$(sha256_of "${bundle_dir}/${bundle_name}")"
+  size="$(wc -c <"${bundle_dir}/${bundle_name}" | tr -d ' ')"
+  printf '::notice title=SHARD WEIGHTS BUNDLE::%s bytes (sha256 %s)\n' "${size}" "${digest:0:12}"
+  printf 'sha256=%s\nreceipt=%s\n' "${digest}" "${receipt}" >>"${GITHUB_OUTPUT:-/dev/stdout}"
 }
 
 unpack() {
   [ "$#" -eq 1 ] && [ -n "$1" ] || { printf 'usage: shard_weights_handoff.sh unpack OUT_DIR\n' >&2; exit 2; }
-  local out="$1" work digest line name="" file ok
+  local out="$1" work digest line name="" file ok bundle_dir bundle
   digest="${DEV_HEALTH_SHARD_WEIGHTS_SHA256:-}"
-  [ -n "${DEV_HEALTH_SHARD_WEIGHTS_B64:-}" ] && [ -n "${digest}" ] || { printf 'shard_weights_handoff: the table and its digest are both required\n' >&2; exit 1; }
+  bundle_dir="${DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR:-}"
+  [ -n "${bundle_dir}" ] || { printf 'shard_weights_handoff: DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR is not set\n' >&2; exit 1; }
+  bundle="${bundle_dir}/${bundle_name}"
+  [ -r "${bundle}" ] || { printf 'shard_weights_handoff: no bundle %s\n' "${bundle}" >&2; exit 3; }
+  [ -n "${digest}" ] || { printf 'shard_weights_handoff: the bundle needs its digest (DEV_HEALTH_SHARD_WEIGHTS_SHA256)\n' >&2; exit 1; }
   work="$(mktemp -d "${TMPDIR:-/tmp}/shard-weights-handoff.XXXXXX")" || { printf 'shard_weights_handoff: no staging directory\n' >&2; exit 1; }
   # shellcheck disable=SC2064 # the directory is fixed now; the function ends before the trap fires
   trap "rm -rf '${work}'" EXIT
-  printf '%s' "${DEV_HEALTH_SHARD_WEIGHTS_B64}" | base64 -d >"${work}/bundle.gz" 2>/dev/null || { printf 'shard_weights_handoff: the table does not decode (digest not checked)\n' >&2; exit 1; }
-  if [ "$(sha256_of "${work}/bundle.gz")" != "${digest}" ]; then
-    printf 'shard_weights_handoff: the digest of the decoded table differs from the plan job digest %s\n' "${digest}" >&2
+  if [ "$(sha256_of "${bundle}")" != "${digest}" ]; then
+    printf 'shard_weights_handoff: the digest of the bundle differs from the plan job digest %s\n' "${digest}" >&2
     exit 1
   fi
-  gzip -dc "${work}/bundle.gz" >"${work}/bundle" || { printf 'shard_weights_handoff: the table does not unzip\n' >&2; exit 1; }
+  gzip -dc "${bundle}" >"${work}/bundle" || { printf 'shard_weights_handoff: the table does not unzip\n' >&2; exit 1; }
   mkdir -p "${work}/v1"
   while IFS= read -r line || [ -n "${line}" ]; do
     case "${line}" in
@@ -102,5 +106,5 @@ unpack() {
 case "${1:-}" in
   pack) shift; pack "$@" ;;
   unpack) shift; unpack "$@" ;;
-  *) printf 'usage: shard_weights_handoff.sh pack BASE_SHA | unpack OUT_DIR\n' >&2; exit 2 ;;
+  *) printf 'usage: shard_weights_handoff.sh pack BASE_SHA BUNDLE_DIR | unpack OUT_DIR\n' >&2; exit 2 ;;
 esac

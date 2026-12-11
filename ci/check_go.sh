@@ -1302,7 +1302,7 @@ GO_TEST_SPLIT_WEIGHTS="${GO_TEST_SPLIT_WEIGHTS:-${ROOT}/ci/go_test_split_weights
 # (shardplan plan -tapart).
 GO_TEST_APART="${GO_TEST_APART:-${ROOT}/ci/go_test_apart.tsv}"
 # CHAOS-15209 S3b: shard_weights_init (below) reads the shard-weights artifact a main push wrote, when DEV_HEALTH_SHARD_WEIGHTS_DIR (the
-# unpacked artifact) or DEV_HEALTH_SHARD_WEIGHTS_B64 (the plan job's hand-off, ci/shard_weights_handoff.sh) is set, and points the three
+# unpacked artifact) or DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR (the plan job's hand-off bundle, ci/shard_weights_handoff.sh) is set, and points the three
 # weights tables above at its overlay on the committed rows. Then SHARD_WEIGHTS_READ is 1; a root-module package with no row anywhere weighs
 # TEST_DEFW (20, else 1); GO_TEST_LAX and GO_RACE_LAX name the artifact-origin split rows that a cut ignores when their test is gone; the
 # unweighted-slow guards warn ("unmeasured") instead of failing. With no artifact all four stay as they are here.
@@ -5690,15 +5690,26 @@ check_auth() {
   esac
 }
 
-# shard_weights_init (CHAOS-15209 S3b): see the settings after GO_TEST_APART. The plan job hands the artifact to a leg as
-# DEV_HEALTH_SHARD_WEIGHTS_B64 (+ _SHA256, _RECEIPT): a digest that differs fails the leg. An artifact that does not read
+# shard_weights_init (CHAOS-15209 S3b): see the settings after GO_TEST_APART. The plan job hands the artifact to a leg as a bundle
+# file in DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR (the run artifact shard-weights-handoff the leg downloaded) with the plan job's
+# DEV_HEALTH_SHARD_WEIGHTS_SHA256 and _RECEIPT: a digest that differs fails the leg; a bundle that is not there (the download
+# failed, or the plan job found no artifact) leaves the committed tables in charge with a warning. An artifact that does not read
 # (shardplan weights-effective exits 2) leaves every table and setting as it was: the committed tables plan the leg, with a warning.
 # A table a caller set by environment (GO_TEST_WEIGHTS and the others) is kept.
 shard_weights_init() {
   local dir="${DEV_HEALTH_SHARD_WEIGHTS_DIR:-}" eff rc=0
-  if [ -z "${dir}" ] && [ -n "${DEV_HEALTH_SHARD_WEIGHTS_B64:-}" ]; then
+  if [ -z "${dir}" ] && [ -n "${DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR:-}" ]; then
     dir="$(mktemp -d "${TMPDIR:-/tmp}/dev-health-shard-weights.XXXXXX")" || die "no temp directory for the shard weights"
-    bash "${ROOT}/ci/shard_weights_handoff.sh" unpack "${dir}" >&2 || die "the shard weights of the plan job failed their digest check"
+    rc=0
+    bash "${ROOT}/ci/shard_weights_handoff.sh" unpack "${dir}/unpacked" >&2 || rc=$?
+    case "${rc}" in
+      0) dir="${dir}/unpacked" ;;
+      3)
+        printf '::warning title=NO SHARD WEIGHTS BUNDLE::the bundle of the plan job is not in %s; the committed weights plan this leg\n' "${DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR}" >&2
+        return 0
+        ;;
+      *) die "the shard weights of the plan job failed their digest check" ;;
+    esac
   fi
   [ -n "${dir}" ] || return 0
   shardplan_bin >/dev/null

@@ -109,8 +109,8 @@ func shardWeightsPlanViolations(t *testing.T, root string) []string {
 	if asString(with["name"]) != "shard-weights-handoff" || asString(with["path"]) != "${{ runner.temp }}/shard-weights-handoff" {
 		add("the upload name %q and path %q, want shard-weights-handoff and ${{ runner.temp }}/shard-weights-handoff", asString(with["name"]), asString(with["path"]))
 	}
-	if asString(with["retention-days"]) != "1" {
-		add("the upload retention-days is %q, want 1: the bundle only lives for its run", asString(with["retention-days"]))
+	if fmt.Sprint(with["retention-days"]) != "1" {
+		add("the upload retention-days is %q, want 1: the bundle only lives for its run", fmt.Sprint(with["retention-days"]))
 	}
 	if asString(with["if-no-files-found"]) != "ignore" {
 		add("the upload if-no-files-found is %q, want ignore", asString(with["if-no-files-found"]))
@@ -234,14 +234,14 @@ func TestEveryTestAndRaceLegReadsTheShardWeightsDigest(t *testing.T) {
 func TestEveryTestAndRaceLegShardWeightsPlantedDefectsAreCaught(t *testing.T) {
 	root := rootOf(t)
 	const gq = ".github/workflows/go-quality.yml"
-	dlHead := "        id: shard-weights-download\n"
+	const dlUses = "        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8\n        with:\n          name: shard-weights-handoff\n"
 	bundleEnv := "          DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR: " + shardWeightsLegBundleEnv + "\n"
 	for _, c := range []struct {
 		name string
 		m    mutation
 		want string
 	}{
-		{"a download that can fail the leg", mutation{gq, dlHead + "        continue-on-error: true\n", dlHead}, "download step must be continue-on-error"},
+		{"a download that can fail the leg", mutation{gq, "        continue-on-error: true\n" + dlUses, dlUses}, "download step must be continue-on-error"},
 		{"a download in the static and plan-reads legs", mutation{gq, " && needs.go-quality-plan.outputs.shard_weights_sha256 != '' && " + shardWeightsLegCond, " && needs.go-quality-plan.outputs.shard_weights_sha256 != ''"}, "static and plan-reads legs"},
 		{"a download on a miss", mutation{gq, " && needs.go-quality-plan.outputs.shard_weights_sha256 != '' && " + shardWeightsLegCond, " && " + shardWeightsLegCond}, "a miss download nothing"},
 		{"no bundle directory env on the leg", mutation{gq, bundleEnv, ""}, "DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR is"},

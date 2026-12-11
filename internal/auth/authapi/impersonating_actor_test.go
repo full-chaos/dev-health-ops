@@ -2,8 +2,10 @@ package authapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -13,6 +15,9 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity/local"
+	"github.com/full-chaos/dev-health-ops/internal/auth/oauthgrant"
+	"github.com/full-chaos/dev-health-ops/internal/auth/requestid"
+	"github.com/full-chaos/dev-health-ops/internal/auth/session"
 )
 
 // fakeActors is the actor check: impersonating is every answer, err a failed
@@ -193,4 +198,81 @@ func TestCredentialRoutesNeedTheActorCheck(t *testing.T) {
 	if _, err := CredentialRoutes(CredentialDeps{Flows: &local.Flows{}, Sessions: c.sessions, Users: c.users, Issuer: c.issuer, Limits: mustLimits(t, httpapi.NewMemoryCounters(nil))}); err == nil {
 		t.Fatal("the credential routes built with no actor check")
 	}
+}
+
+// The whole error body of a consent actor refusal, as the code answers today,
+// at describe, deny and approve: an actor is a 403 error.v1 reason_code
+// malformed (the consent line's reason is impersonating), a failed actor read a
+// 503 store_unavailable with retry_after_seconds, and approve's delegated web
+// session the same 403. error.v1 has no error or detail member, and none other
+// than these. approve's check is the store's, so its cells set the store's
+// answer.
+func TestConsentActorRefusalIsOneErrorDocument(t *testing.T) {
+	post := func(o *oauthFixture, body url.Values) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, PatternOAuthAuthorize, strings.NewReader(body.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for k, v := range o.bearer(o.grant()) {
+			request.Header.Set(k, v)
+		}
+		response := httptest.NewRecorder()
+		requestid.Middleware(o.mux).ServeHTTP(response, request)
+		return response
+	}
+	wholeBody := func(t *testing.T, o *oauthFixture, r *httptest.ResponseRecorder, status int, reason string) {
+		t.Helper()
+		expectError(t, r, status, reason)
+		var document map[string]any
+		if err := json.Unmarshal(r.Body.Bytes(), &document); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{"schema_version": true, "status": true, "reason_code": true, "request_id": true, "occurred_at": true}
+		if status == http.StatusServiceUnavailable {
+			want["retry_after_seconds"] = true
+		}
+		for member := range document {
+			if !want[member] {
+				t.Errorf("member %q in %s", member, r.Body)
+			}
+			delete(want, member)
+		}
+		if len(want) != 0 || document["schema_version"] != "error.v1" {
+			t.Fatalf("members missing %v or not error.v1: %s", want, r.Body)
+		}
+		if status == http.StatusServiceUnavailable && (document["retry_after_seconds"] != float64(1) || r.Header().Get("Retry-After") != "1") {
+			t.Fatalf("503 without retry_after_seconds 1: %s", r.Body)
+		}
+		if status == http.StatusForbidden && !strings.Contains(o.logs.String(), `"outcome":"refused","reason":"impersonating"`) {
+			t.Fatalf("no refused consent line with reason impersonating: %s", o.logs)
+		}
+	}
+	for _, action := range []string{"describe", "deny", "approve"} {
+		for _, tc := range actorCases[:2] {
+			t.Run(action+"/"+tc.name, func(t *testing.T) {
+				actors := &fakeActors{impersonating: tc.impersonating, err: tc.err}
+				o := newOAuthFixture(t, newFixture(t), func(d *OAuthDeps) { d.Actors = actors })
+				body := url.Values{"action": {action}, "request_id": {uuid.NewString()}}
+				if action != "describe" {
+					body.Set("csrf_token", "fcocs_token")
+				}
+				if action == "approve" {
+					o.store.err = oauthgrant.ErrActorRefused
+					if tc.err != nil {
+						o.store.err = oauthgrant.ErrActorUnavailable
+					}
+				}
+				r := post(o, body)
+				if tc.impersonating {
+					wholeBody(t, o, r, http.StatusForbidden, "malformed")
+				} else {
+					wholeBody(t, o, r, http.StatusServiceUnavailable, "store_unavailable")
+				}
+			})
+		}
+	}
+	t.Run("approve/a delegated web session", func(t *testing.T) {
+		o := newPlainOAuthFixture(t)
+		o.store.err = session.ErrWebSessionDelegated
+		r := post(o, url.Values{"action": {"approve"}, "request_id": {uuid.NewString()}, "csrf_token": {"fcocs_token"}})
+		wholeBody(t, o, r, http.StatusForbidden, "malformed")
+	})
 }

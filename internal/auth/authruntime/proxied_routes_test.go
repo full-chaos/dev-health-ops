@@ -62,6 +62,10 @@ var proxiedAuthRoutes = []proxiedAuthRoute{
 
 var goAPITableLine = regexp.MustCompile(`(?m)^\t"([A-Z]+ /[^"]+)":\s+(Auth[A-Za-z]+),$`)
 
+// goAPIForwardingTable is one declaration of go-api's forwarding tables. ownerAuthenticatedRoutes, which repeats
+// forwarded keys, and every other map of authproxy.go are not read.
+var goAPIForwardingTable = regexp.MustCompile(`(?ms)^var (sessionProxyRoutes|routeProxyRoutes|oauthPairProxyRoutes|oauthProxyRoutes) = map\[string\]AuthAggregate\{\n(.*?)^\}`)
+
 // goAPIAggregateLadderKey names each go-api aggregate by its ladder key in the chart; an aggregate the chart
 // refuses to turn on (OIDC, SAML) or never renders (OAuth: no AUTH_PROXY_OAUTH) has none.
 var goAPIAggregateLadderKey = map[string]string{
@@ -96,10 +100,15 @@ func chartLadderPhases(t *testing.T) map[string]int {
 // driftProblems compares go-api's route table source with the copy.
 func driftProblems(source []byte, copied []proxiedAuthRoute, ladder map[string]int) []string {
 	table := map[string]string{}
-	for _, m := range goAPITableLine.FindAllSubmatch(source, -1) {
-		table[string(m[1])] = string(m[2])
-	}
 	var problems []string
+	for _, declaration := range goAPIForwardingTable.FindAllSubmatch(source, -1) {
+		for _, m := range goAPITableLine.FindAllSubmatch(declaration[2], -1) {
+			if _, twice := table[string(m[1])]; twice {
+				problems = append(problems, fmt.Sprintf("%s is in two of go-api's forwarding tables", m[1]))
+			}
+			table[string(m[1])] = string(m[2])
+		}
+	}
 	if len(table) == 0 {
 		return []string{"no route found in go-api's route table: the table layout changed, update this test"}
 	}
@@ -133,6 +142,9 @@ func TestProxiedRouteCopyMatchesGoAPIRouteTable(t *testing.T) {
 	}
 	for _, problem := range driftProblems(source, proxiedAuthRoutes, chartLadderPhases(t)) {
 		t.Error(problem)
+	}
+	if got := len(goAPIForwardingTable.FindAllSubmatch(source, -1)); got != 4 {
+		t.Errorf("%d of go-api's 4 forwarding tables found: the table layout changed, update this test", got)
 	}
 }
 

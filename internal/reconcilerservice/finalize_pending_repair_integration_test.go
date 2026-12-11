@@ -83,10 +83,13 @@ func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d
 	}
 	recorder.mu.Unlock()
 	if stall {
-		enteredLive := ctx.Err() == nil
-		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= 0 {
-			enteredLive = false
-		}
+		enteredAt := time.Now()
+		err := ctx.Err()
+		deadline, hasDeadline := ctx.Deadline()
+		// A deadline that passes after entry does not count against it; another cancel cause does.
+		beforeDeadline := !hasDeadline || deadline.After(enteredAt)
+		notCancelled := err == nil || hasDeadline && errors.Is(err, context.DeadlineExceeded)
+		enteredLive := beforeDeadline && notCancelled
 		<-ctx.Done()
 		recorder.mu.Lock()
 		recorder.stalled = stallRecord{ran: true, enteredLive: enteredLive, leftOn: ctx.Err()}
@@ -1686,17 +1689,18 @@ func TestStaleFinalizeLevelsCountTheCapAndNotTheLookaheadRow(t *testing.T) {
 type pastDeadlineCtx struct {
 	context.Context
 	errCalls atomic.Int32
+	deadline time.Time
 	done     chan struct{}
 }
 
 func newPastDeadlineCtx() *pastDeadlineCtx {
 	done := make(chan struct{})
 	close(done)
-	return &pastDeadlineCtx{Context: context.Background(), done: done}
+	return &pastDeadlineCtx{Context: context.Background(), deadline: time.Now().Add(-time.Second), done: done}
 }
 
 func (ctx *pastDeadlineCtx) Deadline() (time.Time, bool) {
-	return time.Now().Add(-time.Second), true
+	return ctx.deadline, true
 }
 
 func (ctx *pastDeadlineCtx) Done() <-chan struct{} { return ctx.done }

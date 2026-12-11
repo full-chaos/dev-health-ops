@@ -270,6 +270,35 @@ func TestPlanReadsGuardRunsInTheAlwaysRunStaticLeg(t *testing.T) {
 	}
 }
 
+// CHAOS-15209: the plan-reads leg computes the call graph only where a run uses it: a push to main writes the reach store
+// into the directory the upload step publishes (--reach-store-out), a pull request with a fetched store asserts the head
+// against the plan's selection (--reach-assert), every other run is the plain guard. No run reads or writes the removed
+// committed reach table or its cache.
+func TestPlanReadsLegAssertsOrWritesTheReachStore(t *testing.T) {
+	_, body, ok := strings.Cut(readText(t, scriptPath(t, "ci/check_go.sh")), "\ncheck_plan_reads() {\n")
+	body, _, _ = strings.Cut(body, "\n}\n")
+	if !ok {
+		t.Fatal("ci/check_go.sh has no check_plan_reads function")
+	}
+	for _, want := range []string{
+		`if [ -n "${PLAN_READS_STORE_OUT:-}" ] && [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then`,
+		`extra=(--reach-store-out "${PLAN_READS_STORE_OUT}")`,
+		`elif [ -n "${PLAN_READS_STORE:-}" ] && [ -n "${PLAN_READS_STORE_SHA:-}" ] && [ -n "${PLAN_READS_MERGE_BASE:-}" ]`,
+		`&& [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then`,
+		`extra=(--reach-assert "${PLAN_READS_STORE}" --reach-store-sha "${PLAN_READS_STORE_SHA}" --merge-base "${PLAN_READS_MERGE_BASE}" --golist "${golist}")`,
+		`go run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "${ROOT}" ${extra[@]+"${extra[@]}"})`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("check_plan_reads does not hold %s:\n%s", want, body)
+		}
+	}
+	for _, gone := range []string{"--reach-cache", "PLAN_READS_REACH_", " --reach ", " --write"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("check_plan_reads still names %s:\n%s", gone, body)
+		}
+	}
+}
+
 // A pull request must not judge itself: both plan steps build cigate from a checkout of the merge base and run that
 // binary on the PR tree, never `go run ./cmd/cigate` from the PR's own tree.
 func TestPlanStepsBuildThePlannerFromTheMergeBase(t *testing.T) {

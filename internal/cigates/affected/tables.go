@@ -37,26 +37,19 @@ type tables struct {
 	dynReads []siteRow
 	edges    []edgeRow
 	patterns []patternRow
-	// reach: package<TAB>site -> the packages whose programs reach the site (reach.d)
-	reach     map[string]map[string]bool
-	reachRows map[string]string // reach.d row -> its file:line
 	// reachSel: the plan reads a reach store (plan-verdict --reach-store): the stored reachers of the sites selectReach
-	// allows, the closure of the rest; reach.d is then not read. nil: reach.d.
+	// allows, the closure of the rest. nil: no store was given (plan-verdict then plans FULL for a code-scope site).
 	reachSel *reachSelection
 }
 
-// reachOf is the reachers of a code-scope site, and whether they stand in for its reverse import closure: with a reach
-// store, the stored reachers selectReach allows; else the reach.d rows of a site reach.d places (no `*` row).
+// reachOf is the reachers of a code-scope site, and whether they stand in for its reverse import closure: the stored
+// reachers selectReach allows; without a store, none.
 func (t *tables) reachOf(pkg, site string) (map[string]bool, bool) {
-	if t.reachSel != nil {
-		rs, ok := t.reachSel.stored[pkg+"\t"+site]
-		return rs, ok
-	}
-	rs, ok := t.reach[pkg+"\t"+site]
-	if !ok || rs[reachAny] {
+	if t.reachSel == nil {
 		return nil, false
 	}
-	return rs, true
+	rs, ok := t.reachSel.stored[pkg+"\t"+site]
+	return rs, ok
 }
 
 func readTSV(file string, fields int) ([][]string, []int, error) {
@@ -110,7 +103,7 @@ func loadTables(dir string) (*tables, error) {
 	if t.reads, err = loadRows(dir, readsFile, known); err != nil {
 		return nil, err
 	}
-	if err := loadGenerated(dir, t); err != nil {
+	if err := loadGenerated(dir); err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -223,7 +216,7 @@ func (t *tables) suggest(p string) string {
 // never files (`cigate plan-reads --print-tables` prints them), so a row is never narrower or wider than the code. The
 // names below are the table names of those rows. site is the base name
 // of the Go file: a _test.go site is a read of the package's own tests (the package alone is selected), any other site
-// is a read of its non-test code (the packages whose programs reach the site in reach.d are selected: reach.go).
+// is a read of its non-test code (with a reach store, the packages whose programs reach the site are selected: selectReach).
 //
 //	walks.tsv     package<TAB>site<TAB>root<TAB>depth<TAB>filter
 //	                                                    the site walks root (`.` = the repository) to depth tree or dir
@@ -296,48 +289,18 @@ func validTarget(t string) bool {
 	return cleanRel(t) && !strings.Contains(t, "*")
 }
 
-// loadGenerated reads reach.d. The scan tables (walks, dynreads, edges, patterns) are no files: setGenerated makes them
-// from the scan of the same tree, so a committed copy is refused.
-func loadGenerated(dir string, t *tables) error {
+// loadGenerated refuses a committed scan table or reach table. The scan tables (walks, dynreads, edges, patterns) are
+// made from the scan of the same tree (setGenerated); the reach rows come from the reach store of a main push
+// (plan-verdict --reach-store, CHAOS-15209). A committed copy of either is never read.
+func loadGenerated(dir string) error {
 	for _, file := range generatedFiles {
 		if _, err := os.Lstat(filepath.Join(dir, file)); err == nil {
 			return fmt.Errorf("%s: the scan tables are made from the code when the plan runs and are never committed: delete the file", file)
 		}
 	}
-	t.reach, t.reachRows = map[string]map[string]bool{}, map[string]string{}
-	if _, err := os.Lstat(filepath.Join(dir, reachLegacyFile)); err == nil {
-		return fmt.Errorf("%s: the reach table is %s/, one file per package; run cigate plan-reads --root . --write", reachLegacyFile, reachDir)
-	}
-	names, err := reachFiles(dir)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		file := reachDir + "/" + name
-		rows, lines, err := readTSV(filepath.Join(dir, reachDir, name), 3)
-		if err != nil {
-			return err
-		}
-		for i, r := range rows {
-			s, err := loadSite(file, lines[i], r[0], r[1])
-			if err != nil {
-				return err
-			}
-			if reachFileOf(s.pkg) != name {
-				return fmt.Errorf("%s:%d: a row of package %s belongs in %s/%s", file, s.line, s.pkg, reachDir, reachFileOf(s.pkg))
-			}
-			if s.test() {
-				return fmt.Errorf("%s:%d: site %q is a test file: only code-scope sites have reach rows", file, s.line, s.site)
-			}
-			if r[2] != reachAny && r[2] != reachNone && r[2] != "." && !cleanRel(r[2]) {
-				return fmt.Errorf("%s:%d: reacher %q is not a clean repository directory, ., %s or %s", file, s.line, r[2], reachAny, reachNone)
-			}
-			k := r[0] + "\t" + r[1]
-			if t.reach[k] == nil {
-				t.reach[k] = map[string]bool{}
-			}
-			t.reach[k][r[2]] = true
-			t.reachRows[strings.Join(r, "\t")] = fmt.Sprintf("%s:%d", file, s.line)
+	for _, file := range []string{reachDir, reachLegacyFile} {
+		if _, err := os.Lstat(filepath.Join(dir, file)); err == nil {
+			return fmt.Errorf("%s: the reach rows come from the reach store of a main push (plan-reads --reach-store-out, plan-verdict --reach-store) and are never committed: delete it", file)
 		}
 	}
 	return nil
@@ -413,7 +376,7 @@ func (t *tables) setGenerated(reads []Read) error {
 // only when the store has a row for k, the row is not `*`, and the head reads of k are a subset of the stored ones by
 // fingerprint; any other site selects closure(P). When any site uses R_S, closure(Δ) is selected too. A true head
 // reacher D of k: (1) D's program links a package of Δ: closure(Δ) holds D; (2) no package of D's program changed: k's
-// file and every read of k are as stored, so D is in R_S(k) (RTA soundness, as reach.d); (3) no row, `*`, or a new
+// file and every read of k are as stored, so D is in R_S(k) (RTA soundness); (3) no row, `*`, or a new
 // read: closure(P) holds every program that runs code of P. A store that is missing or refused selects closure(P)
 // for every site (never FULL for that alone).
 type reachSelection struct {
@@ -464,7 +427,7 @@ func (st *reachStore) closureWhy(k string, fp []string) string {
 // usesStore reports whether some site uses stored reachers: the plan then selects closure(Δ).
 func (s *reachSelection) usesStore() bool { return len(s.stored) > 0 }
 
-// setReachStore makes the plan read the store instead of reach.d (selectReach over the head reads).
+// setReachStore makes the plan read the store (selectReach over the head reads).
 func (t *tables) setReachStore(st *reachStore, unusable string, delta []string, headReads []Read) {
 	t.reachSel = selectReach(st, unusable, delta, headReads)
 }

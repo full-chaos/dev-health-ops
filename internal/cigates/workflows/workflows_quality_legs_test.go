@@ -37,9 +37,8 @@ var (
 	// CHAOS-13520: these run on the plan-reads leg, so the static leg stays under five minutes.
 	planReadsSteps = []string{
 		"Check the gqlgen output",
-		"Point the plan-reads call graph at its store",
-		"Restore the plan-reads call-graph result",
-		"Save the plan-reads call-graph result",
+		"Fetch the reach store of the nearest main push",
+		"Upload the plan-reads call-graph store as an artifact",
 	}
 )
 

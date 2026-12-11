@@ -185,6 +185,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT_NAME: ${{ github.event_name }}
+          # CHAOS-15209: ci/reach_store_fetch.sh reads the reach-store artifact of a main push (the job has actions: read).
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           out="${RUNNER_TEMP}/go-quality-plan.txt"
@@ -206,10 +208,27 @@ jobs:
               || ! git worktree add --detach "${RUNNER_TEMP}/planbase" "${mb}" \
               || ! go -C "${RUNNER_TEMP}/planbase" build -trimpath -mod=readonly -o "${RUNNER_TEMP}/cigate-base" ./cmd/cigate; then
               full "could not build the planner at the merge base"
-            elif ! "${RUNNER_TEMP}/cigate-base" plan-verdict --event "${EVENT_NAME}" --go-files-full "${md[@]}" \
-              --changed "${RUNNER_TEMP}/changed.txt" --golist "${RUNNER_TEMP}/golist.json" --keys "${RUNNER_TEMP}/keys.txt" \
-              --root "${GITHUB_WORKSPACE}" --base "${BASE_SHA}" > "${out}"; then
-              full "plan program failed"
+            else
+              # CHAOS-15209: a pull request plans its code-scope sites from the reach store of the nearest main push
+              # (ci/reach_store_fetch.sh). A miss passes the same flags with no store commit: the planner then selects the
+              # closure of every such site, never FULL for the miss alone.
+              store=()
+              if [ "${EVENT_NAME}" = pull_request ]; then
+                sha=""
+                fetch_rc=0
+                fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")" || fetch_rc=$?
+                case "${fetch_rc}" in
+                  0) read -r tag sha _ <<<"${fetched}"; [ "${tag}" = reach-store ] || sha="" ;;
+                  3) ;;
+                  *) echo "::warning title=REACH STORE FETCH FAILED::the plan selects the closure of every code-scope site" ;;
+                esac
+                store=(--reach-store "${RUNNER_TEMP}/reach-store" --reach-store-sha "${sha}" --merge-base "${mb}")
+              fi
+              if ! "${RUNNER_TEMP}/cigate-base" plan-verdict --event "${EVENT_NAME}" --go-files-full "${md[@]}" "${store[@]}" \
+                --changed "${RUNNER_TEMP}/changed.txt" --golist "${RUNNER_TEMP}/golist.json" --keys "${RUNNER_TEMP}/keys.txt" \
+                --root "${GITHUB_WORKSPACE}" --base "${BASE_SHA}" > "${out}"; then
+                full "plan program failed"
+              fi
             fi
           fi
           cat "${out}"
@@ -253,6 +272,12 @@ jobs:
     # CHAOS-12856: merge_group gets the pool budget; run 41668663140 timed out at 15m.
     # CHAOS-13036: PR legs share the pool under host load (jobs 126988993276, 126988993287 hit the 15m package timeout): 30m per package, 45 job minutes.
     timeout-minutes: 45
+    # CHAOS-15209: the plan-reads leg of a pull request reads the reach-store artifact of a main push (actions: read). A job
+    # permissions block replaces the workflow's, so it repeats contents and packages.
+    permissions:
+      contents: read
+      packages: read
+      actions: read
     env:
       CHECK_GO_JOB_CAP_MIN: 45
       TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: ghcr.io/${{ github.repository_owner }}
@@ -375,38 +400,46 @@ jobs:
         if: steps.relevance.outputs.relevant == 'true' && runner.environment == 'github-hosted'
         run: echo "DEV_HEALTH_GO_CACHE=${HOME}/.cache/go-build" >> "${GITHUB_ENV}"
 
-      - name: Point the plan-reads call graph at its store (GitHub-hosted plan-reads leg)
-        # CHAOS-11421: the static leg recomputes reach.d from the call graph (about 4 min, 13 to 15 GiB) on every change.
-        # Only a pull request may READ a stored result (the restore below); a merge-queue run and a push to main always
-        # compute fresh (PLAN_READS_REACH_FRESH makes the tool ignore any store), and a push to main saves what it computed.
-        # The key here is coarse (a hash of the Go files, go.mod/go.sum and the read tables); the tool itself names the
-        # stored file by the exact input hash and refuses a store of another hash, so this key never causes a stale reuse.
-        # GitHub-hosted legs only: the self-hosted pool shares a hostPath any pull request job can write, so it never
-        # restores or saves a store and recomputes every time.
-        id: reach-key
+      - name: Fetch the reach store of the nearest main push (GitHub-hosted plan-reads leg)
+        # CHAOS-15209: a push to main writes the reach store of its tree into PLAN_READS_STORE_OUT (check_go.sh plan-reads
+        # --reach-store-out), which the upload step below publishes as the artifact reach-store. A pull request fetches the
+        # store of the nearest first-parent ancestor of its merge base (ci/reach_store_fetch.sh) and plan-reads fails when a
+        # reacher of the head is outside the selection the plan made from it (--reach-assert). A miss exports no store: the
+        # plan selected the closure of every code-scope site, so there is nothing to assert. A merge-queue run neither
+        # fetches nor writes. GitHub-hosted legs only.
+        id: reach-store
         if: steps.relevance.outputs.relevant == 'true' && runner.environment == 'github-hosted' && matrix.name == 'plan-reads'
         env:
           EVENT_NAME: ${{ github.event_name }}
-          REACH_KEY: plan-reads-reach-v3-${{ hashFiles('**/*.go', '**/go.mod', '**/go.sum', 'internal/cigates/affected/*.tsv', 'internal/cigates/affected/reach.d/*.tsv') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          printf 'key=%s\n' "${REACH_KEY}" >> "${GITHUB_OUTPUT}"
-          echo "PLAN_READS_REACH_CACHE=${RUNNER_TEMP}/plan-reads-reach" >> "${GITHUB_ENV}"
-          if [ "${EVENT_NAME}" != "pull_request" ]; then
-            echo "PLAN_READS_REACH_FRESH=1" >> "${GITHUB_ENV}"
+          set -uo pipefail
+          echo "PLAN_READS_STORE_OUT=${RUNNER_TEMP}/plan-reads-reach" >> "${GITHUB_ENV}"
+          if [ "${EVENT_NAME}" != pull_request ]; then
+            exit 0
           fi
-
-      - name: Restore the plan-reads call-graph result (pull requests, GitHub-hosted plan-reads leg)
-        # CHAOS-11421: exact key, no restore-keys. The result is compared with reach.d again on a hit. The stored header
-        # binds its rows to the exact input hash (rows-sha256): a store that fails the digest is refused and the leg
-        # computes fresh. The directory is under RUNNER_TEMP, outside the workspace; only the tool (after a green computed
-        # run), this restore and the save step below touch it (reach_store_hosted_only_test.go).
-        id: reach-store
-        if: steps.relevance.outputs.relevant == 'true' && runner.environment == 'github-hosted' && matrix.name == 'plan-reads' && github.event_name == 'pull_request'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/plan-reads-reach
-          key: ${{ steps.reach-key.outputs.key }}
+          if ! mb="$(git merge-base "${BASE_SHA}" HEAD)"; then
+            echo "::warning title=REACH STORE NOT FETCHED::no merge base of the base and the head: plan-reads asserts nothing"
+            exit 0
+          fi
+          fetch_rc=0
+          fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")" || fetch_rc=$?
+          case "${fetch_rc}" in
+            0) ;;
+            3) exit 0 ;;
+            *) echo "::warning title=REACH STORE FETCH FAILED::plan-reads asserts nothing"; exit 0 ;;
+          esac
+          read -r tag sha _ <<<"${fetched}"
+          if [ "${tag}" != reach-store ] || [ -z "${sha}" ]; then
+            echo "::warning title=REACH STORE FETCH FAILED::unexpected output: plan-reads asserts nothing"
+            exit 0
+          fi
+          {
+            echo "PLAN_READS_STORE=${RUNNER_TEMP}/reach-store"
+            echo "PLAN_READS_STORE_SHA=${sha}"
+            echo "PLAN_READS_MERGE_BASE=${mb}"
+          } >> "${GITHUB_ENV}"
 
       - name: Set up Helm
         # internal/cigates/chartgates renders the chart with `helm template` in the test and race legs; the
@@ -595,22 +628,11 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      - name: Save the plan-reads call-graph result (main pushes, GitHub-hosted plan-reads leg)
-        # CHAOS-11421: only a push to main saves, only after the leg passed, and what it saves is a FRESH compute (the push
-        # run never reads a store). A pull request restores what main saved and never writes. A key that already exists is
-        # kept (the save logs a warning and the step passes).
-        if: >-
-          success() && steps.relevance.outputs.relevant == 'true' && runner.environment == 'github-hosted' && matrix.name == 'plan-reads'
-          && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/plan-reads-reach
-          key: ${{ steps.reach-key.outputs.key }}
-
       - name: Upload the plan-reads call-graph store as an artifact (main pushes, GitHub-hosted plan-reads leg)
-        # CHAOS-15209: actions/cache evicts the entry within hours (the repo is over its cache cap). The plan jobs read the
-        # artifact of the newest main push by first-parent ancestry (ci/reach_store_fetch.sh, a later slice). Same condition
-        # as the cache save; a failed upload must not fail the leg (a miss only costs a recompute).
+        # CHAOS-15209: the reach store a push to main wrote (check_go.sh plan-reads --reach-store-out). The plan jobs and the
+        # plan-reads leg of a pull request read the artifact of the nearest main push by first-parent ancestry
+        # (ci/reach_store_fetch.sh). Only after the leg passed; a failed upload must not fail the leg (a miss only widens a
+        # plan to the closure of each code-scope site).
         if: >-
           success() && steps.relevance.outputs.relevant == 'true' && runner.environment == 'github-hosted' && matrix.name == 'plan-reads'
           && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'full-chaos/dev-health-ops'

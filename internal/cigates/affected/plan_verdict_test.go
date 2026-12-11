@@ -359,9 +359,8 @@ const (
 func TestPlanVerdictReviewedWrongWayCasesPlanTheReader(t *testing.T) {
 	runRows(t, []verdictRow{
 		// 0b4d992e9b: AFFECTED 1 [b]; c, whose test calls b.Load, was skipped.
-		{name: "importer_of_an_env_reader", head: map[string]string{"b/b_dyn.go": fmt.Sprintf(plantedEnvReader, "b"),
-			"internal/cigates/affected/reach.d/b.tsv": "b\tb_dyn.go\t*\n"},
-			changed: []string{"AGENTS.md"}, want: "AFFECTED 2", keys: []string{"b", "c"}},
+		{name: "importer_of_an_env_reader", head: map[string]string{"b/b_dyn.go": fmt.Sprintf(plantedEnvReader, "b")},
+			extra: storeMiss, changed: []string{"AGENTS.md"}, want: "AFFECTED 2", keys: []string{"b", "c"}},
 		// 0b4d992e9b: AFFECTED 1 [a]; x, reading ../docs through READ_PATH, was skipped. Its dynreads row is made from the
 		// code now: x is selected.
 		{name: "own_join_escape", head: map[string]string{"x/x_own_test.go": plantedOwnJoin},
@@ -449,33 +448,28 @@ func TestPrintTablesRefusesWhatThePlannerRefuses(t *testing.T) {
 }
 
 // A diagnostic (--print-tables, --print-reach-key, --list-unresolved-spreads) prints and exits before any check: with
-// --write or --reach, whose checks it would skip, it refuses to run. --reach-cache and --reach-cache-fresh act only under
-// --reach, and --reach-cache-fresh only with a --reach-cache store: a flag that would be ignored is refused too.
+// --reach-store-out or --reach-assert, whose work it would skip, it refuses to run. The flags of the removed committed
+// reach table and of its cache (--write, --reach, --reach-cache, --reach-cache-fresh) are unknown (CHAOS-15209).
 func TestPlanReadsRefusesAFlagPairThatSkipsACheck(t *testing.T) {
 	f, err := newVerdictFixture(t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	store := t.TempDir()
-	const needReach = "plan-reads: --reach-cache and --reach-cache-fresh need --reach"
 	type flagCase struct {
 		args []string
 		want string
 	}
 	var cases []flagCase
 	for _, diag := range []string{"--print-tables", "--print-reach-key", "--list-unresolved-spreads"} {
-		for _, check := range []string{"--write", "--reach"} {
-			cases = append(cases, flagCase{[]string{check, diag}, "plan-reads: " + diag + " runs no check: drop " + check})
-		}
-		for _, cache := range []string{"--reach-cache=" + store, "--reach-cache-fresh"} {
-			cases = append(cases, flagCase{[]string{cache, diag}, needReach})
+		for _, work := range [][]string{{"--reach-store-out", store}, {"--reach-assert", store, "--reach-store-sha", "x", "--golist", store}} {
+			cases = append(cases, flagCase{append([]string{diag}, work...), "plan-reads: " + diag + " runs no check: drop " + work[0]})
 		}
 	}
-	cases = append(cases,
-		flagCase{[]string{"--reach-cache=" + store}, needReach},
-		flagCase{[]string{"--reach-cache-fresh"}, needReach},
-		flagCase{[]string{"--reach", "--reach-cache-fresh"}, "plan-reads: --reach-cache-fresh needs --reach-cache"},
-	)
+	for _, gone := range []string{"--write", "--reach", "--reach-cache=" + store, "--reach-cache-fresh"} {
+		name, _, _ := strings.Cut(gone, "=")
+		cases = append(cases, flagCase{[]string{gone}, "flag provided but not defined: -" + strings.TrimPrefix(name, "--")})
+	}
 	for _, c := range cases {
 		res := cmdSpec{dir: f.root, env: gitEnv}.run(cigate(t), append([]string{"plan-reads", "--root", f.root}, c.args...)...)
 		if out := res.stdout + res.stderr; res.code != 2 || !strings.Contains(out, c.want) {

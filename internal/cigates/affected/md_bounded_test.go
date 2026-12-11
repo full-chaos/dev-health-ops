@@ -92,9 +92,8 @@ func mdExecPattern(pattern string) string {
 // from the code when the plan runs.
 func mdEvidenceHead(file, src string) map[string]string {
 	return mdHead(map[string]string{
-		file:                        src,
-		"b/b_dyn.go":                fmt.Sprintf(plantedEnvReader, "b"),
-		tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t*\n",
+		file:         src,
+		"b/b_dyn.go": fmt.Sprintf(plantedEnvReader, "b"),
 	})
 }
 
@@ -167,28 +166,30 @@ func TestPlanVerdictMarkdownOnlyPlansTheBoundedReaders(t *testing.T) {
 	q := []string{"--go-files-full"}
 	h := mdHead(nil)
 	// b reads a path from the environment: a dynreads row, which may name any file, a .md file too.
-	hd := mdHead(map[string]string{"b/b_dyn.go": fmt.Sprintf(plantedEnvReader, "b"), tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t*\n"})
+	hd := mdHead(map[string]string{"b/b_dyn.go": fmt.Sprintf(plantedEnvReader, "b")})
+	// b's code-scope site needs a reach store, or the plan is FULL: these rows plan with a fetch that found none.
+	mdS, qS := append(append([]string{}, md...), storeMiss...), append(append([]string{}, q...), storeMiss...)
 	runRows(t, []verdictRow{
 		// The fixture names, case labels and filters of README.md read nothing and the *.go walk skips it: no reader.
 		{name: "root_readme_pr_is_none", head: h, extra: md, changed: []string{"README.md"}, want: "NONE"},
 		{name: "unnamed_docs_file_is_none", head: h, extra: md, changed: []string{"docs/zz.md"}, want: "NONE"},
 		// An unbounded reader with no Markdown evidence is dropped on a Markdown-only pull request; the merge group runs it.
-		{name: "plain_dynamic_reader_is_dropped_on_a_markdown_pr", head: hd, extra: md, changed: []string{"README.md"}, want: "NONE"},
+		{name: "plain_dynamic_reader_is_dropped_on_a_markdown_pr", head: hd, extra: mdS, changed: []string{"README.md"}, want: "NONE"},
 		// Each reader with Markdown evidence is kept while the plain dynamic reader b beside it is dropped.
 		// An exec whose literal pattern names Markdown files reads them: git ls-files -- '*.md'.
 		{name: "exec_md_pattern_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_md_test.go", mdExecPattern("*.md")),
-			extra: md, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
+			extra: mdS, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
 		// A glob of an unbounded directory for *.md.
 		{name: "glob_md_pattern_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_glob_test.go", mdGlobRead),
-			extra: md, changed: []string{"docs/zz.md"}, want: "AFFECTED 1", keys: []string{"x"}},
+			extra: mdS, changed: []string{"docs/zz.md"}, want: "AFFECTED 1", keys: []string{"x"}},
 		// An unbounded directory joined to, or concatenated with, a constant .md name.
 		{name: "join_to_an_md_name_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_tail_test.go", mdTailRead),
-			extra: md, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
+			extra: mdS, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
 		{name: "concat_to_an_md_name_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_cat_test.go", mdConcatRead),
-			extra: md, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
+			extra: mdS, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
 		// A walk of an unbounded root whose suffix gate passes only .md files.
 		{name: "md_suffix_gate_walk_selects_on_a_markdown_pr", head: mdEvidenceHead("d/d_md_test.go", mdSuffixWalk),
-			extra: md, changed: []string{"docs/zz.md"}, want: "AFFECTED 1", keys: []string{"d"}},
+			extra: mdS, changed: []string{"docs/zz.md"}, want: "AFFECTED 1", keys: []string{"d"}},
 		{name: "exec_go_pattern_is_dropped_on_a_markdown_pr", head: mdHead(map[string]string{"x/x_md_test.go": mdExecPattern("*.go")}),
 			extra: md, changed: []string{"README.md"}, want: "NONE"},
 		// An unbounded directory joined to a constant .md name reads files of that name.
@@ -197,11 +198,11 @@ func TestPlanVerdictMarkdownOnlyPlansTheBoundedReaders(t *testing.T) {
 		// A walk of an unbounded root whose gate passes .md files reads them: an extension map with ".md".
 		{name: "unbounded_walk_with_an_md_gate_selects_on_a_markdown_pr", head: mdHead(map[string]string{"d/d_ext_test.go": mdExtWalk}),
 			extra: md, changed: []string{"docs/zz.md"}, want: "AFFECTED 1", keys: []string{"d"}},
-		{name: "same_readme_without_the_flag", head: hd, extra: q, changed: []string{"README.md"},
+		{name: "same_readme_without_the_flag", head: hd, extra: qS, changed: []string{"README.md"},
 			want: "AFFECTED 2", keys: []string{"b", "c"}},
 		{name: "same_readme_on_merge_group_is_full", head: hd, event: "merge_group", extra: md, changed: []string{"README.md"},
 			want: "FULL event merge_group*"},
-		{name: "same_readme_on_a_range_keeps_the_full_plan", head: hd, event: "range", extra: md, changed: []string{"README.md"},
+		{name: "same_readme_on_a_range_keeps_the_full_plan", head: hd, event: "range", extra: mdS, changed: []string{"README.md"},
 			want: "AFFECTED 2", keys: []string{"b", "c"}},
 		{name: "md_and_go_is_full", head: h, extra: md, changed: []string{"README.md", "x/x.go"}, want: "FULL Go source*"},
 		{name: "md_under_testdata_keeps_the_full_plan", head: h, extra: md, changed: []string{"docs/testdata/a.md"},
@@ -529,7 +530,7 @@ func TestPlanVerdictMarkdownShadowedGateAndConstantGlob(t *testing.T) {
 		{name: "shadowed_gate_walk_selects_on_a_markdown_pr", head: mdHead(map[string]string{"d/d_shadow_test.go": mdShadowedGate}),
 			extra: md, changed: []string{"docs/zz.md"}, want: "AFFECTED 1", keys: []string{"d"}},
 		{name: "constant_glob_exec_selects_on_a_markdown_pr", head: mdEvidenceHead("x/x_const_test.go", mdConstGlobExec),
-			extra: md, changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
+			extra: append(append([]string{}, md...), storeMiss...), changed: []string{"README.md"}, want: "AFFECTED 1", keys: []string{"x"}},
 	})
 }
 

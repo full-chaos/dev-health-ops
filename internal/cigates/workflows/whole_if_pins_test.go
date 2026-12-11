@@ -29,7 +29,6 @@ func TestWholeIfPinsReadTermsNotText(t *testing.T) {
 	const gq = ".github/workflows/go-quality.yml"
 	const codeql = ".github/workflows/" + codeqlWf
 	const hosted = reachStoreHostedIf
-	const prOnly = " && github.event_name == 'pull_request'"
 	cases := []struct {
 		name string
 		run  func(t *testing.T) []string
@@ -99,14 +98,13 @@ func TestWholeIfPinsReadTermsNotText(t *testing.T) {
 			}
 			return plantAuthPitrUpload(t, wf)
 		}},
-		{"reach store restore and export", func(t *testing.T) []string {
-			restore := mutation{
+		{"reach store fetch", func(t *testing.T) []string {
+			fetch := mutation{
 				gq,
-				hosted + prOnly + "\n        uses: actions/cache/restore",
-				"github.event_name == 'pull_request' && " + hosted + "\n        uses: actions/cache/restore",
+				"        id: reach-store\n        if: " + hosted,
+				"        id: reach-store\n        if: ${{ matrix.name == 'plan-reads' && runner.environment == 'github-hosted' && steps.relevance.outputs.relevant == 'true' }}",
 			}
-			export := mutation{gq, "        id: reach-key\n        if: " + hosted, "        id: reach-key\n        if: ${{ " + hosted + " }}"}
-			return reachStoreViolations(t, plantTree(t, root, []string{gq}, restore, export))
+			return reachStoreViolations(t, plantTree(t, root, []string{gq}, fetch))
 		}},
 	}
 	for _, c := range cases {

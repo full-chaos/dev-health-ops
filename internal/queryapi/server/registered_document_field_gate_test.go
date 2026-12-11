@@ -38,7 +38,7 @@
 //     operation->constant map here, means a 13th registered document
 //     appears in this gate's coverage with no separate edit -- exactly
 //     mountedRouteLogMessage's own "the printed set is always exactly the
-//     registered set, by construction" property (query_route.go's doc
+//     registered set, by construction" property (query_route_graphql.go's doc
 //     comment), reused for a different purpose.
 //  2. Each document's selection set, walked via gqlparser.LoadQuery against
 //     the published SDL (contracts/graphql/v1/schema.graphql) -- gqlgen's

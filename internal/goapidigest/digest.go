@@ -31,7 +31,7 @@ import (
 
 // Document returns the canonical hex-encoded sha256 digest of a GraphQL
 // document's text: sha256(strings.TrimSpace(text)). This is what
-// query_route.go's operationForDocument computes over an incoming
+// query_route_dispatch.go's operationForDocument computes over an incoming
 // request's raw query text, and what a registered*Document const's digest
 // must equal for that operation to be reachable.
 func Document(text string) string {

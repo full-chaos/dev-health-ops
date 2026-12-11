@@ -1056,3 +1056,83 @@ func functionBody(t *testing.T, script, name string) string {
 	}
 	return rest[:end]
 }
+
+// recordedGoRun runs check_go.sh with a stand-in `go` that records every `go run` call (its arguments, one line each) and
+// delegates every other subcommand to the real go. env replaces the plan-reads and GitHub event variables of the caller.
+func recordedGoRun(work, script string, env []string, verb ...string) ([]string, cmdResult, error) {
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		return nil, cmdResult{}, fmt.Errorf("go is required: ci/check_go.sh refuses to run without it")
+	}
+	bin := filepath.Join(work, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		return nil, cmdResult{}, err
+	}
+	fake := "#!/usr/bin/env bash\nif [ \"$1\" != \"run\" ]; then exec \"" + realGo + "\" \"$@\"; fi\n" +
+		"printf '%s\\n' \"$*\" >> \"${FAKE_GO_LOG}\"\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fake), 0o755); err != nil {
+		return nil, cmdResult{}, err
+	}
+	logPath := filepath.Join(work, "go_run.log")
+	if err := os.WriteFile(logPath, nil, 0o644); err != nil {
+		return nil, cmdResult{}, err
+	}
+	drop := []string{"CI", "GITHUB_ACTIONS", "CHECK_GO_JOB_CAP_MIN", "CHECK_GO_JOB_START", "CHECK_GO_NOW_EPOCH", "CHECK_GO_NOW_EPOCH_FILE", "PATH",
+		"FAKE_GO_LOG", "TMPDIR", "PLAN_READS_REACH_CACHE", "PLAN_READS_REACH_FRESH", "GITHUB_EVENT_NAME", "GITHUB_REF"}
+	full := inheritedEnv(drop, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE_GO_LOG="+logPath, "TMPDIR="+work)
+	full = append(full, env...)
+	res := cmdSpec{dir: filepath.Dir(filepath.Dir(script)), env: full}.run("bash", append([]string{script}, verb...)...)
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		return nil, res, err
+	}
+	var lines []string
+	for _, l := range strings.Split(string(raw), "\n") {
+		if l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return lines, res, nil
+}
+
+// CHAOS-15209: on a push to main of a GitHub-hosted plan-reads leg (PLAN_READS_REACH_CACHE set), the one plan-reads run
+// that recomputes the call graph also writes the reach store of the tree (--reach-store-out) into that same directory,
+// which the go-quality.yml upload step publishes as the reach-store artifact. No other run writes one.
+func TestPlanReadsWritesTheReachStoreOnTheMainPushOnly(t *testing.T) {
+	script := scriptPath(t, "ci/check_go.sh")
+	const prefix = "run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "
+	for _, c := range []struct {
+		name  string
+		env   []string
+		store bool
+	}{
+		{"main_push", []string{"PLAN_READS_REACH_CACHE=@", "PLAN_READS_REACH_FRESH=1", "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/main"}, true},
+		{"pull_request", []string{"PLAN_READS_REACH_CACHE=@", "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/pull/1/merge"}, false},
+		{"merge_group", []string{"PLAN_READS_REACH_CACHE=@", "PLAN_READS_REACH_FRESH=1", "GITHUB_EVENT_NAME=merge_group", "GITHUB_REF=refs/heads/gh-readonly-queue/main/pr-1-x"}, false},
+		{"push_to_another_branch", []string{"PLAN_READS_REACH_CACHE=@", "PLAN_READS_REACH_FRESH=1", "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/feature"}, false},
+		{"self_hosted_main_push", []string{"GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/main"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			work := t.TempDir()
+			store := filepath.Join(work, "plan-reads-reach")
+			env := make([]string, 0, len(c.env))
+			for _, kv := range c.env {
+				env = append(env, strings.Replace(kv, "@", store, 1))
+			}
+			lines, res, err := recordedGoRun(work, script, env, "ci-leg", "plan-reads")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.code != 0 || len(lines) != 1 || !strings.HasPrefix(lines[0], prefix) {
+				t.Fatalf("ci-leg plan-reads exited %d with go run calls %q, want one plan-reads run: %s", res.code, lines, failureTail(res))
+			}
+			want := 0
+			if c.store {
+				want = 1
+			}
+			if got := strings.Count(lines[0], " --reach-store-out "); got != want || c.store && !strings.HasSuffix(lines[0], " --reach-store-out "+store) {
+				t.Errorf("plan-reads run %q: want %d --reach-store-out %s", lines[0], want, store)
+			}
+		})
+	}
+}

@@ -53,7 +53,7 @@ deploy/helm/dev-health	TestAuthServiceMailEgressRefusesAnExceptThatIsNotACIDR	2
 deploy/helm/dev-health	TestAuthServiceMaxConnsCannotBeSetThroughExtraArgs	2
 deploy/helm/dev-health	TestAuthServiceMaxConnsStrict	2
 deploy/helm/dev-health	TestAuthServiceNarrowTrustedProxiesNeedNoAck	3
-deploy/helm/dev-health	TestAuthServicePodCarriesTheUsersOwnedLabelAtStageOwnedOnly	2
+deploy/helm/dev-health	TestAuthServicePodCarriesTheUsersOwnedLabelAtPhase4Only	2
 deploy/helm/dev-health	TestAuthServiceTooWideTrustedProxiesRefusedEvenWithTheAck	2
 deploy/helm/dev-health	TestAuthServiceTrustedProxiesRefuseTheWholeInternet	7
 deploy/helm/dev-health	TestAuthServiceTrustedProxiesRenderIffTheServiceParses	15

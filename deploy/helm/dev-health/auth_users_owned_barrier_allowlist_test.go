@@ -319,7 +319,7 @@ func TestBarrierExampleAllowlistClearsTheProdShapedWorld(t *testing.T) {
 			t.Errorf("%s %s: printed sha256 %s, the fixture hashes to %s", x[1], x[2], x[3], want)
 		}
 	}
-	for _, mode := range []string{"up-go-api", "up-owned", "down-auth"} {
+	for _, mode := range []string{"up-go-api"} {
 		r := runBarrier(t, allProd().files(), allowFile(t, pinnedEntries(t, nil)), mode)
 		if !bwPassed(r) || r.stderr != "" {
 			t.Fatalf("%s: rc=%d stdout=%q stderr=%q", mode, r.rc, r.stdout, r.stderr)
@@ -536,7 +536,7 @@ func TestBarrierAllowlistStillStops(t *testing.T) {
 }
 
 // The allowlist never reaches a go-api or auth-service check: with the full file, the go-api lines of the prod repro before
-// U1 stay, and only they (the scan items are cleared); an owned auth-service pod still STOPs up-owned; an entry that names
+// U1 stay, and only they (the scan items are cleared); an entry that names
 // a go-api or auth-service workload refuses the file before any kubectl call.
 func TestBarrierAllowlistNeverTouchesTheGoAPIAndAuthServiceChecks(t *testing.T) {
 	w := allProd()
@@ -548,12 +548,6 @@ func TestBarrierAllowlistNeverTouchesTheGoAPIAndAuthServiceChecks(t *testing.T) 
 	}
 	if _, n := clearedKeys(r.stdout); n != 9 {
 		t.Errorf("want the 9 scan items cleared, got %d: %q", n, r.stdout)
-	}
-
-	w = allProd()
-	w.authPods[0] = bwAuthPod("a1", "true")
-	if r := runBarrier(t, w.files(), allowFile(t, pinnedEntries(t, nil)), "up-owned"); r.rc == 0 || !strings.Contains(r.stderr, "an auth-service pod is already owned") {
-		t.Fatalf("up-owned with an owned auth-service pod: rc=%d stderr=%q", r.rc, r.stderr)
 	}
 
 	for _, line := range []string{

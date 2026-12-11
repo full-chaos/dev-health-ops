@@ -2,17 +2,14 @@
 # CHAOS-11606: the roll-order barrier of the users-owned flip. READ-ONLY: kubectl get with jsonpath, nothing else.
 # It prints no secret and no env dump: the only env values read are AUTH_USERS_OWNED and AUTH_PROXY_CREDENTIALS, by name.
 #
-#   up-go-api   after the stage goApi release (U1): go-api settled, no old ReplicaSet pod, every go-api pod forwards and
+#   up-go-api   after the phase-4 roll (runbook step 3): go-api settled, no old ReplicaSet pod, every go-api pod forwards and
 #               carries AUTH_USERS_OWNED=true, and no pod, Job or CronJob of the namespace (every container, init and
 #               ephemeral containers included) runs an `admin users` verb.
-#   up-owned    the same checks again, right before the stage owned release (U3), and no auth-service pod is owned yet.
-#   down-auth   after the first rollback release (D1): no auth-service pod (a terminating one counts) carries
-#               AUTH_USERS_OWNED, and the auth-service Deployment is settled. Only then may go-api go to phase 3.
 #
 # Exit 0 = the next step may run. Any other exit = STOP: a check failed, or kubectl failed (it fails closed).
 # On success the last line is `barrier_ok mode=<mode> time=<UTC time>`: keep the time for the report.
 #
-# The admin users scan (up-go-api, up-owned and down-auth) is FAIL-CLOSED. Every container of every pod, Job and CronJob of the
+# The admin users scan (up-go-api) is FAIL-CLOSED. Every container of every pod, Job and CronJob of the
 # namespace STOPs the barrier, naming kind, object and container, unless it is exactly a trusted server container; it STOPs on a
 # mention of dho, a shell with a -c flag (sh, bash, ash, dash, zsh, ksh), `$(`, a backtick, `${`, eval, or the words admin and users
 # together; a row that does not split cleanly STOPs too. A false STOP is cleared by hand by the operator, or by an allowlist entry.
@@ -48,8 +45,8 @@ MODE="${1:-}"
 die() { printf 'barrier FAILED: %s\n' "$1" >&2; exit 1; }
 
 case "$MODE" in
-up-go-api | up-owned | down-auth) ;;
-*) die "usage: auth-users-owned-barrier.sh up-go-api|up-owned|down-auth [--plan]" ;;
+up-go-api) ;;
+*) die "usage: auth-users-owned-barrier.sh up-go-api [--plan]" ;;
 esac
 if [ "${2:-}" = "--plan" ]; then
   printf 'plan: namespace=%s mode=%s; only kubectl get -o jsonpath; no exec, no secret read\n' "$NAMESPACE" "$MODE"
@@ -321,33 +318,10 @@ no_other_users_writer() {
   allow_unused
 }
 
-OWNED_N=0
-auth_service_owned_pods() { # sets OWNED_N
-  local rows
-  kget auth-service pods '{range .items[*]}{.metadata.name}|{.spec.containers[?(@.name=="auth-service")].env[?(@.name=="AUTH_USERS_OWNED")].value}{"\n"}{end}'
-  rows="$KOUT"
-  OWNED_N="$(printf '%s\n' "$rows" | awk -F'|' '$2 == "true" { n++ } END { print n + 0 }')"
-}
-
-case "$MODE" in
-up-go-api | up-owned)
-  deployment_settled go-api
-  old_replicasets_empty go-api
-  go_api_forwards
-  no_other_users_writer
-  if [ "$MODE" = up-owned ]; then
-    auth_service_owned_pods
-    [ "$OWNED_N" -eq 0 ] || fail "an auth-service pod is already owned: stage owned must not have rolled yet"
-  fi
-  ;;
-down-auth)
-  deployment_settled auth-service
-  old_replicasets_empty auth-service
-  auth_service_owned_pods
-  [ "$OWNED_N" -eq 0 ] || fail "an auth-service pod still carries AUTH_USERS_OWNED=true"
-  no_other_users_writer
-  ;;
-esac
+deployment_settled go-api
+old_replicasets_empty go-api
+go_api_forwards
+no_other_users_writer
 
 [ "$FAILS" -eq 0 ] || die "$FAILS check(s) failed; do not run the next step"
 printf 'barrier_ok mode=%s time=%s\n' "$MODE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"

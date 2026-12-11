@@ -66,7 +66,7 @@ func matchOriginSite(_ *ast.File, stack []ast.Node) []string {
 
 // notAnOriginRule are the production sites that compare a Host, Port or Scheme field and are not a credential origin rule.
 var notAnOriginRule = map[string]astcensus.Row{
-	astcensus.Key("internal/platform/config/config.go", "parseWithDriver", "compare URL origin"): {
+	astcensus.Key("internal/platform/config/config_dsn.go", "parseWithDriver", "compare URL origin"): {
 		Count: 2, Why: "database endpoint count (host and port of a DSN fallback), not a URL",
 	},
 	astcensus.Key("internal/storage/postgres/runtime.go", "sameEndpoint", "compare URL origin"): {

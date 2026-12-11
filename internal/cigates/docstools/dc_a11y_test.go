@@ -274,15 +274,20 @@ func TestUTF8DecodeMessageMatchesPython(t *testing.T) {
 
 // A character reference of more than 4300 digits raises ValueError in Python's html.unescape, uncaught by the audit.
 
-// Script and style bodies are raw text: a tag-like string inside them is not an element of the page.
+// Script and style bodies are raw text: a tag-like string inside them is not an element of the page. Both sit in the
+// content article, where an <img> without alt is a finding.
 func TestAuditHTMLRawTextHoldsNoElements(t *testing.T) {
-	page := "<html lang=en><head><title>T</title><style>a:after{content:\"<img>\"}</style></head><body><a class=md-skip href=#x>skip</a>" +
-		"<main><article class=md-content__inner><h1>H</h1><script>var s = '<img><a href=x></a>';</script></article></main></body></html>"
-	if got, err := dcAuditHTMLText(page, "x.html"); err != nil || len(got) != 0 {
-		t.Errorf("findings %q, %v; want none", got, err)
-	}
-	broken := strings.Replace(page, "var s = '<img><a href=x></a>';", "</script><img>", 1)
-	if got, _ := dcAuditHTMLText(broken, "x.html"); len(got) != 1 || !strings.Contains(got[0], "missing an alt") {
-		t.Errorf("a real <img> without alt: findings %q", got)
+	const head = "<html lang=en><head><title>T</title></head><body><a class=md-skip href=#x>skip</a><main><article class=md-content__inner><h1>H</h1>"
+	const tail = "</article></main></body></html>"
+	for _, c := range []struct{ name, inside, broken string }{
+		{"script", "<script>var s = '<img><a href=x></a>';</script>", "<script>var s = 1;</script><img>"},
+		{"style", "<style>a:after{content:\"<img>\"}</style>", "<style>a{}</style><img>"},
+	} {
+		if got, err := dcAuditHTMLText(head+c.inside+tail, "x.html"); err != nil || len(got) != 0 {
+			t.Errorf("%s: findings %q, %v; want none", c.name, got, err)
+		}
+		if got, _ := dcAuditHTMLText(head+c.broken+tail, "x.html"); len(got) != 1 || !strings.Contains(got[0], "missing an alt") {
+			t.Errorf("%s: a real <img> without alt: findings %q", c.name, got)
+		}
 	}
 }

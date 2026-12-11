@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"html"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -116,7 +115,7 @@ func TestHelperUnescapeMatchesPython(t *testing.T) {
 	diffs := 0
 	for _, r := range rows {
 		in := r.str(t, r.In)
-		got := html.UnescapeString(in)
+		got, _ := dcPlainText(in)
 		want := ""
 		if r.Err == nil {
 			want = r.str(t, r.Out)
@@ -127,8 +126,9 @@ func TestHelperUnescapeMatchesPython(t *testing.T) {
 			diffs++
 			want = pinned
 		}
+		want = strings.ToLower(want)
 		if got != want {
-			t.Errorf("unescape(%q) = %q, want %q", in, got, want)
+			t.Errorf("search text of %q = %q, want %q", in, got, want)
 		}
 	}
 	if diffs != len(helperUnescapeDiffs) {
@@ -148,12 +148,44 @@ func TestHelperLowerMatchesPython(t *testing.T) {
 			diffs++
 			want = pinned
 		}
-		if got := strings.ToLower(in); got != want {
+		got, _ := dcPlainText(in)
+		if got != want {
 			t.Errorf("lower(%q) = %q, want %q", in, got, want)
 		}
 	}
 	if diffs != len(helperLowerDiffs) {
 		t.Errorf("%d pinned differences used of %d", diffs, len(helperLowerDiffs))
+	}
+}
+
+// Search text inputs where the Go unescape gives another text than Python 3.14.7 and no recorded row covers them (the
+// review of CHAOS-15213 slice 4b): a numeric reference above U+10FFFF wraps in int32 (Python: U+FFFD), a one-digit
+// reference at the very end stays as written (Python decodes it), and a reference to a control character is kept
+// (Python drops it). Pinned as what dcPlainText gives; no shipped page has them.
+var searchTextDifferences = []struct{ in, python, got string }{
+	{"&#4294967361;", "\ufffd", "a"},
+	{"x &#9", "x \t", "x &#9"},
+	{"a&#1;b", "ab", "a\x01b"},
+}
+
+func TestSearchTextDifferencesFromPythonArePinned(t *testing.T) {
+	for _, d := range searchTextDifferences {
+		got, err := dcPlainText(d.in)
+		if err != nil || got != d.got {
+			t.Errorf("search text of %q = %q, %v; pinned %q", d.in, got, err, d.got)
+		}
+		if d.got == d.python {
+			t.Errorf("%q is pinned as a difference but equals Python's %q", d.in, d.python)
+		}
+	}
+}
+
+// The host name of a link is lower-cased by strings.ToLower where puHostname used its own table (U+0130 gives "i").
+func TestHostnameIsLowerCased(t *testing.T) {
+	for in, want := range map[string]string{"EXAMPLE.Org:80": "example.org", "\u0130.EXAMPLE": "i.example", "[::1]": "::1"} {
+		if got, ok := puHostname(in); !ok || got != want {
+			t.Errorf("puHostname(%q) = %q, %v; want %q", in, got, ok, want)
+		}
 	}
 }
 

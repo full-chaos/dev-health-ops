@@ -1,6 +1,6 @@
 // Package childinputs gates the go test files that start a child process. A child (helm, bash, go, git) can read files
 // go test does not list as test inputs, so an edit to them keeps a cached "ok" (CHAOS-11747). A package whose test files
-// call exec.Command or exec.CommandContext with a program other than os.Args[0] must call cacheinputs.Track in a test
+// call exec.Command or exec.CommandContext with a program other than os.Args[0] must call cacheinputs.Track (or TrackRepo, TrackRepoHere: they track every git-tracked file) in a test
 // file, or have one exempt.tsv row that names its class (the programs its tests start) and a reason.
 //
 // Named limits: only direct os/exec calls in *_test.go files are seen (a helper in a non-test file, or another exec
@@ -95,7 +95,7 @@ func scanFile(pkgs map[string]*execs, pkg, name string, src []byte) error {
 			return true
 		}
 		switch {
-		case trackName != "" && receiver.Name == trackName && selector.Sel.Name == "Track":
+		case trackName != "" && receiver.Name == trackName && (selector.Sel.Name == "Track" || selector.Sel.Name == "TrackRepo" || selector.Sel.Name == "TrackRepoHere"):
 			entry.tracked = true
 		case execName != "" && receiver.Name == execName && (selector.Sel.Name == "Command" || selector.Sel.Name == "CommandContext"):
 			at := 0

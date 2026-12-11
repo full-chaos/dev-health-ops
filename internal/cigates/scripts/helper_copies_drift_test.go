@@ -14,7 +14,7 @@ import (
 // copy cannot silently diverge, and a new package that copies a helper file is covered without editing a list.
 
 var (
-	copiedWholeFile = []string{"ci_script_helpers_test.go", "repo_inputs_test.go"}
+	copiedWholeFile = []string{"ci_script_helpers_test.go"}
 	// Files whose functions are copies of functions defined in a source file of the same tree; the source is found by scanning.
 	copiedFuncFiles = []string{"support_test.go", "affected_helpers_test.go"}
 	funcDecl        = regexp.MustCompile(`(?ms)^func (\w+)\(.*?^}\n`)

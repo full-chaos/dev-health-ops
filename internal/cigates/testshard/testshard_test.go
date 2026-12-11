@@ -16,7 +16,7 @@ import (
 )
 
 // CHAOS-10355: the go-quality test leg runs as three weighted shards (`check_go.sh ci-leg test K 3`). These guards drive the
-// real ci/check_go.sh, ci/go_race_shard.awk and ci/go_test_weights.tsv; the leg-count pin is the Go port of the workflow
+// real ci/check_go.sh, its planner (shardplan) and ci/go_test_weights.tsv; the leg-count pin is the Go port of the workflow
 // matrix check of tests/tooling/test_go_quality_legs.py.
 
 const shardCount = 13

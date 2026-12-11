@@ -1,6 +1,6 @@
 # Race weights, one file per package (CHAOS-10300)
 
-Measured wall seconds of one package under `go test -race` (CHAOS-6690). ci/go_race_shard.awk balances the race shards by
+Measured wall seconds of one package under `go test -race` (CHAOS-6690). `shardplan plan` (internal/cigates/shardplan) balances the race shards by
 these weights. A wrong weight costs balance, never coverage: the shards always partition the full package list.
 
 - One file per package of the root module: `race_weights_file_name PACKAGE` of ci/check_go.sh: `_` becomes `_u`, `/` becomes `__`, so no two packages share a name, and the root package is `_root.tsv`; for example `internal/httpguard` is

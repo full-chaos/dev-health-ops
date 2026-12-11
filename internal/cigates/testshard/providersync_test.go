@@ -8,8 +8,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
 )
 
 // CHAOS-8166: internal/providersync runs in every race leg, one weight-balanced test-name shard each. Go port of section 7 of
@@ -18,10 +19,9 @@ import (
 // providersyncSliceFailed is the die message of ci/check_go.sh when the slicer of a providersync shard fails.
 const providersyncSliceFailed = "shardplan providersync failed"
 
-func providersyncPaths(t *testing.T) (weights, awk string) {
+func providersyncWeights(t *testing.T) string {
 	t.Helper()
-	root := repoRoot(t)
-	return filepath.Join(root, "ci", "go_providersync_race_weights.tsv"), filepath.Join(root, "ci", "go_providersync_race_shard.awk")
+	return filepath.Join(repoRoot(t), "ci", "go_providersync_race_weights.tsv")
 }
 
 func providersyncWrite(t *testing.T, name, text string) string {
@@ -49,22 +49,32 @@ func providersyncNames(t *testing.T) []string {
 	return names
 }
 
-var providersyncShardMemo sync.Map // key -> []string; the awk and weights paths of a planted case are unique temp files
+// providersyncSlicing cuts the providersync test names into count race slices and returns slice shard: the slicer
+// check_go.sh builds (shardplan providersync) or a planted awk program.
+type providersyncSlicing func(t *testing.T, weights string, names []string, shard, count int) ([]string, error)
 
-func providersyncShard(t *testing.T, awk, weights string, names []string, shard, count int) ([]string, error) {
-	t.Helper()
-	key := strings.Join([]string{awk, weights, strconv.Itoa(shard), strconv.Itoa(count), strings.Join(names, "\n")}, "\x00")
-	if v, ok := providersyncShardMemo.Load(key); ok {
-		return v.([]string), nil
+// providersyncPlanner is shardplan.Providersync; a test with no row weighs defw ("" = its default, 20).
+func providersyncPlanner(defw string) providersyncSlicing {
+	return func(t *testing.T, weights string, names []string, shard, count int) ([]string, error) {
+		t.Helper()
+		r := shardplan.Providersync(shardplan.ProvidersyncConfig{Shard: strconv.Itoa(shard), Count: strconv.Itoa(count), Defw: defw,
+			Weights: planTable(weights)}, strings.Join(names, "\n")+"\n")
+		if err := planErr(r); err != nil {
+			return nil, err
+		}
+		return strings.Fields(r.Stdout), nil
 	}
-	cmd := exec.Command("awk", "-v", "shard="+strconv.Itoa(shard), "-v", "count="+strconv.Itoa(count), "-v", "weights="+weights, "-f", awk)
-	cmd.Stdin = strings.NewReader(strings.Join(names, "\n") + "\n")
-	out, err := cmd.Output()
-	res := strings.Fields(string(out))
-	if err == nil {
-		providersyncShardMemo.Store(key, res)
+}
+
+// providersyncAwk is a planted slicer: the awk program in file awk, with shard, count and weights as its variables.
+func providersyncAwk(awk string) providersyncSlicing {
+	return func(t *testing.T, weights string, names []string, shard, count int) ([]string, error) {
+		t.Helper()
+		cmd := exec.Command("awk", "-v", "shard="+strconv.Itoa(shard), "-v", "count="+strconv.Itoa(count), "-v", "weights="+weights, "-f", awk)
+		cmd.Stdin = strings.NewReader(strings.Join(names, "\n") + "\n")
+		out, err := cmd.Output()
+		return strings.Fields(string(out)), err
 	}
-	return res, err
 }
 
 func providersyncSorted(s []string) []string {
@@ -74,14 +84,14 @@ func providersyncSorted(s []string) []string {
 }
 
 // providersyncPartitionProblem returns "" when the shards for counts 2..4 are an exact, non-empty partition of names.
-func providersyncPartitionProblem(t *testing.T, awk, weights string, names []string) string {
+func providersyncPartitionProblem(t *testing.T, slicer providersyncSlicing, weights string, names []string) string {
 	t.Helper()
 	for count := 2; count <= 4; count++ {
 		var got []string
 		for shard := 1; shard <= count; shard++ {
-			part, err := providersyncShard(t, awk, weights, names, shard, count)
+			part, err := slicer(t, weights, names, shard, count)
 			if err != nil {
-				return fmt.Sprintf("shard %d/%d: awk failed: %v", shard, count, err)
+				return fmt.Sprintf("shard %d/%d: the slicer failed: %v", shard, count, err)
 			}
 			if len(part) == 0 {
 				return fmt.Sprintf("providersync race shard %d/%d is empty", shard, count)
@@ -118,7 +128,7 @@ func providersyncParseWeights(t *testing.T, path string) (keys []string, weights
 }
 
 // providersyncWeightsProblem returns "" when the weights are sorted, unique, name real tests and balance 3 shards.
-func providersyncWeightsProblem(t *testing.T, awk, weightsPath string, names []string) string {
+func providersyncWeightsProblem(t *testing.T, slicer providersyncSlicing, weightsPath string, names []string) string {
 	t.Helper()
 	keys, weights := providersyncParseWeights(t, weightsPath)
 	if !sort.StringsAreSorted(keys) {
@@ -145,9 +155,9 @@ func providersyncWeightsProblem(t *testing.T, awk, weightsPath string, names []s
 	var totals []int
 	sum, max := 0, 0
 	for shard := 1; shard <= 3; shard++ {
-		part, err := providersyncShard(t, awk, weightsPath, names, shard, 3)
+		part, err := slicer(t, weightsPath, names, shard, 3)
 		if err != nil {
-			return "awk failed: " + err.Error()
+			return "the slicer failed: " + err.Error()
 		}
 		tot := 0
 		for _, n := range part {
@@ -172,15 +182,14 @@ func providersyncWeightsProblem(t *testing.T, awk, weightsPath string, names []s
 
 func TestProvidersyncEveryTestIsInExactlyOneRaceShard(t *testing.T) {
 	t.Parallel()
-	weights, awk := providersyncPaths(t)
-	if p := providersyncPartitionProblem(t, awk, weights, providersyncNames(t)); p != "" {
+	if p := providersyncPartitionProblem(t, providersyncPlanner(""), providersyncWeights(t), providersyncNames(t)); p != "" {
 		t.Fatal(p)
 	}
 }
 
 func TestProvidersyncPlantedPartitionGuardFailsOnLostDuplicatedOrEmptyShard(t *testing.T) {
 	t.Parallel()
-	weights, _ := providersyncPaths(t)
+	weights := providersyncWeights(t)
 	names := providersyncNames(t)
 	mutants := map[string]string{
 		"loses a test":      "$0 ~ /^Test/ && NR > 1 && (++n - 1) % count + 1 == shard { print }\n",
@@ -188,23 +197,22 @@ func TestProvidersyncPlantedPartitionGuardFailsOnLostDuplicatedOrEmptyShard(t *t
 		"empty last shard":  "$0 ~ /^Test/ && shard < count { print }\n",
 	}
 	for name, body := range mutants {
-		if providersyncPartitionProblem(t, providersyncWrite(t, "m.awk", body), weights, names) == "" {
-			t.Errorf("partition guard accepted an awk that %s", name)
+		if providersyncPartitionProblem(t, providersyncAwk(providersyncWrite(t, "m.awk", body)), weights, names) == "" {
+			t.Errorf("partition guard accepted a slicer that %s", name)
 		}
 	}
 }
 
 func TestProvidersyncRaceWeightsNameRealTestsAndBalance(t *testing.T) {
 	t.Parallel()
-	weights, awk := providersyncPaths(t)
-	if p := providersyncWeightsProblem(t, awk, weights, providersyncNames(t)); p != "" {
+	if p := providersyncWeightsProblem(t, providersyncPlanner(""), providersyncWeights(t), providersyncNames(t)); p != "" {
 		t.Fatal(p)
 	}
 }
 
 func TestProvidersyncPlantedWeightsGuardFailsOnUnsortedMissingDuplicateAndUnbalanced(t *testing.T) {
 	t.Parallel()
-	weights, awk := providersyncPaths(t)
+	weights := providersyncWeights(t)
 	names := providersyncNames(t)
 	keys, _ := providersyncParseWeights(t, weights)
 	if len(keys) < 2 {
@@ -217,12 +225,12 @@ func TestProvidersyncPlantedWeightsGuardFailsOnUnsortedMissingDuplicateAndUnbala
 		"duplicate": row(keys[0], 1000) + row(keys[0], 1000),
 	}
 	for name, body := range cases {
-		if providersyncWeightsProblem(t, awk, providersyncWrite(t, "w.tsv", body), names) == "" {
+		if providersyncWeightsProblem(t, providersyncPlanner(""), providersyncWrite(t, "w.tsv", body), names) == "" {
 			t.Errorf("weights guard accepted a %s table", name)
 		}
 	}
-	// A shard awk that puts every test in shard 1 is a lopsided split the balance bound must refuse.
-	lopsided := providersyncWrite(t, "lop.awk", "$0 ~ /^Test/ && shard == 1 { print }\n")
+	// A slicer that puts every test in shard 1 is a lopsided split the balance bound must refuse.
+	lopsided := providersyncAwk(providersyncWrite(t, "lop.awk", "$0 ~ /^Test/ && shard == 1 { print }\n"))
 	if providersyncWeightsProblem(t, lopsided, weights, names) == "" {
 		t.Error("weights guard accepted an unbalanced split")
 	}
@@ -244,6 +252,40 @@ func providersyncSlicer(t *testing.T, awk string) string {
 	t.Helper()
 	script := "#!/usr/bin/env bash\nargs=()\nwhile [ \"$#\" -gt 1 ]; do args+=(-v \"${1#-}=$2\"); shift 2; done\nexec awk \"${args[@]}\" -f '" + awk + "'\n"
 	p := filepath.Join(t.TempDir(), "slicer")
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// providersyncFixedSlicer writes a planted slicer for GO_PROVIDERSYNC_RACE_SHARD_CMD that prints the real slices of the
+// leg's 3 race slices (shardplan providersync over the real weights and listing), less the names of drop.
+func providersyncFixedSlicer(t *testing.T, drop ...string) string {
+	t.Helper()
+	weights, names := providersyncWeights(t), providersyncNames(t)
+	gone := map[string]bool{}
+	for _, n := range drop {
+		gone[n] = true
+	}
+	dir := t.TempDir()
+	for shard := 1; shard <= 3; shard++ {
+		part, err := providersyncPlanner("")(t, weights, names, shard, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keep []string
+		for _, n := range part {
+			if !gone[n] {
+				keep = append(keep, n+"\n")
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "slice-"+strconv.Itoa(shard)), []byte(strings.Join(keep, "")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "#!/usr/bin/env bash\ncat >/dev/null\nshard=\ncount=\nwhile [ \"$#\" -gt 1 ]; do\n\tcase \"$1\" in -shard) shard=$2 ;; -count) count=$2 ;; esac\n\tshift 2\ndone\n" +
+		"[ \"${count}\" = 3 ] || exit 2\nexec cat '" + dir + "'/slice-\"${shard}\"\n"
+	p := filepath.Join(dir, "slicer")
 	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +363,7 @@ func providersyncAssertListingCall(t *testing.T, r legRun) {
 
 func TestProvidersyncEachRaceLegRunsExactlyItsOwnSlice(t *testing.T) {
 	t.Parallel()
-	weights, awk := providersyncPaths(t)
+	weights := providersyncWeights(t)
 	names := providersyncNames(t)
 	var union []string
 	for shard := 1; shard <= 3; shard++ {
@@ -334,7 +376,7 @@ func TestProvidersyncEachRaceLegRunsExactlyItsOwnSlice(t *testing.T) {
 			t.Fatalf("leg %d: want one providersync call, got %v", shard, calls)
 		}
 		ran := providersyncRunNames(t, calls[0])
-		want, err := providersyncShard(t, awk, weights, names, shard, 3)
+		want, err := providersyncPlanner("")(t, weights, names, shard, 3)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -349,10 +391,10 @@ func TestProvidersyncEachRaceLegRunsExactlyItsOwnSlice(t *testing.T) {
 	}
 }
 
-func TestProvidersyncPlantedLegSliceDiffersFromTheExpectedSliceUnderAnotherAwk(t *testing.T) {
+func TestProvidersyncPlantedLegSliceDiffersFromTheExpectedSliceUnderAnotherSlicer(t *testing.T) {
 	t.Parallel()
 	// A valid partition with another assignment: leg 1 runs a different slice, so the own-slice comparison must see it.
-	weights, awk := providersyncPaths(t)
+	weights := providersyncWeights(t)
 	names := providersyncNames(t)
 	rr := providersyncWrite(t, "rr.awk", "$0 ~ /^Test/ { n++; if ((n - 1) % count + 1 == shard) print }\n")
 	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_CMD="+providersyncSlicer(t, rr))
@@ -364,30 +406,17 @@ func TestProvidersyncPlantedLegSliceDiffersFromTheExpectedSliceUnderAnotherAwk(t
 		t.Fatalf("want one providersync call: %v", calls)
 	}
 	ran := providersyncRunNames(t, calls[0])
-	want, _ := providersyncShard(t, awk, weights, names, 1, 3)
+	want, _ := providersyncPlanner("")(t, weights, names, 1, 3)
 	if strings.Join(providersyncSorted(ran), "\n") == strings.Join(providersyncSorted(want), "\n") {
-		t.Error("planted awk produced the same slice; the own-slice guard could not fail")
+		t.Error("the planted slicer produced the same slice; the own-slice guard could not fail")
 	}
 }
 
-func providersyncMutatedAwk(t *testing.T, from, to string) string {
-	t.Helper()
-	_, awk := providersyncPaths(t)
-	b, err := os.ReadFile(awk)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(b), from) {
-		t.Fatalf("real awk does not contain %q", from)
-	}
-	return providersyncWrite(t, "mut.awk", strings.Replace(string(b), from, to, 1))
-}
-
-func TestProvidersyncShardAwkThatLosesATestFailsTheLegAtThePartitionCheck(t *testing.T) {
+func TestProvidersyncSlicerThatLosesATestFailsTheLegAtThePartitionCheck(t *testing.T) {
 	t.Parallel()
 	// Every shard stays non-empty, so only the exact-partition comparison can catch the lost test.
-	broken := providersyncMutatedAwk(t, "$0 ~ /^Test/ {", "$0 ~ /^Test/ && NR > 1 {")
-	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_CMD="+providersyncSlicer(t, broken))
+	broken := providersyncFixedSlicer(t, providersyncNames(t)[0])
+	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_CMD="+broken)
 	if r.Err == nil {
 		t.Fatalf("leg passed: %s", r.Stdout)
 	}
@@ -399,11 +428,11 @@ func TestProvidersyncShardAwkThatLosesATestFailsTheLegAtThePartitionCheck(t *tes
 	}
 }
 
-func TestProvidersyncPlantedLostTestAwkIsTheOnlyDifferenceFromTheRealAwk(t *testing.T) {
+func TestProvidersyncPlantedLostTestSlicerIsTheOnlyDifferenceFromTheRealSlicer(t *testing.T) {
 	t.Parallel()
-	// Same mutation text with no change: the leg passes, so the failure above comes from the lost test alone.
-	same := providersyncMutatedAwk(t, "$0 ~ /^Test/ {", "$0 ~ /^Test/ {")
-	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_CMD="+providersyncSlicer(t, same))
+	// The same fixed slicer with no name dropped: the leg passes, so the failure above comes from the lost test alone.
+	same := providersyncFixedSlicer(t)
+	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_CMD="+same)
 	if r.Err != nil || strings.Contains(r.Stderr, "not an exact partition") {
 		t.Fatalf("unmutated copy failed: %v\n%s", r.Err, r.Stderr)
 	}
@@ -490,7 +519,7 @@ func providersyncSwapAwk(t *testing.T) string {
 			" if (shard == 2 && !done) { done = 1; print first } else print } }\n")
 }
 
-func TestProvidersyncShardAwkThatSwapsATestFailsAtTheSetCompare(t *testing.T) {
+func TestProvidersyncSlicerThatSwapsATestFailsAtTheSetCompare(t *testing.T) {
 	t.Parallel()
 	// Shard 2 runs the first test instead of its own first one: every shard non-empty, count unchanged, so only the
 	// sorted-set comparison can catch "one test twice, one test lost".
@@ -506,15 +535,15 @@ func TestProvidersyncShardAwkThatSwapsATestFailsAtTheSetCompare(t *testing.T) {
 	}
 }
 
-func TestProvidersyncPlantedSwapAwkKeepsEveryShardNonEmptyAndTheCount(t *testing.T) {
+func TestProvidersyncPlantedSwapSlicerKeepsEveryShardNonEmptyAndTheCount(t *testing.T) {
 	t.Parallel()
 	// Proves the swap mutant evades the cheap checks (non-empty shards, same total), so the set compare is the only catch.
 	names := providersyncNames(t)
-	weights, _ := providersyncPaths(t)
-	swap := providersyncSwapAwk(t)
+	weights := providersyncWeights(t)
+	swap := providersyncAwk(providersyncSwapAwk(t))
 	total := 0
 	for shard := 1; shard <= 3; shard++ {
-		part, err := providersyncShard(t, swap, weights, names, shard, 3)
+		part, err := swap(t, weights, names, shard, 3)
 		if err != nil || len(part) == 0 {
 			t.Fatalf("shard %d empty or failed: %v", shard, err)
 		}
@@ -528,7 +557,7 @@ func TestProvidersyncPlantedSwapAwkKeepsEveryShardNonEmptyAndTheCount(t *testing
 	}
 }
 
-func providersyncBalanceSizes(t *testing.T, awk string) []int {
+func providersyncBalanceSizes(t *testing.T, slicer providersyncSlicing) []int {
 	t.Helper()
 	// One heavy listed test and six unlisted ones over three shards.
 	weights := providersyncWrite(t, "w.tsv", "TestHeavy\t1000\n")
@@ -538,36 +567,34 @@ func providersyncBalanceSizes(t *testing.T, awk string) []int {
 	}
 	var sizes []int
 	for shard := 1; shard <= 3; shard++ {
-		part, err := providersyncShard(t, awk, weights, names, shard, 3)
+		part, err := slicer(t, weights, names, shard, 3)
 		if err != nil {
 			t.Fatal(err)
 		}
 		sizes = append(sizes, len(part))
-		if shard == 1 && awk != "" && (len(part) != 1 || part[0] != "TestHeavy") {
+		if shard == 1 && (len(part) != 1 || part[0] != "TestHeavy") {
 			sizes = append(sizes, -1) // heavy test not alone: flagged by the caller
 		}
 	}
 	return sizes
 }
 
-func TestProvidersyncShardAwkBalancesByWeightAndWeighsAnUnlistedTest(t *testing.T) {
+func TestProvidersyncSlicerBalancesByWeightAndWeighsAnUnlistedTest(t *testing.T) {
 	t.Parallel()
 	// By weight the heavy test sits alone and the six unlisted tests (default weight > 0) split 3/3.
-	_, awk := providersyncPaths(t)
-	got := providersyncBalanceSizes(t, awk)
+	got := providersyncBalanceSizes(t, providersyncPlanner(""))
 	if fmt.Sprint(got) != "[1 3 3]" {
 		t.Fatalf("sizes %v, want [1 3 3]", got)
 	}
 }
 
-func TestProvidersyncPlantedAwkIgnoringWeightsOrWeighingUnlistedZeroIsCaught(t *testing.T) {
+func TestProvidersyncPlantedSlicerIgnoringWeightsOrWeighingUnlistedZeroIsCaught(t *testing.T) {
 	t.Parallel()
-	rr := providersyncWrite(t, "rr.awk", "$0 ~ /^Test/ { n++; if ((n - 1) % count + 1 == shard) print }\n")
+	rr := providersyncAwk(providersyncWrite(t, "rr.awk", "$0 ~ /^Test/ { n++; if ((n - 1) % count + 1 == shard) print }\n"))
 	if got := fmt.Sprint(providersyncBalanceSizes(t, rr)); got == "[1 3 3]" {
-		t.Errorf("an awk ignoring weights was not caught: %s", got)
+		t.Errorf("a slicer ignoring weights was not caught: %s", got)
 	}
-	zero := providersyncMutatedAwk(t, "defw = 20", "defw = 0")
-	if got := fmt.Sprint(providersyncBalanceSizes(t, zero)); got == "[1 3 3]" {
-		t.Errorf("an awk weighing unlisted tests 0 was not caught: %s", got)
+	if got := fmt.Sprint(providersyncBalanceSizes(t, providersyncPlanner("0"))); got == "[1 3 3]" {
+		t.Errorf("a slicer weighing unlisted tests 0 was not caught: %s", got)
 	}
 }

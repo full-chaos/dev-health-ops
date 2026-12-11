@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
 )
 
 // CHAOS-10300: the race weights are one file per package (ci/go_race_weights.d/<race_weights_file_name of the package>.tsv, one row each),
@@ -111,8 +113,8 @@ func TestRaceWeightsFiles(t *testing.T) {
 	}
 }
 
-// TestRaceShardPlanIgnoresFileOrder: the shard awk reads the rows as a lookup, so the same rows in any order give the
-// same partition. This is what makes concatenating a directory safe.
+// TestRaceShardPlanIgnoresFileOrder: the race plan (shardplan) reads the rows as a lookup, so the same rows in any order give
+// the same partition. This is what makes concatenating a directory safe.
 func TestRaceShardPlanIgnoresFileOrder(t *testing.T) {
 	t.Parallel()
 	root := rootOf(t)
@@ -131,30 +133,24 @@ func TestRaceShardPlanIgnoresFileOrder(t *testing.T) {
 		t.Fatalf("only %d weight files under %s", len(rows), weightsDir)
 	}
 	sort.Strings(rows)
-	forward := filepath.Join(t.TempDir(), "forward.tsv")
-	backward := filepath.Join(t.TempDir(), "backward.tsv")
 	rev := make([]string, len(rows))
 	for i, r := range rows {
 		rev[len(rows)-1-i] = r
 	}
-	if err := os.WriteFile(forward, []byte(strings.Join(rows, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(backward, []byte(strings.Join(rev, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	forward := shardplan.Table{Path: "forward.tsv", Text: strings.Join(rows, "\n") + "\n"}
+	backward := shardplan.Table{Path: "backward.tsv", Text: strings.Join(rev, "\n") + "\n"}
 	list := freeSpec{dir: root, env: inheritedEnv(nil)}.run("go", "list", "./...")
 	if list.code != 0 {
 		t.Fatalf("go list: %s", list.stderr)
 	}
 	for _, shard := range []string{"1", "2", "3"} {
 		var out [2]string
-		for i, w := range []string{forward, backward} {
-			r := freeSpec{dir: root, env: inheritedEnv(nil), stdin: []byte(list.stdout)}.run("awk", "-v", "mod=github.com/full-chaos/dev-health-ops", "-v", "shard="+shard, "-v", "count=3", "-v", "weights="+w, "-f", "ci/go_race_shard.awk")
-			if r.code != 0 || r.stdout == "" {
-				t.Fatalf("shard %s: exit %d %q %s", shard, r.code, r.stdout, r.stderr)
+		for i, w := range []shardplan.Table{forward, backward} {
+			r := shardplan.Plan(shardplan.Config{Mod: "github.com/full-chaos/dev-health-ops", Shard: shard, Count: "3", Weights: w}, list.stdout)
+			if r.Code != 0 || r.Stdout == "" {
+				t.Fatalf("shard %s: exit %d %q %s", shard, r.Code, r.Stdout, r.Stderr)
 			}
-			out[i] = r.stdout
+			out[i] = r.Stdout
 		}
 		if out[0] != out[1] {
 			t.Errorf("shard %s differs when the weight rows come in reverse order", shard)
@@ -162,7 +158,7 @@ func TestRaceShardPlanIgnoresFileOrder(t *testing.T) {
 	}
 }
 
-// mergedWeights writes every row of ci/go_race_weights.d to one temp file, the one weights stream the shard awk reads.
+// mergedWeights writes every row of ci/go_race_weights.d to one temp file, the one weights stream the race plan reads.
 func mergedWeights(t *testing.T, root string) string {
 	t.Helper()
 	var b strings.Builder

@@ -1,4 +1,4 @@
-# Packages that run ALONE in a race leg (CHAOS-10289): ci/go_race_shard.awk leaves them out of the weight-balanced split,
+# Packages that run ALONE in a race leg (CHAOS-10289): shardplan plan leaves them out of the weight-balanced split,
 # hands each to the then-lightest shard, and check_go.sh runs them in their own `go test -race` invocation after the
 # shard's other packages and its providersync slice have finished. Format: package<TAB>reason. Key = import path relative
 # to the module root. Sorted (LC_ALL=C), no duplicates; every row names a real package that has a row in

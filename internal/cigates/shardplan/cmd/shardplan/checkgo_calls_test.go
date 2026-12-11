@@ -17,28 +17,20 @@ import (
 // The recording cell (CHAOS-15235 r1 F1): the planner calls of ci/check_go.sh are captured from the script itself. Its planner
 // functions run, extracted from ci/check_go.sh with the top-level settings they read, under a fake go that lists recorded
 // packages and a recording stand-in for the built planner (shardplan_bin). The stand-in keeps the argv and stdin of every call
-// (and a copy of each /dev/fd or temp-file argument), then prints what the awk script the verb replaced prints for the same
-// values, so the callers downstream of a call (a part loop, a leg's guard) run on. Each captured call is then checked twice:
-// its flags against the awk variables the script passed before PR2a (the planner wiring), and the verb (run, in this process)
-// against the awk on the captured argv and stdin (the port).
+// (and a copy of each /dev/fd or temp-file argument), then runs the verb through this test binary (run, as the built planner
+// runs it), so the callers downstream of a call (a part loop, a leg's guard) run on. Each captured call is then checked against
+// the verb and flags its site passes (the planner wiring, as PR2a proved them equal to the awk calls they replaced).
 
 const nestedModuleDir = "tests/compatibility/river/nminus1"
 
-// plannerScript is one verb of cmd/shardplan, the awk script it replaced, and the awk variables of its flags. Every flag
-// carries the name of the variable it replaced, so the list of names is the mapping; a captured flag that is not listed
-// fails the cell.
-type plannerScript struct {
-	verb string
-	awk  string
-	vars string
-}
+// cellVerbEnv set to 1 makes this test binary the planner: the recording stand-in runs a captured call through it.
+const cellVerbEnv = "SHARDPLAN_CELL_VERB"
 
-var plannerScripts = []plannerScript{
-	{"plan", "go_race_shard.awk", "mod shard count weights solo part pin splits tests tapart serial serialx chain rserial rk rcap apart defw cutkey cutparts cutpart restpart"},
-	{"cut", "go_race_shard.awk", "cutkey cutparts cutpart restpart tests"},
-	{"providersync", "go_providersync_race_shard.awk", "shard count weights defw"},
-	{"missing-rows", "go_race_missing_rows.awk", "mod weights"},
-	{"unweighted-slow", "go_race_unweighted_slow.awk", "weights thresh failthresh label rowprefix rowunit summary"},
+func TestMain(m *testing.M) {
+	if os.Getenv(cellVerbEnv) == "1" {
+		os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
 }
 
 // checkGoPlannerFunctions are the functions of ci/check_go.sh the families run, with what they call.
@@ -92,7 +84,7 @@ var plannerFamilies = []struct {
 	{"race-leg", false, "MODULE_DIRS=(.)\n" + `race_shard_packages() { if [ -z "${5:-}" ]; then cat "${CELL_RACE_ITEMS}"; fi; }` + "\ncheck_providersync_race_shard() { :; }\ncheck_race_shard 1 1 >/dev/null"},
 }
 
-// recordingPlanner is the stand-in for the built planner: it keeps each call and prints the replaced awk's answer.
+// recordingPlanner is the stand-in for the built planner: it keeps each call and answers it with the verb (this test binary).
 const recordingPlanner = `#!/usr/bin/env bash
 set -u
 n=$(( $(cat "${RECORD_DIR}/n" 2>/dev/null || printf 0) + 1 ))
@@ -110,17 +102,7 @@ for a in "$@"; do
 done
 printf '%s\0' "${args[@]}" >"${call}/argv"
 cat >"${call}/stdin"
-case "${args[0]}" in
-	plan|cut) script=go_race_shard.awk ;;
-	providersync) script=go_providersync_race_shard.awk ;;
-	missing-rows) script=go_race_missing_rows.awk ;;
-	unweighted-slow) script=go_race_unweighted_slow.awk ;;
-	*) exit 2 ;;
-esac
-set -- "${args[@]:1}"
-vars=()
-while [ "$#" -gt 1 ] && [ "${1#-}" != "$1" ]; do vars+=(-v "${1#-}=$2"); shift 2; done
-LC_ALL=C exec awk ${vars[@]+"${vars[@]}"} -f "${CELL_ROOT}/ci/${script}" "$@" <"${call}/stdin"
+SHARDPLAN_CELL_VERB=1 exec "${CELL_SELF}" "${args[@]}" <"${call}/stdin"
 `
 
 // fakeGo answers the go calls of the families from recorded files: the module path and package list of the root module
@@ -295,7 +277,7 @@ func (in recordedInputs) plannerCellFiles(t *testing.T, dir string, keys []strin
 	return []string{
 		"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME=" + dir, "TMPDIR=" + tmp, "GO_TEST_JSON_DIR=" + filepath.Join(tmp, "json"),
-		"CELL_ROOT=" + in.root, "CELL_MOD=" + repoModule, "CELL_NESTED_MOD=" + repoModule + "/" + nestedModuleDir, "CELL_PLANNER=" + planner,
+		"CELL_ROOT=" + in.root, "CELL_SELF=" + in.self, "CELL_MOD=" + repoModule, "CELL_NESTED_MOD=" + repoModule + "/" + nestedModuleDir, "CELL_PLANNER=" + planner,
 		"CELL_LIST=" + write("list.txt", lineText(importPathsOf(keys))), "CELL_AUTH_LIST=" + write("auth.txt", lineText(importPathsOf(auth))),
 		"CELL_AUTH_RACE_LIST=" + write("auth-race.txt", lineText(importPathsOf(authRace))), "CELL_NAMES=" + filepath.Join(dir, "names"),
 		"CELL_PS_JSON=" + write("ps.json", lineText(stream)), "CELL_TEST_PLAN=" + write("test-plan.txt", lineText(testPlan)),
@@ -420,14 +402,14 @@ func sortedText(s string) string {
 	return strings.Join(lines, "\n")
 }
 
-// wantCall is the verb and the flags (awk variable values) the awk call passed before PR2a. "@stream" is the rows of
+// wantCall is the verb and the flags a site passes (each named like the awk variable it replaced in PR2a). "@stream" is the rows of
 // ci/go_race_weights.d (race_weights_rows), "@rows:<key>" the rows of one race split package (name and seconds).
 type wantCall struct {
 	verb  string
 	flags map[string]string
 }
 
-// expectedPlannerCalls are the calls each family makes, in call order, as the awk calls passed them before PR2a.
+// expectedPlannerCalls are the calls each family makes, in call order, with the values the awk calls passed before PR2a.
 func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]plannerCall) map[string][]wantCall {
 	t.Helper()
 	ci := in.ci
@@ -512,8 +494,8 @@ func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]p
 	return expected
 }
 
-// wiringProblems checks each captured call against the awk call of the same site before PR2a: the same verb, the same
-// flags (awk variables) with the same values, and the -json file argument of a guard.
+// wiringProblems checks each captured call against the expected call of its site: the same verb, the same flags with the
+// same values, and the -json file argument of a guard.
 func (in recordedInputs) wiringProblems(t *testing.T, calls map[string][]plannerCall, families []string) []string {
 	t.Helper()
 	stream := sortedText(readFile(t, in.raceWeights))
@@ -546,7 +528,7 @@ func (in recordedInputs) wiringProblems(t *testing.T, calls map[string][]planner
 				expect, ok := w.flags[flag]
 				switch {
 				case !ok:
-					problems = append(problems, fmt.Sprintf("%s: -%s %q, which the awk call did not pass", name, flag, value))
+					problems = append(problems, fmt.Sprintf("%s: -%s %q, which the site does not pass", name, flag, value))
 				case expect == "@stream":
 					if sortedText(readFile(t, value)) != stream {
 						problems = append(problems, fmt.Sprintf("%s: -%s is not the rows of ci/go_race_weights.d", name, flag))
@@ -556,12 +538,12 @@ func (in recordedInputs) wiringProblems(t *testing.T, calls map[string][]planner
 						problems = append(problems, fmt.Sprintf("%s: -%s is not the rows of %s", name, flag, strings.TrimPrefix(expect, "@rows:")))
 					}
 				case value != expect:
-					problems = append(problems, fmt.Sprintf("%s: -%s %q, the awk call passed %q", name, flag, value, expect))
+					problems = append(problems, fmt.Sprintf("%s: -%s %q, the site passes %q", name, flag, value, expect))
 				}
 			}
 			for flag, value := range w.flags {
 				if _, ok := flags[flag]; !ok {
-					problems = append(problems, fmt.Sprintf("%s: no -%s, the awk call passed %q", name, flag, value))
+					problems = append(problems, fmt.Sprintf("%s: no -%s, the site passes %q", name, flag, value))
 				}
 			}
 			if (w.verb == "unweighted-slow") != (len(rest) == 1) {
@@ -573,62 +555,6 @@ func (in recordedInputs) wiringProblems(t *testing.T, calls map[string][]planner
 	return problems
 }
 
-// portDifference runs a captured call through the verb (run, in this process) and through the awk script it replaced,
-// each flag as the awk variable of the same name (plannerScripts), and names how they differ.
-func (in recordedInputs) portDifference(c plannerCall) (string, error) {
-	var script plannerScript
-	for _, s := range plannerScripts {
-		if s.verb == c.argv[0] {
-			script = s
-		}
-	}
-	if script.verb == "" {
-		return "", fmt.Errorf("no awk script for verb %q", c.argv[0])
-	}
-	_, rest, err := c.flags()
-	if err != nil {
-		return "", err
-	}
-	allowed := map[string]bool{}
-	for _, v := range strings.Fields(script.vars) {
-		allowed[v] = true
-	}
-	var args []string
-	for i := 1; i+1 < len(c.argv) && strings.HasPrefix(c.argv[i], "-"); i += 2 {
-		name := strings.TrimPrefix(c.argv[i], "-")
-		if !allowed[name] {
-			return "", fmt.Errorf("flag -%s of %s maps to no variable of %s", name, script.verb, script.awk)
-		}
-		args = append(args, "-v", name+"="+c.argv[i+1])
-	}
-	args = append(args, "-f", in.ci[script.awk])
-	args = append(args, rest...)
-	cmd := exec.Command("awk", args...)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
-	cmd.Stdin = strings.NewReader(c.stdin)
-	var stdout, stderr, gout, gerr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	a := legOutput{}
-	if err := cmd.Run(); err != nil {
-		exit, ok := err.(*exec.ExitError)
-		if !ok {
-			return "", err
-		}
-		a.code = exit.ExitCode()
-	}
-	a.stdout = stdout.String()
-	a.stderr = stderr.String()
-	g := legOutput{code: run(c.argv, strings.NewReader(c.stdin), &gout, &gerr)}
-	g.stdout = gout.String()
-	g.stderr = gerr.String()
-	if script.verb == "unweighted-slow" {
-		a.stderr = sortedText(a.stderr)
-		g.stderr = sortedText(g.stderr)
-	}
-	return legDifference(a, g), nil
-}
-
 func plannerFamilyNames() []string {
 	var names []string
 	for _, f := range plannerFamilies {
@@ -637,12 +563,11 @@ func plannerFamilyNames() []string {
 	return names
 }
 
-// TestCheckGoPlannerCallsMatchTheAwk: every planner call ci/check_go.sh makes, captured from the script (the test plan and
-// the race plan of the root and the nested module, the auth plans, the missing-rows census of the race leg and of
-// race-weights-rows, the test, race and auth split cuts, the providersync slices, and both unweighted-slow guards), passes
-// the values the awk call passed before PR2a, and the verb answers it as the awk does: the same stdout, stderr (sorted for
-// the guard, whose for-in order is the awk's own) and exit code.
-func TestCheckGoPlannerCallsMatchTheAwk(t *testing.T) {
+// TestCheckGoPlannerCallsPassTheWiredValues: every planner call ci/check_go.sh makes, captured from the script (the test plan
+// and the race plan of the root and the nested module, the auth plans, the missing-rows census of the race leg and of
+// race-weights-rows, the test, race and auth split cuts, the providersync slices, and both unweighted-slow guards), is the verb
+// its site calls with the values the awk call passed before PR2a.
+func TestCheckGoPlannerCallsPassTheWiredValues(t *testing.T) {
 	in := newRecordedInputs(t)
 	calls := in.capturePlannerCalls(t, readFile(t, in.ci["check_go.sh"]), recordedLists(t), nil)
 	for _, p := range in.wiringProblems(t, calls, plannerFamilyNames()) {
@@ -652,17 +577,9 @@ func TestCheckGoPlannerCallsMatchTheAwk(t *testing.T) {
 	var counts []string
 	for _, family := range plannerFamilyNames() {
 		counts = append(counts, fmt.Sprintf("%s %d", family, len(calls[family])))
-		for i, c := range calls[family] {
-			total++
-			d, err := in.portDifference(c)
-			if err != nil {
-				t.Errorf("%s (%s) call %d: %v", family, c.label, i+1, err)
-			} else if d != "" {
-				t.Errorf("%s (%s) call %d %q: %s", family, c.label, i+1, c.argv, d)
-			}
-		}
+		total += len(calls[family])
 	}
-	t.Logf("captured %d planner calls from ci/check_go.sh (%s): each passes the awk call's values and answers as the awk", total, strings.Join(counts, ", "))
+	t.Logf("captured %d planner calls from ci/check_go.sh (%s): each passes its site's values", total, strings.Join(counts, ", "))
 }
 
 // The planted control: a flag edited in the extracted check_go.sh text (the race plan's -rk, the nested race plan's -rcap,

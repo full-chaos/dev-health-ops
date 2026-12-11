@@ -1,4 +1,4 @@
-# CHAOS-13958 / CHAOS-13833: race-leg placement apart rules (ci/go_race_shard.awk apart=, the race legs, root module only). Format: kind<TAB>package<TAB>value.
+# CHAOS-13958 / CHAOS-13833: race-leg placement apart rules (shardplan plan -apart, the race legs, root module only). Format: kind<TAB>package<TAB>value.
 # heavy<TAB>package<TAB>seconds: a race package the plan keeps apart. The plan puts at most one heavy package on a leg, and none
 # on a leg that holds a listed part: two of them in one parallel batch ran 1.2-2.0x their time alone (Go quality 44091722883,
 # 44105231987, 44118503347: docs, authapi, helm on one leg; 44219536680, 44222203804, 44223422838: affected with authapi

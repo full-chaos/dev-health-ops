@@ -1,5 +1,5 @@
 # CHAOS-13833: the race-leg packages too long for one race leg as one solo package run as PARTS parts of their top-level test names.
-# Format: package<TAB>parts (parts >= 2), sorted by package (C locale). ci/go_race_shard.awk places each part like a package at
+# Format: package<TAB>parts (parts >= 2), sorted by package (C locale). shardplan plan places each part like a package at
 # ceil(race weight / parts) (ci/go_race_weights.d); check_go.sh lists the package's names with `go test -race -list`, cuts them by
 # ci/go_race_split_weights.tsv and runs each part alone (after the leg's other packages, before its solo packages) through an
 # anchored -run of its names.

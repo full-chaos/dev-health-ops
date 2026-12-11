@@ -11,7 +11,7 @@ import (
 
 // CHAOS-13958: a race leg runs its packages in one parallel go test, then each race part and each solo package alone, so its
 // wall is about max(largest package, package sum / 3.5) + its parts and solo packages. The race plan weighs a leg that way
-// (ci/go_race_shard.awk rserial=1). This cell plans the shipped race leg count both ways on the committed tables and models each
+// (shardplan plan -rserial 1). This cell plans the shipped race leg count both ways on the committed tables and models each
 // leg from the rows alone: the old sum weighting must put a leg over raceModelledLegLimit (the red), the serial weighting none.
 // The rows are the largest hosted race times, so a modelled leg reads above a warm median: the plan of record (PLAN-13958-6)
 // models 985 here as a 797 s warm wall with the measured overhead, against the 900 s median goal.

@@ -13,11 +13,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
 )
 
 // Go port of sections "weights census" (CHAOS-4233), 5 and 6 (CHAOS-8135) of tests/tooling/test_go_quality_legs.py: the
-// race-weights census, the missing-row awk, the race leg's refusal to start, and the race-excluded test list. Every guard has a
-// ...Planted... companion that feeds the same check a planted defect.
+// race-weights census, the missing-row census (shardplan missing-rows), the race leg's refusal to start, and the
+// race-excluded test list. Every guard has a ...Planted... companion that feeds the same check a planted defect.
 
 var (
 	censusListOnce sync.Once
@@ -284,43 +286,39 @@ func TestEveryPackageOfTheRootModuleHasAWeightsRowPlanted(t *testing.T) {
 	}
 }
 
-func censusAwk(t *testing.T, mod, weights, packages string) (string, string, error) {
-	t.Helper()
-	cmd := exec.Command("awk", "-v", "mod="+mod, "-v", "weights="+weights, "-f", filepath.Join(repoRoot(t), "ci", "go_race_missing_rows.awk"))
-	cmd.Stdin = strings.NewReader(packages)
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	err := cmd.Run()
-	return out.String(), errb.String(), err
+// censusMissingRows is shardplan missing-rows (the census check_go.sh runs) over packages with the weights file.
+func censusMissingRows(mod, weights, packages string) (string, string, error) {
+	r := shardplan.MissingRows(mod, planTable(weights), packages)
+	return r.Stdout, r.Stderr, planErr(r)
 }
 
-func TestTheMissingRowAwkAcceptsTheRealTable(t *testing.T) {
+func TestTheMissingRowCensusAcceptsTheRealTable(t *testing.T) {
 	t.Parallel()
 	mod, pkgs := censusPackages(t)
-	out, errs, err := censusAwk(t, mod, raceweightsRealMerged(t), strings.Join(pkgs, "\n")+"\n")
+	out, errs, err := censusMissingRows(mod, raceweightsRealMerged(t), strings.Join(pkgs, "\n")+"\n")
 	if err != nil || out != "" {
-		t.Fatalf("awk on the real table: err=%v stdout=%q stderr=%q", err, out, errs)
+		t.Fatalf("the census on the real table: err=%v stdout=%q stderr=%q", err, out, errs)
 	}
 }
 
-func TestTheMissingRowAwkPlantedRemovedRowAndEmptyInputs(t *testing.T) {
+func TestTheMissingRowCensusPlantedRemovedRowAndEmptyInputs(t *testing.T) {
 	t.Parallel()
 	mod, pkgs := censusPackages(t)
 	text := strings.Join(pkgs, "\n") + "\n"
 	real := raceweightsRealMerged(t)
 	trimmed := censusWriteTemp(t, "trimmed.tsv", censusWithout(raceweightsRealText(t), censusVictim))
-	out, _, _ := censusAwk(t, mod, trimmed, text)
+	out, _, _ := censusMissingRows(mod, trimmed, text)
 	if got := strings.Fields(out); len(got) != 1 || got[0] != censusVictim {
-		t.Fatalf("awk did not name exactly the removed row: %q", out)
+		t.Fatalf("the census did not name exactly the removed row: %q", out)
 	}
 	empty := censusWriteTemp(t, "empty.tsv", "# no rows\n")
-	if _, _, err := censusAwk(t, mod, empty, text); err == nil {
+	if _, _, err := censusMissingRows(mod, empty, text); err == nil {
 		t.Error("an empty weights file must fail loudly")
 	}
-	if _, _, err := censusAwk(t, mod, real, ""); err == nil {
+	if _, _, err := censusMissingRows(mod, real, ""); err == nil {
 		t.Error("an empty package list must fail loudly")
 	}
-	if _, _, err := censusAwk(t, mod, "", text); err == nil {
+	if _, _, err := censusMissingRows(mod, "", text); err == nil {
 		t.Error("an absent weights argument must fail loudly")
 	}
 }

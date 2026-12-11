@@ -31,8 +31,8 @@ func TestTreegateRunsAloneInExactlyOneRaceLegOrInNone(t *testing.T) {
 	for count := 2; count <= 4; count++ {
 		var shared, alone []string
 		for k := 1; k <= count; k++ {
-			shared = append(shared, shardAwk(t, root, mod, pkgs, k, count, weights, solo, "")...)
-			alone = append(alone, shardAwk(t, root, mod, pkgs, k, count, weights, solo, "solo")...)
+			shared = append(shared, shardPlan(t, mod, pkgs, k, count, weights, solo, "")...)
+			alone = append(alone, shardPlan(t, mod, pkgs, k, count, weights, solo, "solo")...)
 		}
 		if contains(shared, target) {
 			t.Fatalf("count %d: %s is in a shared split and starts beside the heavy packages of its leg: list it in ci/go_race_solo.tsv", count, target)

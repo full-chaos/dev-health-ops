@@ -12,12 +12,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
 
-// CHAOS-10289: a package listed in ci/go_race_solo.tsv is left out of the weight-balanced split of ci/go_race_shard.awk,
+// CHAOS-10289: a package listed in ci/go_race_solo.tsv is left out of the weight-balanced split of the race plan (shardplan),
 // and ci/check_go.sh runs it last, in its own `go test -race`, in the leg that is lightest after the split. The committed
-// file has no row now. These guards drive the real awk and the real check_go.sh (a stand-in `go test` records its calls).
+// file has no row now. These guards drive the real planner and the real check_go.sh (a stand-in `go test` records its calls).
 
 func soloExec(t *testing.T, dir string, env []string, stdin string, name string, args ...string) (string, string, error) {
 	t.Helper()
@@ -72,21 +73,29 @@ func raceModulePackages(t *testing.T, root string) (string, []string) {
 	return mod, pkgs
 }
 
-func shardAwk(t *testing.T, root, mod string, pkgs []string, shard, count int, weights, solo, part string) []string {
+// shardPlan is the race plan of shard of count over pkgs (shardplan.Plan, the planner check_go.sh runs); part "solo" is the
+// solo part. weights and solo name files: "" is no file, a missing file reads as empty, as cmd/shardplan reads a table flag.
+func shardPlan(t *testing.T, mod string, pkgs []string, shard, count int, weights, solo, part string) []string {
 	t.Helper()
-	args := []string{"-v", "mod=" + mod, "-v", fmt.Sprint("shard=", shard), "-v", fmt.Sprint("count=", count), "-v", "weights=" + weights}
-	if solo != "" {
-		args = append(args, "-v", "solo="+solo)
+	r := shardplan.Plan(shardplan.Config{Mod: mod, Shard: fmt.Sprint(shard), Count: fmt.Sprint(count), Part: part,
+		Weights: planTable(t, weights), Solo: planTable(t, solo)}, strings.Join(pkgs, "\n")+"\n")
+	if r.Code != 0 {
+		t.Fatalf("shardplan plan %d/%d: exit %d\n%s", shard, count, r.Code, r.Stderr)
 	}
-	if part != "" {
-		args = append(args, "-v", "part="+part)
+	return strings.Fields(r.Stdout)
+}
+
+// planTable is the table a planner flag names, read as cmd/shardplan reads it.
+func planTable(t *testing.T, path string) shardplan.Table {
+	t.Helper()
+	if path == "" {
+		return shardplan.Table{}
 	}
-	args = append(args, "-f", filepath.Join(root, "ci", "go_race_shard.awk"))
-	out, errs, err := soloExec(t, root, nil, strings.Join(pkgs, "\n")+"\n", "awk", args...)
+	b, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("awk: %v\n%s", err, errs)
+		return shardplan.Table{Path: path}
 	}
-	return strings.Fields(out)
+	return shardplan.Table{Path: path, Text: string(b)}
 }
 
 func TestFixturescliSharesTheRaceSplit(t *testing.T) {
@@ -107,8 +116,8 @@ func TestFixturescliSharesTheRaceSplit(t *testing.T) {
 	for count := 1; count <= 4; count++ {
 		var shared, alone []string
 		for k := 1; k <= count; k++ {
-			shared = append(shared, shardAwk(t, root, mod, pkgs, k, count, weightsPath, solo, "")...)
-			alone = append(alone, shardAwk(t, root, mod, pkgs, k, count, weightsPath, solo, "solo")...)
+			shared = append(shared, shardPlan(t, mod, pkgs, k, count, weightsPath, solo, "")...)
+			alone = append(alone, shardPlan(t, mod, pkgs, k, count, weightsPath, solo, "solo")...)
 		}
 		if contains(alone, target) {
 			t.Fatalf("count %d: solo parts %v hold %s, want it in the shared split", count, alone, target)
@@ -129,12 +138,12 @@ func TestRaceShardWithoutASoloFileSplitsEveryPackageAsBefore(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "none.tsv")
 	for _, count := range []int{2, 3} {
 		for k := 1; k <= count; k++ {
-			with := shardAwk(t, root, mod, pkgs, k, count, weights, missing, "")
-			without := shardAwk(t, root, mod, pkgs, k, count, weights, "", "")
+			with := shardPlan(t, mod, pkgs, k, count, weights, missing, "")
+			without := shardPlan(t, mod, pkgs, k, count, weights, "", "")
 			if !reflect.DeepEqual(with, without) {
 				t.Fatalf("count %d shard %d: a missing solo file changes the split", count, k)
 			}
-			if got := shardAwk(t, root, mod, pkgs, k, count, weights, missing, "solo"); len(got) != 0 {
+			if got := shardPlan(t, mod, pkgs, k, count, weights, missing, "solo"); len(got) != 0 {
 				t.Fatalf("count %d shard %d: solo part %v with no solo rows", count, k, got)
 			}
 		}
@@ -142,7 +151,6 @@ func TestRaceShardWithoutASoloFileSplitsEveryPackageAsBefore(t *testing.T) {
 }
 
 func TestSoloSplitIsAPartitionWhateverTheRowsAndWeightsSay(t *testing.T) {
-	root := repoRoot(t)
 	dir := t.TempDir()
 	var pkgs []string
 	for i := 0; i < 23; i++ {
@@ -159,8 +167,8 @@ func TestSoloSplitIsAPartitionWhateverTheRowsAndWeightsSay(t *testing.T) {
 	for _, count := range []int{1, 2, 4, 7} {
 		var shared, alone []string
 		for k := 1; k <= count; k++ {
-			shared = append(shared, shardAwk(t, root, "m", pkgs, k, count, weights, solo, "")...)
-			alone = append(alone, shardAwk(t, root, "m", pkgs, k, count, weights, solo, "solo")...)
+			shared = append(shared, shardPlan(t, "m", pkgs, k, count, weights, solo, "")...)
+			alone = append(alone, shardPlan(t, "m", pkgs, k, count, weights, solo, "solo")...)
 		}
 		sort.Strings(alone)
 		if !reflect.DeepEqual(alone, []string{"m/p22", "m/p3", "m/p4"}) {

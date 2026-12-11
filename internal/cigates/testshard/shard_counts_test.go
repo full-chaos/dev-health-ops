@@ -154,11 +154,11 @@ func TestTheRaceLegsAtTheLegCountHoldEveryPackageOnceExceptProvidersync(t *testi
 func TestEveryProvidersyncRaceTestIsInExactlyOneRaceLegAtTheLegCount(t *testing.T) {
 	t.Parallel()
 	_, races, _ := legCounts(t)
-	weights, awk := providersyncPaths(t)
+	weights := providersyncWeights(t)
 	names := providersyncNames(t)
 	seen := map[string]int{}
 	for k := 1; k <= races; k++ {
-		part, err := providersyncShard(t, awk, weights, names, k, races)
+		part, err := providersyncPlanner("")(t, weights, names, k, races)
 		if err != nil {
 			t.Fatalf("providersync slice %d/%d: %v", k, races, err)
 		}

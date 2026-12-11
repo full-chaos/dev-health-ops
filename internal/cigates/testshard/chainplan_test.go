@@ -4,18 +4,19 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
 )
 
 // CHAOS-13664: check_test_shard runs a test shard's split-package jobs one after another (a chain) beside one go test of its
 // other packages (the rest), then the serial package alone, so a leg's wall is about max(chain, rest / 2) + serial + 15 s
-// (+6..+34 s over the 50 test legs of 5 main runs at 10 legs). The test-leg plan (ci/go_race_shard.awk chain=1) places the
+// (+6..+34 s over the 50 test legs of 5 main runs at 10 legs). The test-leg plan (shardplan plan -chain 1) places the
 // chain and the serial package first, then the rest under the highest modelled wall. A part weighs what its test rows give it
 // (CHAOS-13668, ci/go_test_split_weights.tsv); the model reads those derived weights as "<key>#<part>" entries of its weights map.
 
@@ -120,9 +121,9 @@ type chainFixture struct {
 
 const fixtureMod = "example.com/m"
 
-// fixturePlan runs AWK over the fixture with check_go.sh's test-plan arguments: chain=1, or the sum-only form main ran before
+// fixturePlan plans the fixture with check_go.sh's test-plan arguments: chain=1, or the sum-only form main ran before
 // CHAOS-13664 (serialx=2, no chain).
-func fixturePlan(t *testing.T, awk string, f chainFixture, chain bool) []chainLoad {
+func fixturePlan(t *testing.T, f chainFixture, chain bool) []chainLoad {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name string, rows map[string]int) string {
@@ -152,24 +153,19 @@ func fixturePlan(t *testing.T, awk string, f chainFixture, chain bool) []chainLo
 	}
 	var loads []chainLoad
 	for k := 1; k <= f.count; k++ {
-		args := []string{"-v", "mod=" + fixtureMod, "-v", fmt.Sprintf("shard=%d", k), "-v", fmt.Sprintf("count=%d", f.count), "-v", "weights=" + weights,
-			"-v", "pin=" + pins, "-v", "splits=" + splits, "-v", "serial=" + f.serial, "-v", "defw=1"}
-		if tests != "" {
-			args = append(args, "-v", "tests="+tests)
-		}
+		vars := map[string]string{"mod": fixtureMod, "shard": strconv.Itoa(k), "count": strconv.Itoa(f.count), "weights": weights,
+			"pin": pins, "splits": splits, "serial": f.serial, "defw": "1", "tests": tests}
 		if chain {
-			args = append(args, "-v", "chain=1")
+			vars["chain"] = "1"
 		} else {
-			args = append(args, "-v", "serialx=2")
+			vars["serialx"] = "2"
 		}
-		cmd := exec.Command("awk", append(args, "-f", awk)...)
-		cmd.Stdin = strings.NewReader(in.String())
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("awk shard %d/%d: %v", k, f.count, err)
+		r := planRun(t, vars, in.String())
+		if r.Code != 0 {
+			t.Fatalf("plan shard %d/%d: %v", k, f.count, planErr(r))
 		}
 		var items []planItem
-		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		for _, l := range strings.Split(strings.TrimSpace(r.Stdout), "\n") {
 			if l == "" {
 				continue
 			}
@@ -186,76 +182,21 @@ func fixturePlan(t *testing.T, awk string, f chainFixture, chain bool) []chainLo
 	return loads
 }
 
-func realShardAwk(t *testing.T) string {
-	return filepath.Join(repoRoot(t), "ci", "go_race_shard.awk")
-}
-
 // The red cell: two parts of one split package and one heavy package on two shards. The sum-only split puts the two parts
 // together (the heavy package takes a shard alone), so they run as one 200 s chain; the chain-aware plan puts one part on each.
 var redCellFixture = chainFixture{count: 2, serial: "none", weights: map[string]int{"a": 200, "s": 200}, splits: map[string]int{"s": 2}, pkgs: []string{"a", "s"}, limit: 160}
 
 func TestTheSumOnlySplitChainsTwoPartsOnOneShardAndFailsTheWallModel(t *testing.T) {
 	t.Parallel()
-	if d := chainPlanDefects(fixturePlan(t, realShardAwk(t), redCellFixture, false), redCellFixture.limit); len(d) == 0 {
+	if d := chainPlanDefects(fixturePlan(t, redCellFixture, false), redCellFixture.limit); len(d) == 0 {
 		t.Fatal("the sum-only split of the red-cell fixture passed the wall model: the guard cannot see a chained shard")
 	}
 }
 
 func TestTheChainAwarePlanPutsTheChainedPartsApart(t *testing.T) {
 	t.Parallel()
-	for _, d := range chainPlanDefects(fixturePlan(t, realShardAwk(t), redCellFixture, true), redCellFixture.limit) {
+	for _, d := range chainPlanDefects(fixturePlan(t, redCellFixture, true), redCellFixture.limit) {
 		t.Error(d)
-	}
-}
-
-// One planted mutant per rule of the chain-aware plan; each fixture passes with the real awk and fails with its mutant.
-func TestTheChainPlanPlantedMutantsAreCaught(t *testing.T) {
-	t.Parallel()
-	src, err := os.ReadFile(realShardAwk(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		rule, from, to string
-		f              chainFixture
-	}{
-		{
-			rule: "a part weighs the test rows cut to it",
-			from: "      weight[n] = psum[key, pp] + int(((left > 0 ? left : 0) + np - 1) / np)\n", to: "      weight[n] = int((weight[n] + np - 1) / np)\n",
-			f: chainFixture{count: 2, serial: "none", weights: map[string]int{"s": 200, "t": 200}, splits: map[string]int{"s": 2, "t": 2},
-				tests: map[string]map[string]int{"s": {"TestA": 190, "TestB": 10}, "t": {"TestC": 190, "TestD": 10}}, pkgs: []string{"s", "t"}, limit: 250},
-		},
-		{
-			rule: "a part takes its share of what the rows leave of the package weight",
-			from: "      left = weight[n] - mtot[key]\n", to: "      left = 0\n",
-			f: chainFixture{count: 2, serial: "g", weights: map[string]int{"g": 200, "s": 400}, splits: map[string]int{"s": 2},
-				tests: map[string]map[string]int{"s": {"TestA": 150, "TestB": 1}}, pkgs: []string{"g", "s"}, limit: 360},
-		},
-		{
-			rule: "the chain pass counts the serial load",
-			from: "if (cl[s] + sl[s] < cl[best] + sl[best]) best = s", to: "if (cl[s] < cl[best]) best = s",
-			f: chainFixture{count: 2, serial: "g", weights: map[string]int{"g": 200, "s": 200}, splits: map[string]int{"s": 2}, pkgs: []string{"g", "s"}, limit: 250},
-		},
-		{
-			rule: "the rest goes under the highest modelled wall",
-			from: "if (wall2(s, weight[k]) <= top && (best == 0 || rl[s] < rl[best])) best = s", to: "if (best == 0 || rl[s] < rl[best]) best = s",
-			f: chainFixture{count: 2, serial: "g", weights: map[string]int{"g": 280, "s": 291, "r1": 100, "r2": 40}, splits: map[string]int{"s": 2},
-				tests: map[string]map[string]int{"s": {"TestA": 290, "TestB": 1}}, pkgs: []string{"g", "r1", "r2", "s"}, limit: 310},
-		},
-	} {
-		if n := strings.Count(string(src), c.from); n != 1 {
-			t.Fatalf("%s: ci/go_race_shard.awk holds %q %d times, not once: update this planted mutant", c.rule, c.from, n)
-		}
-		for _, d := range chainPlanDefects(fixturePlan(t, realShardAwk(t), c.f, true), c.f.limit) {
-			t.Errorf("%s: the real awk fails its fixture: %s", c.rule, d)
-		}
-		mutant := filepath.Join(t.TempDir(), "mutant.awk")
-		if err := os.WriteFile(mutant, []byte(strings.Replace(string(src), c.from, c.to, 1)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if d := chainPlanDefects(fixturePlan(t, mutant, c.f, true), c.f.limit); len(d) == 0 {
-			t.Errorf("%s: the mutant passed the wall model", c.rule)
-		}
 	}
 }
 
@@ -266,16 +207,14 @@ func TestTheChainAwarePlanRefusesASoloFile(t *testing.T) {
 	if err := os.WriteFile(solo, []byte("a\treason\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("awk", "-v", "mod="+fixtureMod, "-v", "shard=1", "-v", "count=2", "-v", "chain=1", "-v", "solo="+solo, "-f", realShardAwk(t))
-	cmd.Stdin = strings.NewReader(fixtureMod + "/a\n")
-	out, err := cmd.CombinedOutput()
-	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 || !strings.Contains(string(out), "chain=1 takes no solo file") {
-		t.Fatalf("chain=1 with a solo file: want exit 2 and the refusal, got %v: %s", err, out)
+	r := planRun(t, map[string]string{"mod": fixtureMod, "shard": "1", "count": "2", "chain": "1", "solo": solo}, fixtureMod+"/a\n")
+	if r.Code != 2 || !strings.Contains(r.Stderr, "chain=1 takes no solo file") {
+		t.Fatalf("chain=1 with a solo file: want exit 2 and the refusal, got %v", planErr(r))
 	}
 }
 
 // CHAOS-14334: the split packages of ci/go_test_apart.tsv shell out to ci/check_go.sh and run slower beside each other: test shard
-// 6/13 held parts of all four (919-940 s on slow runners, over the 900 s cap). The test plan (ci/go_race_shard.awk tapart=) keeps
+// 6/13 held parts of all four (919-940 s on slow runners, over the 900 s cap). The test plan (shardplan plan -tapart) keeps
 // each test shard to parts of at most one of them. The same plan with no apart rows is the red: it puts two or more on one shard.
 
 func testApartRows(t *testing.T) map[string]bool {
@@ -392,8 +331,8 @@ func TestTheTestPlanWithoutApartRowsPutsApartPackagesOnOneShard(t *testing.T) {
 	t.Errorf("the %d-leg test plan without apart rows keeps the ci/go_test_apart.tsv packages apart by itself: the red is gone", shardCount)
 }
 
-// testApartAwk runs ci/go_race_shard.awk (chain=1, tapart) for shard of count over packages m/<name> split 2 ways, weight 200 each.
-func testApartAwk(t *testing.T, shard, count int, pkgs []string, apart string, chain bool) (string, string, error) {
+// testApartPlan plans (chain=1, tapart) shard of count over packages m/<name> split 2 ways, weight 200 each.
+func testApartPlan(t *testing.T, shard, count int, pkgs []string, apart string, chain bool) shardplan.Result {
 	t.Helper()
 	dir := t.TempDir()
 	var w, s, in strings.Builder
@@ -409,14 +348,9 @@ func testApartAwk(t *testing.T, shard, count int, pkgs []string, apart string, c
 		}
 		return p
 	}
-	cmd := exec.Command("awk", "-v", "mod=m", "-v", "shard="+strconv.Itoa(shard), "-v", "count="+strconv.Itoa(count),
-		"-v", "weights="+write("w.tsv", w.String()), "-v", "splits="+write("s.tsv", s.String()), "-v", "serial=none", "-v", "defw=1",
-		"-v", "tapart="+write("a.tsv", apart), "-v", "chain="+map[bool]string{true: "1", false: ""}[chain], "-f", realShardAwk(t))
-	cmd.Stdin = strings.NewReader(in.String())
-	var out, errs strings.Builder
-	cmd.Stdout, cmd.Stderr = &out, &errs
-	err := cmd.Run()
-	return out.String(), errs.String(), err
+	return planRun(t, map[string]string{"mod": "m", "shard": strconv.Itoa(shard), "count": strconv.Itoa(count),
+		"weights": write("w.tsv", w.String()), "splits": write("s.tsv", s.String()), "serial": "none", "defw": "1",
+		"tapart": write("a.tsv", apart), "chain": map[bool]string{true: "1", false: ""}[chain]}, in.String())
 }
 
 // Three packages of two 100 s parts on three shards: the plain chain plan puts a part of a and a part of b on shard 1; with a and
@@ -428,11 +362,11 @@ func TestTheApartRuleKeepsListedPartsOffEachOthersShards(t *testing.T) {
 	holds := func(apart string) []string {
 		var d []string
 		for k := 1; k <= 3; k++ {
-			out, errs, err := testApartAwk(t, k, 3, pkgs, apart, true)
-			if err != nil || errs != "" {
-				t.Fatalf("shard %d/3: %v\n%s", k, err, errs)
+			r := testApartPlan(t, k, 3, pkgs, apart, true)
+			if r.Code != 0 || r.Stderr != "" {
+				t.Fatalf("shard %d/3: exit %d\n%s", k, r.Code, r.Stderr)
 			}
-			if strings.Contains(out, "m/a\t") && strings.Contains(out, "m/b\t") {
+			if strings.Contains(r.Stdout, "m/a\t") && strings.Contains(r.Stdout, "m/b\t") {
 				d = append(d, fmt.Sprintf("shard %d/3 holds parts of a and b", k))
 			}
 		}
@@ -444,9 +378,9 @@ func TestTheApartRuleKeepsListedPartsOffEachOthersShards(t *testing.T) {
 	for _, d := range holds("a\tshells out\nb\tshells out\nd\tno package of this run: inert\n") {
 		t.Error(d)
 	}
-	_, errs, err := testApartAwk(t, 1, 1, pkgs, "a\tshells out\nb\tshells out\n", true)
-	if err != nil || !strings.Contains(errs, "WARN test plan: m/b part 1/2 beside another apart package on leg 1/1") {
-		t.Errorf("one shard, two listed packages: want the WARN line, got %v: %s", err, errs)
+	r := testApartPlan(t, 1, 1, pkgs, "a\tshells out\nb\tshells out\n", true)
+	if r.Code != 0 || !strings.Contains(r.Stderr, "WARN test plan: m/b part 1/2 beside another apart package on leg 1/1") {
+		t.Errorf("one shard, two listed packages: want the WARN line, got exit %d: %s", r.Code, r.Stderr)
 	}
 	for _, c := range []struct {
 		apart string
@@ -457,9 +391,9 @@ func TestTheApartRuleKeepsListedPartsOffEachOthersShards(t *testing.T) {
 		{"a\t \n", true, "bad test apart row"},
 		{"a\tshells out\n", false, "tapart= is for chain=1 (the test legs) only"},
 	} {
-		_, errs, err := testApartAwk(t, 1, 3, pkgs, c.apart, c.chain)
-		if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 || !strings.Contains(errs, c.want) {
-			t.Errorf("apart rows %q (chain %v): want exit 2 and %q, got %v: %s", c.apart, c.chain, c.want, err, errs)
+		r := testApartPlan(t, 1, 3, pkgs, c.apart, c.chain)
+		if r.Code != 2 || !strings.Contains(r.Stderr, c.want) {
+			t.Errorf("apart rows %q (chain %v): want exit 2 and %q, got exit %d: %s", c.apart, c.chain, c.want, r.Code, r.Stderr)
 		}
 	}
 }

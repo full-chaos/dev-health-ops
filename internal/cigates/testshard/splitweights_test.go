@@ -3,7 +3,6 @@ package testshard_test
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -11,8 +10,8 @@ import (
 	"testing"
 )
 
-// CHAOS-13668: a go-quality test leg cuts a split package's test names by ci/go_test_split_weights.tsv (ci/go_race_shard.awk
-// cut(), names mode): the measured names longest first onto the lightest part, any other name by djb2(name) mod parts. So adding
+// CHAOS-13668: a go-quality test leg cuts a split package's test names by ci/go_test_split_weights.tsv (shardplan cut):
+// the measured names longest first onto the lightest part, any other name by djb2(name) mod parts. So adding
 // or removing an unmeasured test moves no other test, and the plan derives each part's weight from the rows, with no hand-kept
 // part row that could describe a part that no longer exists. A row naming a test `go test -list` no longer reports fails.
 
@@ -183,18 +182,16 @@ func TestTheSplitWeightsTableIsClean(t *testing.T) {
 	}
 }
 
-// awkCut runs the names mode of AWK (every name with its part); the error carries stderr.
-func awkCut(t *testing.T, awk, key string, parts int, tests map[string]map[string]int, names []string) (map[string]int, error) {
+// planCut runs the cut (shardplan cut: every name with its part); the error carries stderr.
+func planCut(t *testing.T, key string, parts int, tests map[string]map[string]int, names []string) (map[string]int, error) {
 	t.Helper()
-	cmd := exec.Command("awk", "-v", "cutkey="+key, "-v", fmt.Sprintf("cutparts=%d", parts), "-v", "tests="+writeTestRows(t, t.TempDir(), tests), "-f", awk)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	cmd.Stdin = strings.NewReader(strings.Join(names, "\n") + "\n")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("%v: %s", err, out)
+	r := planRun(t, map[string]string{"cutkey": key, "cutparts": strconv.Itoa(parts), "tests": writeTestRows(t, t.TempDir(), tests)},
+		strings.Join(names, "\n")+"\n")
+	if err := planErr(r); err != nil {
+		return nil, err
 	}
 	got := map[string]int{}
-	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, l := range strings.Split(strings.TrimSpace(r.Stdout), "\n") {
 		n, p, ok := strings.Cut(l, "\t")
 		pi, err := strconv.Atoi(p)
 		if !ok || err != nil {
@@ -205,8 +202,8 @@ func awkCut(t *testing.T, awk, key string, parts int, tests map[string]map[strin
 	return got, nil
 }
 
-// planAwk runs the chain=1 plan of AWK over PKGS for shard 1 of COUNT (stderr in the error).
-func planAwk(t *testing.T, awk string, weights, splits map[string]int, tests map[string]map[string]int, pkgs []string, count int) error {
+// planChain runs the chain=1 plan over PKGS for shard 1 of COUNT (stderr in the error).
+func planChain(t *testing.T, weights, splits map[string]int, tests map[string]map[string]int, pkgs []string, count int) error {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name string, rows map[string]int) string {
@@ -224,13 +221,8 @@ func planAwk(t *testing.T, awk string, weights, splits map[string]int, tests map
 	for _, p := range pkgs {
 		in.WriteString(fixtureMod + "/" + p + "\n")
 	}
-	cmd := exec.Command("awk", "-v", "mod="+fixtureMod, "-v", "shard=1", "-v", fmt.Sprintf("count=%d", count), "-v", "weights="+write("w.tsv", weights),
-		"-v", "splits="+write("s.tsv", splits), "-v", "tests="+writeTestRows(t, dir, tests), "-v", "serial=none", "-v", "chain=1", "-v", "defw=1", "-f", awk)
-	cmd.Stdin = strings.NewReader(in.String())
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%v: %s", err, out)
-	}
-	return nil
+	return planErr(planRun(t, map[string]string{"mod": fixtureMod, "shard": "1", "count": strconv.Itoa(count), "weights": write("w.tsv", weights),
+		"splits": write("s.tsv", splits), "tests": writeTestRows(t, dir, tests), "serial": "none", "chain": "1", "defw": "1"}, in.String()))
 }
 
 var (
@@ -243,8 +235,8 @@ var (
 
 // R1 (red on main: round robin over the sorted names moves every later name): adding or removing an unmeasured test leaves every
 // other test in its part.
-func cellAddingOneTestMovesNoOtherTest(t *testing.T, awk string) string {
-	before, err := awkCut(t, awk, "s", 2, r1Rows, r1Names)
+func cellAddingOneTestMovesNoOtherTest(t *testing.T) string {
+	before, err := planCut(t, "s", 2, r1Rows, r1Names)
 	if err != nil {
 		return "names mode failed: " + err.Error()
 	}
@@ -258,7 +250,7 @@ func cellAddingOneTestMovesNoOtherTest(t *testing.T, awk string) string {
 		{"remove TestD", []string{"TestB", "TestF", "TestH", "TestHeavy", "TestMid", "TestP", "TestR"}},
 	} {
 		sort.Strings(v.names)
-		after, err := awkCut(t, awk, "s", 2, r1Rows, v.names)
+		after, err := planCut(t, "s", 2, r1Rows, v.names)
 		if err != nil {
 			return v.what + ": names mode failed: " + err.Error()
 		}
@@ -272,8 +264,8 @@ func cellAddingOneTestMovesNoOtherTest(t *testing.T, awk string) string {
 }
 
 // R2: a row naming a test go test -list no longer reports fails the cut.
-func cellAStaleRowFails(t *testing.T, awk string) string {
-	_, err := awkCut(t, awk, "s", 2, map[string]map[string]int{"s": {"TestGone": 30, "TestHeavy": 100}}, []string{"TestB", "TestHeavy"})
+func cellAStaleRowFails(t *testing.T) string {
+	_, err := planCut(t, "s", 2, map[string]map[string]int{"s": {"TestGone": 30, "TestHeavy": 100}}, []string{"TestB", "TestHeavy"})
 	if err == nil || !strings.Contains(err.Error(), "TestGone") || !strings.Contains(err.Error(), "no longer reports") {
 		return fmt.Sprintf("a row naming an unlisted test passed the cut: %v", err)
 	}
@@ -281,8 +273,8 @@ func cellAStaleRowFails(t *testing.T, awk string) string {
 }
 
 // R3: a hand "<key>#<part>" row in the weights fails the chain plan.
-func cellAHandPartRowFails(t *testing.T, awk string) string {
-	err := planAwk(t, awk, map[string]int{"s": 100, "s#1": 60}, map[string]int{"s": 2}, r1Rows, []string{"s"}, 2)
+func cellAHandPartRowFails(t *testing.T) string {
+	err := planChain(t, map[string]int{"s": 100, "s#1": 60}, map[string]int{"s": 2}, r1Rows, []string{"s"}, 2)
 	if err == nil || !strings.Contains(err.Error(), "part row s#1") {
 		return fmt.Sprintf("a hand part row passed the chain plan: %v", err)
 	}
@@ -290,32 +282,32 @@ func cellAHandPartRowFails(t *testing.T, awk string) string {
 }
 
 // R4: fewer rows than parts fails the cut and the plan (a part could be empty).
-func cellFewerRowsThanPartsFails(t *testing.T, awk string) string {
+func cellFewerRowsThanPartsFails(t *testing.T) string {
 	one := map[string]map[string]int{"s": {"TestHeavy": 100}}
-	if _, err := awkCut(t, awk, "s", 2, one, r1Names); err == nil || !strings.Contains(err.Error(), "fewer than its 2 parts") {
+	if _, err := planCut(t, "s", 2, one, r1Names); err == nil || !strings.Contains(err.Error(), "fewer than its 2 parts") {
 		return fmt.Sprintf("names mode with 1 row for 2 parts: %v", err)
 	}
-	if err := planAwk(t, awk, map[string]int{"s": 100}, map[string]int{"s": 2}, one, []string{"s"}, 2); err == nil || !strings.Contains(err.Error(), "fewer than its 2 parts") {
+	if err := planChain(t, map[string]int{"s": 100}, map[string]int{"s": 2}, one, []string{"s"}, 2); err == nil || !strings.Contains(err.Error(), "fewer than its 2 parts") {
 		return fmt.Sprintf("the plan with 1 row for 2 parts: %v", err)
 	}
 	return ""
 }
 
 // The cut equals its Go mirror on fixtures where the name tie, the part tie and the hash each decide a part.
-func cellTheCutMatchesItsMirror(t *testing.T, awk string) string {
+func cellTheCutMatchesItsMirror(t *testing.T) string {
 	for _, c := range []struct {
 		rows  map[string]map[string]int
 		parts int
 		names []string
 	}{{tieRows, 3, tieNames}, {r1Rows, 2, r1Names}} {
-		got, err := awkCut(t, awk, "s", c.parts, c.rows, c.names)
+		got, err := planCut(t, "s", c.parts, c.rows, c.names)
 		if err != nil {
 			return "names mode failed: " + err.Error()
 		}
 		want := cutMirror(c.rows["s"], c.parts, c.names)
 		for _, n := range c.names {
 			if got[n] != want[n] {
-				return fmt.Sprintf("%s: awk part %d, mirror part %d", n, got[n], want[n])
+				return fmt.Sprintf("%s: cut part %d, mirror part %d", n, got[n], want[n])
 			}
 		}
 	}
@@ -324,76 +316,36 @@ func cellTheCutMatchesItsMirror(t *testing.T, awk string) string {
 
 func TestAddingOneUnmeasuredTestMovesNoOtherTest(t *testing.T) {
 	t.Parallel()
-	if d := cellAddingOneTestMovesNoOtherTest(t, realShardAwk(t)); d != "" {
+	if d := cellAddingOneTestMovesNoOtherTest(t); d != "" {
 		t.Error(d)
 	}
 }
 
 func TestASplitWeightRowNamingNoListedTestFails(t *testing.T) {
 	t.Parallel()
-	if d := cellAStaleRowFails(t, realShardAwk(t)); d != "" {
+	if d := cellAStaleRowFails(t); d != "" {
 		t.Error(d)
 	}
 }
 
 func TestAHandPartRowIsRefused(t *testing.T) {
 	t.Parallel()
-	if d := cellAHandPartRowFails(t, realShardAwk(t)); d != "" {
+	if d := cellAHandPartRowFails(t); d != "" {
 		t.Error(d)
 	}
 }
 
 func TestFewerSplitWeightRowsThanPartsFail(t *testing.T) {
 	t.Parallel()
-	if d := cellFewerRowsThanPartsFails(t, realShardAwk(t)); d != "" {
+	if d := cellFewerRowsThanPartsFails(t); d != "" {
 		t.Error(d)
 	}
 }
 
 func TestTheSplitCutMatchesItsGoMirror(t *testing.T) {
 	t.Parallel()
-	if d := cellTheCutMatchesItsMirror(t, realShardAwk(t)); d != "" {
+	if d := cellTheCutMatchesItsMirror(t); d != "" {
 		t.Error(d)
-	}
-}
-
-// One planted mutant per rule of the cut; each cell holds with the real awk and fails with its mutant.
-func TestTheSplitCutPlantedMutantsAreCaught(t *testing.T) {
-	t.Parallel()
-	src, err := os.ReadFile(realShardAwk(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		rule, from, to string
-		cell           func(*testing.T, string) string
-	}{
-		{"an unmeasured name goes by its own hash, not by its place in the list (round robin)",
-			"      p = partOf(cutkey, np, lname[i])\n", "      p = (i - 1) % np + 1\n", cellAddingOneTestMovesNoOtherTest},
-		{"a stale row fails the cut", "      if (!(tname[cutkey, i] in listed)) die(", "      if (0) die(", cellAStaleRowFails},
-		{"a hand part row fails the chain plan", "      if (chain && index(f[1], \"#\")) die(", "      if (0) die(", cellAHandPartRowFails},
-		{"fewer rows than parts fails the cut",
-			"    if (tn[cutkey] + 0 < np) die(", "    if (0) die(", cellFewerRowsThanPartsFails},
-		{"fewer rows than parts fails the plan",
-			"      if (tn[key] + 0 < np) die(", "      if (0) die(", cellFewerRowsThanPartsFails},
-		{"measured names tie by name, ascending", "trow[key, o[j]] == trow[key, v] && o[j] > v", "trow[key, o[j]] == trow[key, v] && o[j] < v", cellTheCutMatchesItsMirror},
-		{"a measured name goes to the lightest part, the lowest index on a tie",
-			"if (psum[key, p] < psum[key, best]) best = p", "if (psum[key, p] <= psum[key, best]) best = p", cellTheCutMatchesItsMirror},
-		{"the hash is djb2", "(h * 33 + ord[", "(h * 31 + ord[", cellTheCutMatchesItsMirror},
-	} {
-		if n := strings.Count(string(src), c.from); n != 1 {
-			t.Fatalf("%s: ci/go_race_shard.awk holds %q %d times, not once: update this planted mutant", c.rule, c.from, n)
-		}
-		if d := c.cell(t, realShardAwk(t)); d != "" {
-			t.Errorf("%s: the real awk fails its cell: %s", c.rule, d)
-		}
-		mutant := filepath.Join(t.TempDir(), "mutant.awk")
-		if err := os.WriteFile(mutant, []byte(strings.Replace(string(src), c.from, c.to, 1)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if d := c.cell(t, mutant); d == "" {
-			t.Errorf("%s: the mutant passed its cell", c.rule)
-		}
 	}
 }
 

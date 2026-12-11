@@ -54,7 +54,7 @@ func TestEveryRaceLegIsPredictedAtOrUnderSeventyFivePercentOfTheJobCap(t *testin
 			if !ok {
 				w = 1
 			}
-			// CHAOS-13833: a part of a race split package weighs ceil(package weight / parts), as ci/go_race_shard.awk places it.
+			// CHAOS-13833: a part of a race split package weighs ceil(package weight / parts), as the race plan (shardplan) places it.
 			if len(f) == 5 {
 				parts, err := strconv.Atoi(f[4])
 				if err != nil || parts < 2 {

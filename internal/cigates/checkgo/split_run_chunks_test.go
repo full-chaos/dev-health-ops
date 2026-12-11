@@ -51,7 +51,7 @@ func chunkCellEnv(extra []string) []string {
 	drop := map[string]bool{
 		"DEV_HEALTH_GO_RACE_TEST_TIMEOUT": true, "MERGE_GROUP_FRESH": true, "GO_TEST_COVER_DIR": true, "LEG_TEST_GOFLAGS": true,
 		"GOFLAGS": true, "CHECK_GO_FRESH": true, "DEV_HEALTH_GO_FRESH_SECURITY": true, "GO_TEST_JSON_DIR": true,
-		"GO_TEST_LEG_JSON_DIR": true, "GITHUB_STEP_SUMMARY": true, "GO_RACE_SPLIT_WEIGHTS": true, "GO_RACE_UNWEIGHTED_SLOW_AWK": true,
+		"GO_TEST_LEG_JSON_DIR": true, "GITHUB_STEP_SUMMARY": true, "GO_RACE_SPLIT_WEIGHTS": true,
 		"DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS": true, "DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS": true, "FAIL_CALLS": true,
 	}
 	var env []string

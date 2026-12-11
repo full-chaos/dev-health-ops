@@ -5697,15 +5697,18 @@ check_auth() {
 # (shardplan weights-effective exits 2) leaves every table and setting as it was: the committed tables plan the leg, with a warning.
 # A table a caller set by environment (GO_TEST_WEIGHTS and the others) is kept.
 shard_weights_init() {
-  local dir="${DEV_HEALTH_SHARD_WEIGHTS_DIR:-}" eff rc=0
-  if [ -z "${dir}" ] && [ -n "${DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR:-}" ]; then
+  local dir="${DEV_HEALTH_SHARD_WEIGHTS_DIR:-}" bundle="${DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR:-}" sha="${DEV_HEALTH_SHARD_WEIGHTS_SHA256:-}" receipt="${DEV_HEALTH_SHARD_WEIGHTS_RECEIPT:-}" eff rc=0
+  # The hand-off is read once, here: no go command of the leg (go test runs cells that call this script) may inherit it.
+  unset DEV_HEALTH_SHARD_WEIGHTS_DIR DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR DEV_HEALTH_SHARD_WEIGHTS_SHA256 DEV_HEALTH_SHARD_WEIGHTS_RECEIPT
+  if [ -z "${dir}" ] && [ -n "${bundle}" ]; then
     dir="$(mktemp -d "${TMPDIR:-/tmp}/dev-health-shard-weights.XXXXXX")" || die "no temp directory for the shard weights"
     rc=0
-    bash "${ROOT}/ci/shard_weights_handoff.sh" unpack "${dir}/unpacked" >&2 || rc=$?
+    DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR="${bundle}" DEV_HEALTH_SHARD_WEIGHTS_SHA256="${sha}" DEV_HEALTH_SHARD_WEIGHTS_RECEIPT="${receipt}" \
+      bash "${ROOT}/ci/shard_weights_handoff.sh" unpack "${dir}/unpacked" >&2 || rc=$?
     case "${rc}" in
       0) dir="${dir}/unpacked" ;;
       3)
-        printf '::warning title=NO SHARD WEIGHTS BUNDLE::the bundle of the plan job is not in %s; the committed weights plan this leg\n' "${DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR}" >&2
+        printf '::warning title=NO SHARD WEIGHTS BUNDLE::the bundle of the plan job is not in %s; the committed weights plan this leg\n' "${bundle}" >&2
         return 0
         ;;
       *) die "the shard weights of the plan job failed their digest check" ;;
@@ -5733,9 +5736,9 @@ shard_weights_init() {
   TEST_DEFW=20
 }
 
+shard_weights_init
 discover_modules
 print_modules
-shard_weights_init
 
 case "${1:-all}" in
   auth)

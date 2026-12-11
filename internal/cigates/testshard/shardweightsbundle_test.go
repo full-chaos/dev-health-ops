@@ -116,7 +116,7 @@ func TestAShardWeightsBundleWhoseDigestDiffersFailsTheLeg(t *testing.T) {
 // starts (the go test children, which run cells that call ci/check_go.sh themselves) must not inherit them: a cell that saw them
 // planned from the artifact and printed the receipt into the stderr it compares.
 const envRecordingGo = `#!/usr/bin/env bash
-env | LC_ALL=C sort >> "${ENV_LOG}"
+{ printf 'CALL %s\n' "$1"; env | LC_ALL=C sort; } >> "${ENV_LOG}"
 exec "${REAL_GO}" "$@"
 `
 
@@ -144,11 +144,24 @@ func TestTheShardWeightsEnvDoesNotReachTheGoChildrenOfALeg(t *testing.T) {
 	if err != nil || len(log) == 0 {
 		t.Fatalf("the recording go ran no command (%v): the cell proves nothing", err)
 	}
-	for _, name := range []string{"DEV_HEALTH_SHARD_WEIGHTS_DIR", "DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR", "DEV_HEALTH_SHARD_WEIGHTS_SHA256",
-		"DEV_HEALTH_SHARD_WEIGHTS_RECEIPT", "GO_TEST_WEIGHTS", "GO_TEST_SPLIT_WEIGHTS", "GO_RACE_SPLIT_WEIGHTS", "GO_TEST_LAX", "GO_RACE_LAX",
-		"SHARD_WEIGHTS_READ", "TEST_DEFW"} {
-		if strings.Contains("\n"+string(log), "\n"+name+"=") {
-			t.Errorf("a go command of the leg inherited %s", name)
+	// The script's own startup asks go env and go version before init runs; only the commands that plan, list, build or
+	// test (the ones that can start a cell) are held to the rule.
+	checked := 0
+	for _, call := range strings.Split("\n"+string(log), "\nCALL ")[1:] {
+		sub, env, _ := strings.Cut(call, "\n")
+		if sub != "list" && sub != "build" && sub != "test" && sub != "vet" {
+			continue
 		}
+		checked++
+		for _, name := range []string{"DEV_HEALTH_SHARD_WEIGHTS_DIR", "DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR", "DEV_HEALTH_SHARD_WEIGHTS_SHA256",
+			"DEV_HEALTH_SHARD_WEIGHTS_RECEIPT", "GO_TEST_WEIGHTS", "GO_TEST_SPLIT_WEIGHTS", "GO_RACE_SPLIT_WEIGHTS", "GO_TEST_LAX", "GO_RACE_LAX",
+			"SHARD_WEIGHTS_READ", "TEST_DEFW"} {
+			if strings.Contains("\n"+env, "\n"+name+"=") {
+				t.Errorf("go %s inherited %s", sub, name)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatalf("no go list, build or test call was recorded: the cell proves nothing\n%s", log)
 	}
 }

@@ -23,7 +23,7 @@
 # TestTheTestPlanWithoutApartRowsPutsApartPackagesOnOneShard (CHAOS-14334): their local -race times, 4.97, 0.07 and 4.21 s, rounded up.
 # internal/cigates/scripts TestPrEffectiveBaseScript and TestReachStoreReceiptParser (CHAOS-15338): their local -race times, 1.80 and 0.13 s, rounded up.
 # internal/cigates/scripts TestShardWeightsFetchScript (CHAOS-15209): its local -race time, 0.55 s, rounded up.
-# internal/cigates/scripts TestShardWeightsHandoff* and internal/cigates/testshard TestTheTestPlanWeighsAPackageByTheArtifactTable, TestAnUnmeasuredSlowPackageWarnsAndPassesWhenTheArtifactIsRead, TestALegPlansFromTheDownloadedShardWeightsBundle, TestAMissingShardWeightsBundleLeavesTheCommittedTablesInChargeWithAWarning, TestAShardWeightsBundleWhoseDigestDiffersFailsTheLeg (CHAOS-15209): their local runs, 0.44-0.76 s, 0.71 s, 8.5, 10.2, 12.1 and 14.8 s, rounded up and given headroom for -race.
+# internal/cigates/scripts TestShardWeightsHandoff* and internal/cigates/testshard TestTheTestPlanWeighsAPackageByTheArtifactTable, TestAnUnmeasuredSlowPackageWarnsAndPassesWhenTheArtifactIsRead, TestALegPlansFromTheDownloadedShardWeightsBundle, TestAMissingShardWeightsBundleLeavesTheCommittedTablesInChargeWithAWarning, TestAShardWeightsBundleWhoseDigestDiffersFailsTheLeg, TestTheShardWeightsEnvDoesNotReachTheGoChildrenOfALeg (CHAOS-15209): their local runs, 0.44-0.76 s, 0.71 s, 8.5, 10.2, 12.1 and 14.8 s, rounded up and given headroom for -race.
 # Sorted (LC_ALL=C) by package, then test.
 internal/api/policy	TestACellThatIsOffAsksNothingAndKeepsTheLegacyAnswer	1
 internal/api/policy	TestAClassRowCannotNameTheAcceptAheadReasonButAStarRowCovers	1
@@ -711,6 +711,7 @@ internal/cigates/testshard	TestTheSecurityAndPlainCallsTakeCountOneOnlyFromGoTes
 internal/cigates/testshard	TestTheSecurityListIsASupersetOfAuthPackages	1
 internal/cigates/testshard	TestTheSecurityListKeepsEveryAcpTree	1
 internal/cigates/testshard	TestTheShardPartitionHoldsWhateverTheWeightsSay	1
+internal/cigates/testshard	TestTheShardWeightsEnvDoesNotReachTheGoChildrenOfALeg	8
 internal/cigates/testshard	TestTheShardedTestLegNamesEveryGoTestTimeout	1
 internal/cigates/testshard	TestTheShippedRaceLegsCoverEveryRacePackageOnce	175
 internal/cigates/testshard	TestTheSplitCutMatchesItsGoMirror	1

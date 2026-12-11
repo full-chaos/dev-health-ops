@@ -1043,7 +1043,7 @@ internal/queryapi/drilldown/issues.go|buildBlockedIssuesResponse|*string,*string
 internal/queryapi/explain/metrics.go|fetchChangeFailureView|[]any|8c1a78007123|variadic-destinations
 internal/queryapi/explain/metrics.go|fetchMetricContributors|*string,**float64|7a67825ca7f9|spliced-select-list
 internal/queryapi/explain/metrics.go|fetchMetricDriverDelta|*string,**float64,*uint8,*uint8,**float64|bb205771c9cf|not-describable
-internal/queryapi/explain/metrics.go|fetchMetricValue|**float64,*uint64|e8a66082f05c|spliced-select-list
+internal/queryapi/explain/metrics.go|fetchMetricValue|**float64,*uint64|0073701b8de0|spliced-select-list
 internal/queryapi/explain/repositories.go|fetchWorkItemProviders|*string|a8b99433a687|not-describable
 internal/queryapi/home/queries_metric_drivers_batch.go|fetchMetricDriversBatch|*string,*string|b18f7f62fc86|not-describable
 internal/queryapi/home/queries_metrics.go|fetchBlockedHours|*time.Time,*float64|f283e31b9656|not-describable

@@ -15,6 +15,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity/local"
+	"github.com/full-chaos/dev-health-ops/internal/auth/oauthgrant"
 	"github.com/full-chaos/dev-health-ops/internal/auth/requestid"
 	"github.com/full-chaos/dev-health-ops/internal/auth/session"
 )
@@ -68,6 +69,10 @@ type CredentialDeps struct {
 	Meter    metric.Meter
 	// Limits holds the rate-limit windows and the digest key. Required.
 	Limits *Limits
+	// Actors is the one actor check (acrmint.PGImpersonation): change-password
+	// refuses a principal on the actor side of an impersonation before it
+	// writes. Required.
+	Actors oauthgrant.Actors
 }
 
 type credentialHandlers struct {

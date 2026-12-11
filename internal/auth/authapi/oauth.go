@@ -94,6 +94,9 @@ type OAuthDeps struct {
 	// is a refusal at request time.
 	WebOrigin, ResourceACRAPI, ResourceACRMCP string
 	Meter                                     metric.Meter
+	// Actors is the one actor check (acrmint.PGImpersonation). describe and deny
+	// run it before the store writes; approve runs it in the store. Required.
+	Actors oauthgrant.Actors
 }
 
 type oauthHandlers struct {

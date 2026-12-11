@@ -33,7 +33,7 @@ const registerBody = `{"email":"newcomer@example.com","password":"Correct-horse-
 func TestRegisterRouteIsMountedAsGoAPIsPattern(t *testing.T) {
 	registerEnv(t, "")
 	c := newCredFixture(t)
-	routes, err := CredentialRoutes(CredentialDeps{Flows: &local.Flows{}, Sessions: c.sessions, Users: c.users, Issuer: c.issuer, Limits: mustLimits(t, httpapi.NewMemoryCounters(nil))})
+	routes, err := CredentialRoutes(CredentialDeps{Flows: &local.Flows{}, Sessions: c.sessions, Users: c.users, Issuer: c.issuer, Limits: mustLimits(t, httpapi.NewMemoryCounters(nil)), Actors: c.actors})
 	if err != nil {
 		t.Fatal(err)
 	}

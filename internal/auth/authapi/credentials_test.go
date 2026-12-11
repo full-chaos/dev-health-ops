@@ -166,6 +166,7 @@ const credKnownEmail = "member@example.com"
 type credFixture struct {
 	*fixture
 	fakes  *credFakes
+	actors *fakeActors
 	routes http.Handler
 	logs   *bytes.Buffer
 }
@@ -197,10 +198,11 @@ func newCredFixtureOn(t *testing.T, counters httpapi.CounterStore, f *fixture) *
 		t.Fatal(err)
 	}
 	logs := &bytes.Buffer{}
+	actors := &fakeActors{}
 	routes, err := CredentialRoutes(CredentialDeps{
 		Flows: flows, Sessions: f.sessions, Users: f.users, Issuer: f.issuer,
 		Logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Limits: mustLimits(t, counters),
+		Limits: mustLimits(t, counters), Actors: actors,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +211,7 @@ func newCredFixtureOn(t *testing.T, counters httpapi.CounterStore, f *fixture) *
 	for _, route := range MarkResponseModels(routes) {
 		mux.Handle(route.Method+" "+route.Pattern, requestid.Middleware(flaggedHandler(route)))
 	}
-	return &credFixture{fixture: f, fakes: fakes, routes: mux, logs: logs}
+	return &credFixture{fixture: f, fakes: fakes, actors: actors, routes: mux, logs: logs}
 }
 
 func (c *credFixture) call(method, path, body string, header map[string]string) *httptest.ResponseRecorder {
@@ -444,7 +446,7 @@ func TestCredentialRoutesRequireTheirCollaborators(t *testing.T) {
 func TestCredentialRoutePatternsAreGoAPIs(t *testing.T) {
 	c := newCredFixture(t)
 	_ = c
-	routes, err := CredentialRoutes(CredentialDeps{Flows: &local.Flows{}, Sessions: c.sessions, Users: c.users, Issuer: c.issuer, Limits: mustLimits(t, httpapi.NewMemoryCounters(nil))})
+	routes, err := CredentialRoutes(CredentialDeps{Flows: &local.Flows{}, Sessions: c.sessions, Users: c.users, Issuer: c.issuer, Limits: mustLimits(t, httpapi.NewMemoryCounters(nil)), Actors: c.actors})
 	if err != nil {
 		t.Fatal(err)
 	}

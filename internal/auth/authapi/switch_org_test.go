@@ -140,6 +140,7 @@ type switchFixture struct {
 	users                 fakeUsers
 	reads                 *fakeSwitchReads
 	store                 *fakeSwitchSessions
+	actors                *fakeActors
 	projector             *fakeProjector
 	issuer                *Issuer
 	bearerIssuer          *Issuer
@@ -177,6 +178,7 @@ func newSwitchFixtureWith(t *testing.T, issuer *Issuer) *switchFixture {
 		users:     fakeUsers{users: map[uuid.UUID]UserState{principal: user}, roles: map[[2]uuid.UUID]*string{{principal, orgA}: &admin, {principal, orgB}: &member}},
 		reads:     &fakeSwitchReads{users: map[uuid.UUID]UserState{principal: user}, orgs: map[uuid.UUID]bool{orgA: true, orgB: true}, roles: roles},
 		store:     &fakeSwitchSessions{records: sessions},
+		actors:    &fakeActors{},
 		projector: &fakeProjector{orgs: map[uuid.UUID]bool{orgA: true, orgB: true}, gone: map[uuid.UUID]bool{}},
 		issuer:    issuer, logs: &bytes.Buffer{}, counters: httpapi.NewMemoryCounters(nil),
 		document: switchRows("user_access_token"),
@@ -191,7 +193,7 @@ func (f *switchFixture) deps() CompatDeps {
 		Logger:      slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		AppendAudit: func(context.Context, audit.AuditEvent) error { return nil },
 		Limits:      mustLimits(f.t, f.counters),
-		SwitchOrg:   &SwitchOrgConfig{Sessions: f.store, Reads: f.reads},
+		SwitchOrg:   &SwitchOrgConfig{Sessions: f.store, Reads: f.reads, Actors: f.actors},
 	}
 }
 
@@ -831,7 +833,7 @@ func TestSwitchOrgNotMountedWithoutRow(t *testing.T) {
 		}
 	}
 	deps := f.deps()
-	deps.SwitchOrg = &SwitchOrgConfig{Sessions: f.store}
+	deps.SwitchOrg = &SwitchOrgConfig{Sessions: f.store, Actors: f.actors}
 	if _, err := compatRoutes(deps, switchRows("user_access_token")); err == nil {
 		t.Fatal("a switch-org config without its reads built")
 	}

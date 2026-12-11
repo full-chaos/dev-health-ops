@@ -22,6 +22,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/auth/accessverify"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity"
+	"github.com/full-chaos/dev-health-ops/internal/auth/oauthgrant"
 	"github.com/full-chaos/dev-health-ops/internal/auth/requestid"
 	"github.com/full-chaos/dev-health-ops/internal/auth/session"
 )
@@ -73,6 +74,9 @@ type SwitchOrgReads interface {
 type SwitchOrgConfig struct {
 	Sessions SwitchOrgSessions
 	Reads    SwitchOrgReads
+	// Actors is the one actor check (acrmint.PGImpersonation): a principal on
+	// the actor side of an impersonation is refused before any write. Required.
+	Actors oauthgrant.Actors
 }
 
 // OrganizationActiveOn reads public.organizations.is_active as go-api's switch

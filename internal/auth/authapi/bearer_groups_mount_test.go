@@ -32,7 +32,7 @@ func bearerGroups() map[string]bearerGroup {
 	return map[string]bearerGroup{
 		"change-password": {
 			build: func(t *testing.T, f *fixture, issuer *Issuer, logger *slog.Logger) ([]httpapi.Route, error) {
-				return CredentialRoutes(CredentialDeps{Flows: &local.Flows{}, Sessions: f.sessions, Users: f.users, Issuer: issuer, Logger: logger, Limits: mustLimits(t, httpapi.NewMemoryCounters(nil))})
+				return CredentialRoutes(CredentialDeps{Flows: &local.Flows{}, Sessions: f.sessions, Users: f.users, Issuer: issuer, Logger: logger, Limits: mustLimits(t, httpapi.NewMemoryCounters(nil)), Actors: &fakeActors{}})
 			},
 			bearer: []groupRoute{{http.MethodPost, PatternChangePassword, PatternChangePassword, http.StatusNotFound}},
 			kept: []groupRoute{
@@ -55,7 +55,7 @@ func bearerGroups() map[string]bearerGroup {
 			build: func(t *testing.T, f *fixture, issuer *Issuer, logger *slog.Logger) ([]httpapi.Route, error) {
 				signer, _, _ := fileSigner(t)
 				return oauthRoutesRows(OAuthDeps{Store: &oauthStoreFake{}, Registry: oauthRegistry(t), Limits: mustLimits(t, httpapi.NewMemoryCounters(nil)),
-					JWKS: documentOf(signer), IssuerURL: oauthIssuer, WebOrigin: oauthWeb, ResourceACRAPI: oauthAPI, ResourceACRMCP: oauthMCP,
+					JWKS: documentOf(signer), IssuerURL: oauthIssuer, WebOrigin: oauthWeb, ResourceACRAPI: oauthAPI, ResourceACRMCP: oauthMCP, Actors: &fakeActors{},
 					Session: Deps{Sessions: f.sessions, Users: f.users, Issuer: issuer, Logger: logger}}, oauthRows())
 			},
 			bearer: []groupRoute{{http.MethodPost, PatternOAuthAuthorize, PatternOAuthAuthorize, http.StatusMethodNotAllowed}},

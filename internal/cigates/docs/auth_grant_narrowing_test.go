@@ -134,6 +134,7 @@ func authGrantNarrowingProblems(d docTree) []string {
 		retryPass = "retry clears the narrowing guard only if the whole pass loses zero grants that the guard counts"
 		retryRoll = "the guard refuses and rolls back the grant changes"
 		ackAnchor = "acknowledgeGrantNarrowing"
+		ssoOrder  = "remove AUTH_SSO_PROVIDERS_OWNED from goApi.extraEnv and roll go-api first"
 	)
 
 	// Each case binds its phrases to ONE paragraph of the section: the one that names the anchor.
@@ -141,7 +142,7 @@ func authGrantNarrowingProblems(d docTree) []string {
 		name, path, heading, anchor string
 		wants                       []string
 	}{
-		{"sso_provider_routes", authConfigPage, "### SSO provider routes", ackAnchor, []string{netLosses, ssoDigest, criterion}},
+		{"sso_provider_routes", authConfigPage, "### SSO provider routes", ackAnchor, []string{netLosses, ssoDigest, criterion, ssoOrder}},
 		{"org_write_routes", authConfigPage, "### Organization write routes", ackAnchor, []string{orgDigest, criterion}},
 		{"users_owned", authConfigPage, "### Users owned", ackAnchor, []string{netLosses, criterion}},
 		{"chart_acknowledgement", grantChartValues, "", "-ack-grant-narrowing", []string{netLosses, criterion}},
@@ -279,6 +280,9 @@ func TestAuthGrantNarrowingGuardCatchesEachPlant(t *testing.T) {
 		{"G2_retry_workload_reader_config", []string{"workload_reader_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(authConfigPage)},
 		{"G2_retry_acr_migration", []string{"acr_migration_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(grantAcrMigration)},
 		{"G2_retry_acr_authority", []string{"acr_authority_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(grantAcrAuthority)},
+		{"G6_sso_switch_off_order_reworded", []string{"sso_provider_routes: ", "misses \"remove AUTH_SSO_PROVIDERS_OWNED from goApi.extraEnv and roll go-api first\""}, func(t *testing.T, d docTree) docTree {
+			return d.edit(t, authConfigPage, "from `goApi.extraEnv` and roll go-api first, then wait until", "from `goApi.extraEnv` and roll go-api afterwards, then wait until")
+		}},
 		{"G3_heading_and_section_in_html_comment", []string{"sso_provider_routes: ", "missing section \"### SSO provider routes\""}, func(t *testing.T, d docTree) docTree {
 			d = d.edit(t, authConfigPage, "### SSO provider routes\n", "<!--\n### SSO provider routes\n")
 			return d.edit(t, authConfigPage, "### Organization write routes\n", "-->\n### Organization write routes\n")

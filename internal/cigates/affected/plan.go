@@ -2,7 +2,7 @@
 // go.yml and for the go-quality legs. A pull request whose every changed path is a .go file plans AFFECTED: the changed
 // packages' reverse import closure. A non-Go path plans the packages that read it (reads.tsv by class, walks.tsv, dynreads.tsv
 // and edges.tsv, generated from the code and checked by cigate plan-reads; a code-scope read the tool cannot bound plans
-// the packages whose programs reach it, reach.d), or NONE when no package reads it; a non-Go path
+// the packages whose programs reach it, from the reach store of a main push), or NONE when no package reads it; a non-Go path
 // in no declared class plans FULL, as do shared inputs and every push to main, merge group, schedule or manual run. Any
 // doubt plans FULL.
 package affected
@@ -363,9 +363,9 @@ func plan(in planInput) (Verdict, error) {
 	// storeUsed: a site used the stored reachers of a reach store, so the packages that changed since the store
 	// (closure of Δ, selectReach) are selected below.
 	storeUsed := false
-	// A code-scope site the tool cannot bound runs only in the programs that reach it (reach.d, or the reach store of
-	// --reach-store: selectReach): their packages are selected (and every key that runs one). A site they do not place
-	// selects its reverse import closure.
+	// A code-scope site the tool cannot bound runs only in the programs that reach it (the reach store of --reach-store:
+	// selectReach): their packages are selected (and every key that runs one). A site the store does not place selects
+	// its reverse import closure. Without a store, a code-scope site is a guard defect (FULL, noStoreDefects).
 	// A Markdown-only pull request drops the unbounded sites (the merge queue runs the full plan) but keeps those
 	// with positive Markdown evidence: a walk whose gate passes a changed file, a pattern that matches one (patterns.tsv).
 	var unboundedAll func(r siteRow, why string)
@@ -384,13 +384,10 @@ func plan(in planInput) (Verdict, error) {
 			sel.closure(importPath(r.pkg), why)
 			return
 		}
-		from := "reach.d"
-		if t.reachSel != nil {
-			from, storeUsed = "reach store", true
-		}
+		storeUsed = true
 		for _, p := range sortedKeys(rs) {
 			if p != reachNone {
-				sel.only(importPath(p), why+", reached from "+p+" ("+from+")")
+				sel.only(importPath(p), why+", reached from "+p+" (reach store)")
 			}
 		}
 	}
@@ -611,7 +608,7 @@ func planVerdictFrom(scan func(root string) ([]Read, error), args []string, stdo
 	fs.String("base", "", "base sha of the change set (kept for the callers; the verdict reads no file at the base)")
 	goFilesFull := fs.Bool("go-files-full", false, "a change set with any .go file is FULL (the go-quality legs then run no package subset)")
 	mdBounded := fs.Bool("md-bounded", false, "a pull_request whose every changed path is a Markdown file (no testdata, no go:embed target) plans only the bounded readers of those files and the unbounded sites with Markdown evidence")
-	storeP := fs.String("reach-store", "", "reach store file, or a directory holding "+reachStoreName+" (plan-reads --reach-store-out of a main push): the code-scope sites use its rows instead of reach.d (selectReach); missing or unreadable: the closure of every site")
+	storeP := fs.String("reach-store", "", "reach store file, or a directory holding "+reachStoreName+" (plan-reads --reach-store-out of a main push): the code-scope sites use its rows (selectReach); missing or unreadable: the closure of every site; not given: a code-scope site plans FULL")
 	storeSHA := fs.String("reach-store-sha", "", "with --reach-store: the commit the store was computed for (S)")
 	mergeBase := fs.String("merge-base", "", "with --reach-store: the merge base of the change set (B); the store is refused when go.mod, go.sum, go.work* or a compiled non-Go file differs between S and B")
 	if err := fs.Parse(args); err != nil {
@@ -683,10 +680,12 @@ func planVerdictFrom(scan func(root string) ([]Read, error), args []string, stdo
 			if err := tb.setGenerated(reads); err != nil {
 				return nil, err
 			}
-			if storeMode {
-				tb.setReachStore(store.store, store.unusable, store.delta, reads)
+			defects := checkReads(*root, tb, reads).defects
+			if !storeMode {
+				return append(defects, noStoreDefects(reads)...), nil
 			}
-			return checkReads(*root, tb, reads).defects, nil
+			tb.setReachStore(store.store, store.unusable, store.delta, reads)
+			return defects, nil
 		}
 		if in.symlinks, err = symlinkTargets(*root); err != nil {
 			fmt.Fprintln(stderr, err)

@@ -39,7 +39,7 @@ const (
 	ReadDyn  = "dyn"
 	ReadWalk = "walk"
 	ReadEdge = "edge"
-	// ReadOpaque: a file the call graph of reach.d cannot see through (go:linkname, cgo, plugin); its tables are
+	// ReadOpaque: a file the call graph of the reach rows cannot see through (go:linkname, cgo, plugin); its tables are
 	// defective, so every plan is FULL.
 	ReadOpaque = "opaque"
 	// ReadPattern: a read whose path the tool cannot bound but whose code names a pattern a Markdown file can match
@@ -276,7 +276,7 @@ func opaqueReads(fset *token.FileSet, f *ast.File, rel string, src []byte) []Rea
 			add(bytes.Count(src[:loc[0]], []byte("\n"))+1, "go:linkname")
 		}
 	}
-	// reach.d loads the module with the integration tag only: an untagged build is a subset of that build unless a
+	// The reach rows load the module with the integration tag only: an untagged build is a subset of that build unless a
 	// file is built only without the tag.
 	if bytes.Contains(src, []byte("integration")) {
 		if loc := notIntegration.FindIndex(src); loc != nil {
@@ -427,8 +427,8 @@ type guardResult struct {
 }
 
 // checkReads returns one line per defect: a read with no covering reads.tsv row, a code read declared only as test, a
-// row for a package directory with no Go file, and a reach.d that does not place exactly the code-scope sites. A read of
-// a path in no class needs no reads.tsv row: a change there is FULL.
+// row for a package directory with no Go file, and a file that hides calls from the call graph. A read of a path in no
+// class needs no reads.tsv row: a change there is FULL.
 func checkReads(root string, t *tables, reads []Read) guardResult {
 	g := guardResult{add: map[string]map[string]bool{readsFile: {}}, replace: map[string]bool{}}
 	add := g.add[readsFile]
@@ -488,52 +488,24 @@ func checkReads(root string, t *tables, reads []Read) guardResult {
 			delete(add, row) // the code row covers the tests' reads too
 		}
 	}
-	// reach.d places every code-scope site and no other; its reachers are checked by plan-reads --reach. A plan that
-	// reads a reach store (t.reachSel) does not read reach.d.
-	sites := codeSites(reads)
-	for _, k := range sortedKeys(sites) {
-		if _, ok := t.reach[k]; !ok && t.reachSel == nil {
-			pkg := strings.SplitN(k, "\t", 2)[0]
-			report(fmt.Sprintf("%s: %s has no %s/%s row; run cigate plan-reads --root . --write", pkg, sites[k][0], reachDir, reachFileOf(pkg)))
-		}
-	}
-	for _, row := range sortedKeys(t.reachRows) {
-		f := strings.SplitN(row, "\t", 3)
-		if _, ok := sites[f[0]+"\t"+f[1]]; !ok && t.reachSel == nil {
-			report(fmt.Sprintf("%s: %s names no code-scope site the tool cannot bound; run cigate plan-reads --root . --write", t.reachRows[row], row))
-		}
-	}
 	for _, r := range reads {
 		if r.Kind == ReadOpaque {
-			report(fmt.Sprintf("%s:%d: %s hides calls from the call graph of %s: every plan is FULL", r.File, r.Line, r.Literal, reachDir))
+			report(fmt.Sprintf("%s:%d: %s hides calls from the call graph of the reach store: every plan is FULL", r.File, r.Line, r.Literal))
 		}
 	}
 	return g
 }
 
-// checkReach recomputes reach.d and returns one defect per differing row.
-func checkReach(root string, t *tables, reads []Read) ([]string, reachStats, error) {
-	want, st, err := reachRows(root, reads)
-	if err != nil {
-		return nil, st, err
+// noStoreDefects is one defect per code-scope site the tool cannot bound, for a plan given no reach store: nothing then
+// bounds the programs that run the site, so the plan is FULL (CHAOS-15209).
+func noStoreDefects(reads []Read) []string {
+	sites := codeSites(reads)
+	var out []string
+	for _, k := range sortedKeys(sites) {
+		pkg := strings.SplitN(k, "\t", 2)[0]
+		out = append(out, fmt.Sprintf("%s: %s is a code-scope site the tool cannot bound and no reach store was given (plan-verdict --reach-store): every plan is FULL", pkg, sites[k][0]))
 	}
-	return reachDefects(t, want), st, nil
-}
-
-// reachDefects compares the reach rows the call graph calls for with the rows of reach.d.
-func reachDefects(t *tables, want map[string]bool) []string {
-	var defects []string
-	for _, row := range sortedKeys(want) {
-		if _, ok := t.reachRows[row]; !ok {
-			defects = append(defects, fmt.Sprintf("%s/%s: missing row %s (run cigate plan-reads --root . --write)", reachDir, reachFileOf(strings.SplitN(row, "\t", 2)[0]), row))
-		}
-	}
-	for _, row := range sortedKeys(t.reachRows) {
-		if !want[row] {
-			defects = append(defects, fmt.Sprintf("%s: %s is a row the call graph does not call for (run cigate plan-reads --root . --write)", t.reachRows[row], row))
-		}
-	}
-	return defects
+	return out
 }
 
 // generatedRows is the walks, dynreads, edges and patterns rows the reads call for, each with one sample read.
@@ -591,22 +563,18 @@ func codeOnly(classes map[string]string) map[string]string {
 }
 
 // PlanReads is the guard of the read tables: it fails, naming each one, when a Go package reads a path of a declared
-// class without a reads.tsv row that covers it, or when reach.d does not place exactly the code-scope sites. The scan
-// tables (walks, dynreads, edges, patterns) are made from the code on each run and are never files. With --write it
-// writes reach.d from the code first. --reach-store-out writes the reach store of the tree (main push), and
-// --reach-assert fails when the head's call graph finds a reacher outside the selection plan-verdict makes from a store.
+// class without a reads.tsv row that covers it. The scan tables (walks, dynreads, edges, patterns) are made from the
+// code on each run and are never files; a committed reach table is refused (the reach rows live in the reach store).
+// --reach-store-out writes the reach store of the tree (main push), and --reach-assert fails when the head's call graph
+// finds a reacher outside the selection plan-verdict makes from a store.
 func PlanReads(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("plan-reads", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	root := fs.String("root", "", "repository root")
 	tablesDir := fs.String("tables", "", "directory of the read tables (default ROOT/internal/cigates/affected)")
-	write := fs.Bool("write", false, "write reach.d/ from the code, then check")
-	checkCallGraph := fs.Bool("reach", false, "also recompute reach.d/ from the call graph (go/packages, SSA, RTA) and fail on any difference")
-	reachCache := fs.String("reach-cache", "", "with --reach: directory of a reach store; reuse the rows stored for an identical input hash, store them after a green computed run")
-	reachFresh := fs.Bool("reach-cache-fresh", false, "with --reach-cache: never read the store; compute, and store a green result (merge queue and main pushes)")
-	listSpreads := fs.Bool("list-unresolved-spreads", false, "print file:line of every exec whose spread arguments the scan cannot resolve, and exit; runs no check, so not with --write or --reach")
-	printKey := fs.Bool("print-reach-key", false, "print the input hash of the call graph and exit; runs no check, so not with --write or --reach")
-	printTables := fs.Bool("print-tables", false, "print the scan tables the code calls for (table<TAB>row, sorted: walks.tsv, dynreads.tsv, edges.tsv, patterns.tsv) and exit; runs no check, so not with --write or --reach")
+	listSpreads := fs.Bool("list-unresolved-spreads", false, "print file:line of every exec whose spread arguments the scan cannot resolve, and exit; runs no check, so not with --reach-store-out or --reach-assert")
+	printKey := fs.Bool("print-reach-key", false, "print the input hash of the call graph and exit; runs no check, so not with --reach-store-out or --reach-assert")
+	printTables := fs.Bool("print-tables", false, "print the scan tables the code calls for (table<TAB>row, sorted: walks.tsv, dynreads.tsv, edges.tsv, patterns.tsv) and exit; runs no check, so not with --reach-store-out or --reach-assert")
 	budget := fs.Int64("reach-budget-mib", reachBudgetMiB, "fail when a reach computation's peak RSS is over this many MiB")
 	storeOut := fs.String("reach-store-out", "", "compute the reach rows of the tree (a clean checkout of a commit) and write them with the site fingerprints as DIR/"+reachStoreName+" (schema "+reachCacheSchema+"; main push)")
 	assertStore := fs.String("reach-assert", "", "reach store file or directory: fail, one line per site, when a reacher the call graph of the head finds is outside the selection plan-verdict --reach-store makes from it (needs --reach-store-sha and --golist)")
@@ -616,8 +584,8 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	// A diagnostic prints and exits before any check, and a cache flag acts only under --reach: a pair that would skip a
-	// requested check or ignore a flag is a usage error.
+	// A diagnostic prints and exits before any check: a pair that would skip a requested store write or assert is a usage
+	// error.
 	diag := ""
 	switch {
 	case *printTables:
@@ -627,20 +595,12 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 	case *listSpreads:
 		diag = "--list-unresolved-spreads"
 	}
-	if diag != "" && (*write || *checkCallGraph) {
-		other := "--write"
-		if !*write {
-			other = "--reach"
+	if diag != "" && (*storeOut != "" || *assertStore != "") {
+		other := "--reach-store-out"
+		if *storeOut == "" {
+			other = "--reach-assert"
 		}
 		fmt.Fprintf(stderr, "plan-reads: %s runs no check: drop %s, or run %s without %s\n", diag, other, other, diag)
-		return 2
-	}
-	if (*reachCache != "" || *reachFresh) && !*checkCallGraph {
-		fmt.Fprintln(stderr, "plan-reads: --reach-cache and --reach-cache-fresh need --reach")
-		return 2
-	}
-	if *reachFresh && *reachCache == "" {
-		fmt.Fprintln(stderr, "plan-reads: --reach-cache-fresh needs --reach-cache")
 		return 2
 	}
 	if *root == "" {
@@ -688,7 +648,7 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	// fresh is the reach rows of the tree, computed at most once for --write, --reach, --reach-assert and --reach-store-out.
+	// fresh is the reach rows of the tree, computed at most once for --reach-assert and --reach-store-out.
 	var fresh map[string]bool
 	compute := func() (map[string]bool, error) {
 		if fresh == nil {
@@ -703,24 +663,6 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 			fresh = rows
 		}
 		return fresh, nil
-	}
-	if *write {
-		// --write keeps its order: the rows are written, then the stats are printed, then the budget is checked.
-		rows, st, err := reachRows(*root, reads)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		if err := writeReach(dir, rows); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		printReachStats(stdout, st)
-		if err := checkReachBudget(st, *budget); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		fresh = rows
 	}
 	t, err := loadTables(dir)
 	if err == nil {
@@ -741,16 +683,6 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	g := checkReads(*root, t, reads)
-	var rows map[string]bool // the reach rows of the tree: computed, or of a --reach-cache store of the same input hash
-	if *checkCallGraph && !*write {
-		defects, used, err := checkReachStored(*root, *reachCache, *reachFresh, t, reads, len(g.defects) == 0, stdout, compute)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		rows = used
-		g.defects = append(g.defects, defects...)
-	}
 	if *assertStore != "" {
 		defects, err := assertReach(*root, *assertStore, *storeSHA, *mergeBase, *golistP, reads, compute, stdout)
 		if err != nil {
@@ -760,7 +692,7 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		g.defects = append(g.defects, defects...)
 	}
 	if *storeOut != "" {
-		if err := writeStoreOut(*root, *storeOut, rows, reads, compute, stdout); err != nil {
+		if err := writeStoreOut(*root, *storeOut, reads, compute, stdout); err != nil {
 			fmt.Fprintln(stderr, "plan-reads: --reach-store-out:", err)
 			return 1
 		}
@@ -781,61 +713,21 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "plan-reads: %d defect(s) in the read tables\n", len(g.defects))
 		return 1
 	}
-	fmt.Fprintf(stdout, "plan-reads: %d read(s) covered by %d reads, %d walks, %d dynreads, %d edges and %d reach row(s)\n", len(reads),
-		len(t.reads), len(t.walks), len(t.dynReads), len(t.edges), len(t.reachRows))
+	fmt.Fprintf(stdout, "plan-reads: %d read(s) covered by %d reads, %d walks, %d dynreads and %d edges\n", len(reads),
+		len(t.reads), len(t.walks), len(t.dynReads), len(t.edges))
 	return 0
 }
 
-// checkReachStored is checkReach with the reach store of --reach-cache: a store of the same input hash stands in for the
-// computation and is compared with reach.d like it; a green computed run stores its rows. Any doubt recomputes. It
-// returns the rows it compared.
-func checkReachStored(root, cacheDir string, fresh bool, t *tables, reads []Read, readsGreen bool, stdout io.Writer, compute func() (map[string]bool, error)) ([]string, map[string]bool, error) {
-	key := ""
-	if cacheDir != "" {
-		k, err := reachKey(root)
-		if err != nil {
-			fmt.Fprintf(stdout, "plan-reads: reach: not reusable (%v): computed\n", err)
-		} else {
-			key = k
-		}
-	}
-	if key != "" && !fresh {
-		rows, reason, ok := loadReachStore(cacheDir, key)
-		if ok {
-			fmt.Fprintf(stdout, "plan-reads: reach: reused for input hash %s\n", key)
-			return reachDefects(t, rows), rows, nil
-		}
-		if reason != "" {
-			fmt.Fprintf(stdout, "plan-reads: reach: store refused (%s): computed\n", reason)
-		}
-	}
-	want, err := compute()
-	if err != nil {
-		return nil, nil, err
-	}
-	defects := reachDefects(t, want)
-	if key != "" {
-		fmt.Fprintf(stdout, "plan-reads: reach: computed for input hash %s\n", key)
-		if len(defects) == 0 && readsGreen {
-			if err := writeReachStore(reachStoreFile(cacheDir, key), key, "-", want, siteFingerprints(reads)); err != nil {
-				fmt.Fprintf(stdout, "plan-reads: reach: store not written: %v\n", err)
-			}
-		}
-	}
-	return defects, want, nil
-}
-
-// writeStoreOut writes the reach store of the tree at root (a clean checkout of a commit) as dir/reachStoreName: rows
-// (computed when nil) and the fingerprint of every code-scope site.
-func writeStoreOut(root, dir string, rows map[string]bool, reads []Read, compute func() (map[string]bool, error), stdout io.Writer) error {
+// writeStoreOut writes the reach store of the tree at root (a clean checkout of a commit) as dir/reachStoreName: the
+// reach rows and the fingerprint of every code-scope site.
+func writeStoreOut(root, dir string, reads []Read, compute func() (map[string]bool, error), stdout io.Writer) error {
 	sha, err := storeCommit(root)
 	if err != nil {
 		return err
 	}
-	if rows == nil {
-		if rows, err = compute(); err != nil {
-			return err
-		}
+	rows, err := compute()
+	if err != nil {
+		return err
 	}
 	key, err := reachKey(root)
 	if err != nil {
@@ -1004,7 +896,7 @@ func checkReachBudget(st reachStats, budgetMiB int64) error {
 }
 
 func printReachStats(w io.Writer, st reachStats) {
-	fmt.Fprintf(w, "plan-reads: reach.d over %d code-scope site file(s), %d program run(s) over %d tag set(s): %s wall, peak RSS %d MiB\n",
+	fmt.Fprintf(w, "plan-reads: reach over %d code-scope site file(s), %d program run(s) over %d tag set(s): %s wall, peak RSS %d MiB\n",
 		st.sites, st.programs, len(reachTags), st.wall.Round(time.Second), st.peakRSSMiB)
 }
 

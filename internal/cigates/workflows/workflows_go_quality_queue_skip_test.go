@@ -277,10 +277,13 @@ func TestGoQualityPermissionsWidenOnlyForTheLookup(t *testing.T) {
 	if len(plan) != 3 || asString(plan["contents"]) != "read" || asString(plan["packages"]) != "read" || asString(plan["actions"]) != "read" {
 		t.Errorf("go-quality-plan permissions = %v, want contents, packages and actions, all read", plan)
 	}
-	for _, name := range []string{"go-quality-leg", "go-quality"} {
-		if _, has := pinJob(doc, name)["permissions"]; has {
-			t.Errorf("%s must not carry its own permissions block", name)
-		}
+	// CHAOS-15209: the plan-reads leg of a pull request reads the reach-store artifact of a main push.
+	leg := asMap(pinJob(doc, "go-quality-leg")["permissions"])
+	if len(leg) != 3 || asString(leg["contents"]) != "read" || asString(leg["packages"]) != "read" || asString(leg["actions"]) != "read" {
+		t.Errorf("go-quality-leg permissions = %v, want contents, packages and actions, all read", leg)
+	}
+	if _, has := pinJob(doc, "go-quality")["permissions"]; has {
+		t.Error("go-quality must not carry its own permissions block")
 	}
 	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "go-quality.yml"))
 	if err != nil {

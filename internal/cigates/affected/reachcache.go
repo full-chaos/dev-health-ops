@@ -16,21 +16,17 @@ import (
 	"strings"
 )
 
-// The reach store (CHAOS-11421): `plan-reads --reach --reach-cache DIR` keeps the rows reachRows computed for a tree under
-// DIR/reach-<key>.tsv, written only after a computed run found no defect. The key hashes the content of every input of
-// the computation: every file the go command selects (go list, IgnoredGoFiles included), every Go file on disk, go.mod and
-// go.sum, every other file in a directory that holds a Go file, every //go:embed path, the build tag sets, and the whole
-// `go env` minus volatileGoEnv. A change outside those (docs, workflows, web) leaves the key alone. The header binds the
-// rows to the key with a digest; the digest catches accident and is NOT authentication: CI therefore lets only pull
-// requests read a store (--reach-cache-fresh on every other event), and the stored result is compared with reach.d
-// like a computed one. Any doubt (a go command failing, a replace outside the repository, a foreign store) recomputes.
-// Schema v3 (CHAOS-15209) adds the commit (sha) to the header and a fingerprint line per code-scope site to the body: the
-// plan reads a store of an older commit (--reach-store) and uses its rows only for sites whose reads it has not changed.
+// The reach store (CHAOS-11421, CHAOS-15209): the reach rows reachRows computed for a tree, with the fingerprint of each
+// code-scope site, written by `plan-reads --reach-store-out DIR` on a push to main as DIR/reachStoreName and read by
+// plan-verdict --reach-store and plan-reads --reach-assert. The header names the schema, the input hash of the
+// computation (reachKey), the commit and a digest over the header fields and the body; the digest catches accident and
+// is NOT authentication. The key hashes the content of every input of the computation: every file the go command
+// selects (go list, IgnoredGoFiles included), every Go file on disk, go.mod and go.sum, every other file in a directory
+// that holds a Go file, every //go:embed path, the build tag sets, and the whole `go env` minus volatileGoEnv. A change
+// outside those (docs, workflows, web) leaves the key alone.
 const reachCacheSchema = "reach-cache-v3"
 
 var embedLine = regexp.MustCompile(`(?m)^//go:embed[ \t]+(.+)$`)
-
-func reachStoreFile(dir, key string) string { return filepath.Join(dir, "reach-"+key+".tsv") }
 
 // listFields are the file lists of `go list -json` that select what a build reads.
 const listFields = "ImportPath,Dir,GoFiles,CgoFiles,CFiles,CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles," +
@@ -119,8 +115,6 @@ func reachKey(root string) (string, error) {
 			return true
 		case goDirs[path.Dir(f)]:
 			return true
-		case path.Base(path.Dir(f)) == reachDir && goDirs[path.Dir(path.Dir(f))]:
-			return true // the reach table, as its one file beside the Go files of its package was
 		}
 		for d := range embedDirs {
 			if f == d || strings.HasPrefix(f, strings.TrimSuffix(d, "/")+"/") {
@@ -310,8 +304,7 @@ func reachStoreBody(rows map[string]bool, sites map[string][]string) string {
 }
 
 // reachStoreHeader binds the body to the schema, the key and the commit: the digest covers the header's own fields and
-// the body, so a store whose rows, fingerprints, key or commit were edited after it was written fails it. sha is `-` in
-// a store of --reach-cache (bound to the key only).
+// the body, so a store whose rows, fingerprints, key or commit were edited after it was written fails it.
 func reachStoreHeader(key, sha, body string) string {
 	head := "# " + reachCacheSchema + " key " + key + " sha " + sha
 	sum := sha256.Sum256([]byte(head + "\n" + body))
@@ -356,23 +349,6 @@ func parseReachStore(b []byte) (*reachStore, string) {
 		st.reach[k][p[2]] = true
 	}
 	return st, ""
-}
-
-// loadReachStore returns the rows stored for key. ok is false when there is no usable store; reason names why a file that
-// exists was refused (the empty reason: no file).
-func loadReachStore(dir, key string) (rows map[string]bool, reason string, ok bool) {
-	b, err := os.ReadFile(reachStoreFile(dir, key))
-	if err != nil {
-		return nil, "", false
-	}
-	st, reason := parseReachStore(b)
-	if st == nil {
-		return nil, reason, false
-	}
-	if st.key != key {
-		return nil, "its header does not bind its rows to this key", false
-	}
-	return st.rows, "", true
 }
 
 // writeReachStore writes the rows and the site fingerprints for key and commit sha atomically to file.

@@ -2314,18 +2314,31 @@ check_race_weights_rows() {
 }
 
 # check_plan_reads: the declared-read guard of the plan verdict (`cmd/cigate plan-reads`) over the whole tree: every
-# package that names a path of a declared class in a string literal has a reads.tsv row, and --reach recomputes
-# reach.d/ (the programs that call each code-scope unbounded site: go/packages, SSA and RTA over the module; about
-# 3 min and a 6.5 GiB live heap on 4 cores under the tool's own 8 GiB soft limit; a peak RSS over the 10 GiB budget, reachBudgetMiB, fails: >= 30% under a 16 GiB scope, e.g. capped.sh's GOMEMLIMIT 85% of MemoryMax) and fails on any difference. It runs in the static leg, which runs on every change. With PLAN_READS_REACH_CACHE set (the
-# GitHub-hosted legs only, go-quality.yml) a pull request reuses a store of the same input hash; PLAN_READS_REACH_FRESH (every
-# other event) computes fresh and only stores (CHAOS-11421). On a push to main (CHAOS-15209) the same run also writes the reach
-# store of the tree (--reach-store-out) into PLAN_READS_REACH_CACHE, the directory go-quality.yml uploads as reach-store.
+# package that names a path of a declared class in a string literal has a reads.tsv row, and no reach table is committed.
+# It runs in the plan-reads leg, which runs on every change. The reach rows of the call graph (go/packages, SSA and RTA over
+# the module; about 3 min and a 6.5 GiB live heap on 4 cores under the tool's own 8 GiB soft limit; a peak RSS over the
+# 10 GiB budget, reachBudgetMiB, fails: >= 30% under a 16 GiB scope, e.g. capped.sh's GOMEMLIMIT 85% of MemoryMax) are
+# computed only where a run uses them (CHAOS-15209). On a push to main of a GitHub-hosted plan-reads leg
+# (PLAN_READS_STORE_OUT, exported by go-quality.yml) the run writes the reach store of the tree there, the directory
+# go-quality.yml uploads as reach-store. On a pull request with a fetched store (PLAN_READS_STORE, PLAN_READS_STORE_SHA
+# and PLAN_READS_MERGE_BASE, from ci/reach_store_fetch.sh) it fails when a reacher of the head is outside the selection
+# the plan made from that store (--reach-assert). Every other run is the plain guard.
 check_plan_reads() {
-  local store_out=()
-  if [ -n "${PLAN_READS_REACH_CACHE:-}" ] && [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
-    store_out=(--reach-store-out "${PLAN_READS_REACH_CACHE}")
+  local extra=() golist="" rc=0
+  if [ -n "${PLAN_READS_STORE_OUT:-}" ] && [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
+    extra=(--reach-store-out "${PLAN_READS_STORE_OUT}")
+  elif [ -n "${PLAN_READS_STORE:-}" ] && [ -n "${PLAN_READS_STORE_SHA:-}" ] && [ -n "${PLAN_READS_MERGE_BASE:-}" ] \
+    && [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
+    golist="$(mktemp "${TMPDIR:-/tmp}/dev-health-plan-reads-golist.XXXXXX")" || die "check_plan_reads: no temp file for go list -test -json"
+    if ! (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -mod=readonly -test -json ./... >"${golist}"); then
+      rm -f "${golist}"
+      die "check_plan_reads: go list -mod=readonly -test -json ./... failed"
+    fi
+    extra=(--reach-assert "${PLAN_READS_STORE}" --reach-store-sha "${PLAN_READS_STORE_SHA}" --merge-base "${PLAN_READS_MERGE_BASE}" --golist "${golist}")
   fi
-  (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off GOMEMLIMIT="${GOMEMLIMIT:-10GiB}" go run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "${ROOT}" --reach ${PLAN_READS_REACH_CACHE:+--reach-cache "${PLAN_READS_REACH_CACHE}"} ${PLAN_READS_REACH_FRESH:+--reach-cache-fresh} ${store_out[@]+"${store_out[@]}"})
+  (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off GOMEMLIMIT="${GOMEMLIMIT:-10GiB}" go run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "${ROOT}" ${extra[@]+"${extra[@]}"}) || rc=$?
+  [ -z "${golist}" ] || rm -f "${golist}"
+  return "${rc}"
 }
 
 ci_leg_stage() {

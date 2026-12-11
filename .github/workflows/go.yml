@@ -157,7 +157,6 @@ on:
       # alone must run go-quality.
       - 'internal/httpguard/*.tsv'
       - 'internal/cigates/affected/*.tsv'
-      - 'internal/cigates/affected/reach.d/*.tsv'
       - 'internal/cigates/chpin/*.tsv'
       - 'internal/cigates/chparams/testdata/*.txt'
       - 'internal/cigates/frozengoldens/*.tsv'
@@ -539,6 +538,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}
+          # CHAOS-15209: ci/reach_store_fetch.sh reads the reach-store artifact of a main push (the job has actions: read).
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           out="${RUNNER_TEMP}/affected.txt"
@@ -564,10 +565,23 @@ jobs:
             || ! git worktree add --detach "${RUNNER_TEMP}/planbase" "${mb}" \
             || ! go -C "${RUNNER_TEMP}/planbase" build -trimpath -mod=readonly -o "${RUNNER_TEMP}/cigate-base" ./cmd/cigate; then
             full "could not build the planner at the merge base"
-          elif ! "${RUNNER_TEMP}/cigate-base" plan-verdict --event "${EVENT_NAME}" \
-            --changed "${RUNNER_TEMP}/changed.txt" --golist "${RUNNER_TEMP}/golist.json" --keys "${RUNNER_TEMP}/keys.txt" \
-            --root "${GITHUB_WORKSPACE}" --base "${BASE_SHA}" > "${out}"; then
-            full "selection program failed"
+          else
+            # CHAOS-15209: the code-scope sites are planned from the reach store of the nearest main push
+            # (ci/reach_store_fetch.sh). A miss passes the same flags with no store commit: the planner then selects the
+            # closure of every such site, never FULL for the miss alone.
+            sha=""
+            fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")"
+            case "$?" in
+              0) read -r tag sha _ <<<"${fetched}"; [ "${tag}" = reach-store ] || sha="" ;;
+              3) ;;
+              *) echo "::warning title=REACH STORE FETCH FAILED::the plan selects the closure of every code-scope site" ;;
+            esac
+            if ! "${RUNNER_TEMP}/cigate-base" plan-verdict --event "${EVENT_NAME}" \
+              --reach-store "${RUNNER_TEMP}/reach-store" --reach-store-sha "${sha}" --merge-base "${mb}" \
+              --changed "${RUNNER_TEMP}/changed.txt" --golist "${RUNNER_TEMP}/golist.json" --keys "${RUNNER_TEMP}/keys.txt" \
+              --root "${GITHUB_WORKSPACE}" --base "${BASE_SHA}" > "${out}"; then
+              full "selection program failed"
+            fi
           fi
           # A NONE that no skip wrote is the planner's own verdict: no integration test binary reaches the change.
           if [ -z "${skip}" ] && [ "$(head -n1 "${out}")" = NONE ]; then

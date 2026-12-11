@@ -10,7 +10,7 @@ import (
 )
 
 // CHAOS-15209: plan-verdict --reach-store reads the reach store a main push wrote (plan-reads --reach-store-out) for a
-// commit S at or before the merge base B, instead of reach.d. A code-scope site uses its stored reachers only when the
+// commit S at or before the merge base B. A code-scope site uses its stored reachers only when the
 // store has a row for it, the row is not `*`, and the head reads of the site are a subset of the stored ones by
 // fingerprint; any other site selects its package's reverse import closure, and when any site uses the store the closure
 // of Δ (the packages whose .go files differ between S and the head) is selected too. A module or compiled file that
@@ -31,7 +31,7 @@ type storeFixture struct {
 	good  []byte // the store file
 }
 
-// newStoreFixture commits the reach fixture with reach.d (plan-reads --write) as S and writes the store of S.
+// newStoreFixture takes the committed reach fixture as S and writes the store of S.
 func newStoreFixture(t *testing.T) *storeFixture {
 	t.Helper()
 	return newStoreFixtureWith(t, nil)
@@ -52,12 +52,8 @@ func newStoreFixtureWith(t *testing.T, extra map[string]string) *storeFixture {
 		files[p] = body
 	}
 	f, work := reachFixture(t, files)
-	if res := writeTables(t, f.root); res.code != 0 {
-		t.Fatalf("plan-reads --write exited %d:\n%s%s", res.code, res.stdout, res.stderr)
-	}
+	primeReachFixture(t, f)
 	r := &gitRepo{dir: f.root}
-	r.git("add", "-A")
-	r.git("commit", "-q", "-m", "reach.d")
 	s := r.git("rev-parse", "HEAD")
 	if r.err != nil {
 		t.Fatal(r.err)
@@ -222,7 +218,7 @@ func TestReachStoreSelection(t *testing.T) {
 			}
 		})
 	}
-	// (4) No store (the fetch missed): a miss line and the closure of every site, never FULL and never reach.d.
+	// (4) No store (the fetch missed): a miss line and the closure of every site, never FULL.
 	t.Run("no_store_selects_every_closure", func(t *testing.T) {
 		sf.checkout(t, "exact")
 		got, line := sf.storeVerdict(t, filepath.Join(sf.work, "no-store"), sf.s)
@@ -393,28 +389,5 @@ func TestReachStoreAssertCountsTheSelectionOfEverySite(t *testing.T) {
 	res := reachRun(t, sf.f.root, reachEnv(), "--reach-assert", file, "--reach-store-sha", sf.s, "--golist", sf.f.golist)
 	if res.code != 0 || strings.Contains(res.stdout, "reach-assert: b ") || !strings.Contains(res.stdout, "program run(s)") {
 		t.Fatalf("want a computed green assert (exit 0), e selected through the stored row of b/other.go:\n%s%s", res.stdout, res.stderr)
-	}
-}
-
-// plan-reads --write keeps its order: it writes the rows, then prints the stats, then checks the memory budget; a write
-// that fails stops it before the stats.
-func TestPlanReadsWriteWritesBeforeItsStatsAndBudget(t *testing.T) {
-	f, _ := reachFixture(t, reachCacheHead())
-	reachFile := filepath.Join(f.root, tablesDir, "reach.d", "b.tsv")
-	if _, err := os.Stat(reachFile); !os.IsNotExist(err) {
-		t.Fatalf("the fixture already has %s: %v", reachFile, err)
-	}
-	res := reachRun(t, f.root, reachEnv(), "--write", "--reach-budget-mib=-1")
-	_, err := os.Stat(reachFile)
-	if res.code != 1 || err != nil || !strings.Contains(res.stdout, "program run(s)") || !strings.Contains(res.stderr, "over the reach memory budget") {
-		t.Fatalf("--write over the budget: want reach.d written, the stats and exit 1 (%v):\n%s%s", err, res.stdout, res.stderr)
-	}
-	notDir := filepath.Join(t.TempDir(), "tables")
-	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	res = reachRun(t, f.root, reachEnv(), "--write", "--tables", notDir)
-	if res.code != 1 || strings.Contains(res.stdout, "program run(s)") {
-		t.Fatalf("--write into a file: want exit 1 before the stats:\n%s%s", res.stdout, res.stderr)
 	}
 }

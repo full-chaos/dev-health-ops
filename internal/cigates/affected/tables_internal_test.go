@@ -72,57 +72,38 @@ func TestWalkRowFilterCovers(t *testing.T) {
 	}
 }
 
-// CHAOS-13101: reach.d holds one file per package, so two changes that add rows for different packages touch different
-// files. The writer drops the file of a package with no rows and the legacy reach.tsv; the loader reads the union and
-// refuses a row filed under another package or a reach.tsv left beside it.
-func TestReachDirSplitsByPackage(t *testing.T) {
-	dir := t.TempDir()
-	rows := map[string]bool{"a/b\tx.go\tc": true, "a/b\tx.go\td": true, "e\ty.go\t*": true, ".\tz.go\t-": true}
-	if err := os.MkdirAll(filepath.Join(dir, reachDir), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []string{reachLegacyFile, reachDir + "/gone.tsv"} {
-		if err := os.WriteFile(filepath.Join(dir, f), []byte("x\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := writeReach(dir, rows); err != nil {
-		t.Fatal(err)
-	}
-	names, err := reachFiles(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(names, " "); got != "_root.tsv a__b.tsv e.tsv" {
-		t.Fatalf("reach.d files %q", got)
-	}
-	if _, err := os.Stat(filepath.Join(dir, reachLegacyFile)); !os.IsNotExist(err) {
-		t.Fatalf("the writer kept %s: %v", reachLegacyFile, err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, reachDir, "a__b.tsv")); string(b) != reachHeader+"a/b\tx.go\tc\na/b\tx.go\td\n" {
-		t.Fatalf("a__b.tsv:\n%s", b)
-	}
-	tb, err := loadTables(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tb.reachRows) != len(rows) || tb.reachRows["e\ty.go\t*"] != "reach.d/e.tsv:2" {
-		t.Fatalf("loaded rows %v", tb.reachRows)
-	}
-	if err := os.WriteFile(filepath.Join(dir, reachDir, "e.tsv"), []byte("a/b\tx.go\tc\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadTables(dir); err == nil || !strings.Contains(err.Error(), "belongs in reach.d/a__b.tsv") {
-		t.Fatalf("a row filed under another package: %v", err)
-	}
-	if err := writeReach(dir, rows); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, reachLegacyFile), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadTables(dir); err == nil || !strings.Contains(err.Error(), "the reach table is reach.d/") {
-		t.Fatalf("a legacy reach.tsv: %v", err)
+// CHAOS-15209: the reach rows live in the reach store of a main push, never in the tables directory. A reach.d
+// directory (empty, or with a table) and the older one-file reach.tsv are refused, so a stale committed table can never
+// stand in for the store.
+func TestLoadTablesRefusesACommittedReachDir(t *testing.T) {
+	const want = "the reach rows come from the reach store of a main push"
+	for name, files := range map[string]map[string]string{
+		"an empty reach.d":      {"reach.d/": ""},
+		"a reach.d table":       {"reach.d/b.tsv": "b\tb.go\tc\n"},
+		"a legacy reach.tsv":    {"reach.tsv": "b\tb.go\tc\n"},
+		"an empty legacy table": {"reach.tsv": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for f, body := range files {
+				p := filepath.Join(dir, filepath.FromSlash(f))
+				if strings.HasSuffix(f, "/") {
+					if err := os.MkdirAll(p, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := loadTables(dir); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("loadTables: %v, want the refusal %q", err, want)
+			}
+		})
 	}
 }
 

@@ -178,10 +178,13 @@ func TestPlannerInputsPlanFull(t *testing.T) {
 }
 
 // inProcessRealPlanVerdict shares only the unchanged real checkout's scan. Fixture,
-// planted and overlay verdicts continue to scan their own roots.
+// planted and overlay verdicts continue to scan their own roots. It passes a reach store miss (no store commit), as a
+// plan step of a pull request does when no store is found: each code-scope site selects its package's closure
+// (CHAOS-15209).
 func inProcessRealPlanVerdict(t *testing.T, args ...string) cmdResult {
 	t.Helper()
 	var out, errb bytes.Buffer
+	args = append(append([]string{}, args...), "--reach-store", "no-store", "--reach-store-sha", "")
 	code := affected.PlanVerdictFrom(realTreeScan(t), args, &out, &errb)
 	return cmdResult{code: code, stdout: out.String(), stderr: errb.String()}
 }

@@ -26,6 +26,7 @@ type nongoCase struct {
 	keys      []string // keys after an AFFECTED line
 	readsCode int      // plan-reads exit code over the same tree
 	readsWant []string // lines plan-reads must print, its --print-tables lines (`walks.tsv<TAB>row`) included
+	extra     []string // more plan-verdict flags (a reach store)
 }
 
 func (c nongoCase) run(t *testing.T) {
@@ -49,7 +50,7 @@ func (c nongoCase) run(t *testing.T) {
 			t.Errorf("plan-reads output does not hold %q:\n%s", w, out)
 		}
 	}
-	first, keys, err := f.verdict(t, work, "pull_request", nil, c.changed...)
+	first, keys, err := f.verdict(t, work, "pull_request", c.extra, c.changed...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,13 +83,12 @@ func withReads(rows string) string { return fixtureReads + rows }
 const envReader = "package %s\n\nimport \"os\"\n\nfunc Load() ([]byte, error) { return os.ReadFile(os.Getenv(\"READ_PATH\")) }\n"
 
 // Row 1: a package whose non-test code reads a path the tool cannot bound is linked into every test binary that imports
-// it: a non-Go change selects its reverse import closure (b and c), not b alone, unless reach.d names the programs
-// that call the site (reach_test.go); the `*` row here is a site the call graph does not place. A test-file reader
-// stays direct.
+// it: a non-Go change selects its reverse import closure (b and c), not b alone, unless the reach store names the
+// programs that call the site (reach_test.go); here the fetch found no store (storeMiss). A test-file reader stays
+// direct.
 func TestNonGoPlanCodeScopeUnboundedReaderSelectsItsImporters(t *testing.T) {
 	runNongo(t, []nongoCase{
-		{name: "code_reader_selects_its_importer", head: map[string]string{"b/b_dyn.go": fmt.Sprintf(envReader, "b"),
-			tablesDir + "reach.d/b.tsv": "b\tb_dyn.go\t*\n"},
+		{name: "code_reader_selects_its_importer", head: map[string]string{"b/b_dyn.go": fmt.Sprintf(envReader, "b")}, extra: storeMiss,
 			changed: []string{"AGENTS.md"}, want: "AFFECTED 2", keys: []string{"b", "c"}, readsWant: []string{"dynreads.tsv\tb\tb_dyn.go"}},
 		{name: "test_reader_selects_itself", head: map[string]string{"x/x_dyn_test.go": fmt.Sprintf(envReader, "x")},
 			changed: []string{"AGENTS.md"}, want: "AFFECTED 1", keys: []string{"x"}, readsWant: []string{"dynreads.tsv\tx\tx_dyn_test.go"}},
@@ -269,7 +269,7 @@ func TestNonGoPlanRuntimeCallerSkipMustBeZero(t *testing.T) {
 		{name: "variable_skip_is_unbounded", head: map[string]string{"x/x_own_test.go": strings.Replace(own("n int", "n"), `"..", "docs", "a.md"`, `"testdata", "a.txt"`, 1)},
 			changed: []string{"docs/a.md"}, want: "AFFECTED 2", keys: []string{"a", "x"}, readsWant: []string{"dynreads.tsv\tx\tx_own_test.go"}},
 		{name: "helper_with_skip_one_needs_a_dyn_row", head: map[string]string{"x/q/h.go": helper, "x/x_r_test.go": caller},
-			changed: []string{"contracts/c.json"}, want: "FULL *", readsCode: 1, readsWant: []string{"x/q\th.go"}},
+			changed: []string{"contracts/c.json"}, want: "FULL *", readsWant: []string{"x/q\th.go"}},
 	})
 }
 
@@ -283,11 +283,11 @@ func TestNonGoPlanExecDirMovesRelativeReadsOfProgramCode(t *testing.T) {
 	prog4lib := "package main\n\nimport \"m/x/lib\"\n\nfunc main() { lib.Read() }\n"
 	runNongo(t, []nongoCase{
 		{name: "main_package_relative_read_is_unbounded", head: map[string]string{"cmd/tool/data.go": prog, "x/x_run_test.go": run},
-			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"cmd/tool\tdata.go"}},
+			changed: []string{"docs/a.md"}, want: "FULL *", readsWant: []string{"cmd/tool\tdata.go"}},
 		{name: "library_of_a_program_relative_read_is_unbounded", head: map[string]string{"cmd/tool/data.go": prog4lib, "x/lib/lib.go": lib, "x/x_run_test.go": run},
-			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x/lib\tlib.go"}},
+			changed: []string{"docs/a.md"}, want: "FULL *", readsWant: []string{"x/lib\tlib.go"}},
 		{name: "blank_imported_library_of_a_program_relative_read_is_unbounded", head: map[string]string{"cmd/tool/data.go": "package main\n\nimport _ \"m/x/lib\"\n\nfunc main() {}\n", "x/lib/lib.go": strings.Replace(lib, "func Read()", "func init()", 1), "x/x_run_test.go": run},
-			changed: []string{"docs/a.md"}, want: "FULL *", readsCode: 1, readsWant: []string{"x/lib\tlib.go"}},
+			changed: []string{"docs/a.md"}, want: "FULL *", readsWant: []string{"x/lib\tlib.go"}},
 		{name: "library_no_program_imports_keeps_the_own_dir_rule", head: map[string]string{"x/lib/lib.go": lib},
 			changed: []string{"docs/a.md"}, want: "AFFECTED 1", keys: []string{"a"}},
 	})

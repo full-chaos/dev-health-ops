@@ -21,7 +21,7 @@ type permRow struct {
 
 var workflowPermAllowlist = []permRow{
 	{"freeze-provider-worlds.yml", map[string]string{"contents": "read", "packages": "read"}, "the job pulls images from ghcr"},
-	{"go-quality.yml", map[string]string{"contents": "read", "packages": "read"}, "the legs pull images from ghcr; the plan job adds actions: read at job level"},
+	{"go-quality.yml", map[string]string{"contents": "read", "packages": "read"}, "the legs pull images from ghcr; the plan job and the legs add actions: read at job level"},
 	{"go-workers-compose-proof.yml", map[string]string{"contents": "read", "packages": "read"}, "the proof pulls images from ghcr"},
 	{"go.yml", map[string]string{"contents": "read", "packages": "read"}, "the jobs pull images from ghcr; two jobs carry their own blocks"},
 	{"venue-oracles-changed.yml", map[string]string{"contents": "read", "packages": "read"}, "the job pulls images from ghcr"},
@@ -54,6 +54,7 @@ var jobPermAllowlist = map[jobKey]jobPermRow{
 	{"docker-images.yml", "go-merge"}:                             {map[string]string{"contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}, "merges the multi-arch image, signs and attests it"},
 	{"docker-images.yml", "go-api-tools-merge"}:                   {map[string]string{"contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}, "merges the multi-arch image, signs and attests it"},
 	{"go-quality.yml", "go-quality-plan"}:                         {map[string]string{"contents": "read", "packages": "read", "actions": "read"}, "lists runs and pulls images to plan the legs"},
+	{"go-quality.yml", "go-quality-leg"}:                          {map[string]string{"contents": "read", "packages": "read", "actions": "read"}, "the legs pull images from ghcr; the plan-reads leg of a pull request reads the reach-store artifact of a main push (CHAOS-15209)"},
 	{"go.yml", "go-storage-integration-plan"}:                     {map[string]string{"contents": "read", "actions": "read"}, "lists runs for the integration shard plan"},
 	{"go.yml", "go-storage-integration"}:                          {map[string]string{"actions": "read"}, "reads run state and nothing else"},
 	{"go.yml", "cancel-stacked-queue-children"}:                   {map[string]string{"actions": "write", "contents": "read"}, "cancels the runs stacked on a red queue entry"},
@@ -86,7 +87,7 @@ var jobPermAllowlist = map[jobKey]jobPermRow{
 // gone, has its own block or no longer inherits is refused.
 var wildcardJobs = map[string][]string{
 	"freeze-provider-worlds.yml":   {"freeze"},
-	"go-quality.yml":               {"go-quality-leg", "go-quality", "go-quality-coverage"},
+	"go-quality.yml":               {"go-quality", "go-quality-coverage"},
 	"go-workers-compose-proof.yml": {"go-workers-compose-proof"},
 	"go.yml":                       {"go-arm64-numeric-parity", "go-storage-integration-shard", "go-golden-drift", "go-container-build", "go-container-smoke", "go-container-security", "go-container-reproducibility", "go-auth-compose-proof", "go-auth-web-proxy-proof", "graphql-wire-parity", "go-queue-gate"},
 	"venue-oracles-changed.yml":    {"venue-oracles-changed"},

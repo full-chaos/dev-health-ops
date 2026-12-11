@@ -4,7 +4,7 @@
 #   ci/reach_store_fetch.sh MERGE_BASE_SHA OUT_DIR
 #
 # CHAOS-15209. The go-quality plan-reads leg of every successful push to main uploads its store (the directory written by
-# `cigate plan-reads --reach --reach-cache DIR`) as the artifact `reach-store`. actions/cache cannot keep it (the repo is
+# `cigate plan-reads --reach-store-out DIR`) as the artifact `reach-store`. actions/cache cannot keep it (the repo is
 # over its cache cap), so a plan job reads the artifact of the nearest first-parent ancestor of its merge base that has one.
 #
 # Needs GH_TOKEN and GITHUB_REPOSITORY in the environment. GH_BIN overrides the `gh` binary (tests stub it).

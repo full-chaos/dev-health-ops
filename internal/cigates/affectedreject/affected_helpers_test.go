@@ -223,8 +223,10 @@ func realSelection(t *testing.T, root string, changed []byte) (lines []string, t
 		}
 	}
 	var selOut, selErr bytes.Buffer
+	// CHAOS-15209: the plan step of a pull request passes the reach store it fetched; this passes a miss (no store
+	// commit), so each code-scope site selects its package's closure, as a plan step does when no store is found.
 	if code := affected.PlanVerdict([]string{"--event", "pull_request", "--changed", filepath.Join(work, "changed.txt"), "--golist", filepath.Join(work, "golist.json"),
-		"--keys", filepath.Join(work, "keys.txt"), "--root", root}, &selOut, &selErr); code != 0 {
+		"--keys", filepath.Join(work, "keys.txt"), "--root", root, "--reach-store", filepath.Join(work, "no-store"), "--reach-store-sha", ""}, &selOut, &selErr); code != 0 {
 		t.Fatalf("selector: %s", selErr.String())
 	}
 	file := filepath.Join(work, "selection.txt")

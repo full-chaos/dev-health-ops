@@ -531,10 +531,10 @@ it.
 
 | Profile | Executor | Writer call site | Ticket |
 |---|---|---|---|
-| `ingest` (internal product events) | NATIVE | `internal/streamhandlers/`; `internal/streamrunnerservice/dependencies.go:503` (`configureStreamRunnerDependenciesWithSources`'s `"ingest"` case) | -- |
-| `product-telemetry` | NATIVE -- a real separate handler, not folded into `ingest` (scheduler still names it `process-product-telemetry-streams`, `internal/scheduler/fixed/inventory.go:639`, but it's dispatched via the `ingest` binary's `productTelemetryHandlerKind`, `internal/streamrunnerservice/dependencies.go:86,288,513`) | `internal/streamhandlers/product_telemetry.go:52-58` | -- |
-| `external` | NATIVE | `internal/streamrunnerservice/dependencies.go:526` (`"external"` case) | -- |
-| `pagerduty` | NATIVE -- CHAOS-4105 ported the locked-graph reconciliation to Go; the handler writes the canonical rows through the providersync PagerDuty effect sinks and the Python compute is deleted | `internal/streamrunnerservice/dependencies.go:553` (`"pagerduty"` case); `internal/jobs/pagerduty/reconcile_native.go`; `internal/providersync/pagerduty_webhook_reconcile.go` | -- |
+| `ingest` (internal product events) | NATIVE | `internal/streamhandlers/`; `internal/streamrunnerservice/dependencies.go#streamConsumerSpecs` (`"ingest"` case) | -- |
+| `product-telemetry` | NATIVE -- a real separate handler, not folded into `ingest` (scheduler still names it `process-product-telemetry-streams`, `internal/scheduler/fixed/inventory.go:639`, but it's dispatched via the `ingest` binary's `productTelemetryHandlerKind`, `internal/streamrunnerservice/dependencies.go#productTelemetryHandlerKind`, `#productionStreamStorage.Handler`, `#streamConsumerSpecs`) | `internal/streamhandlers/product_telemetry.go:52-58` | -- |
+| `external` | NATIVE | `internal/streamrunnerservice/dependencies.go#streamConsumerSpecs` (`"external"` case) | -- |
+| `pagerduty` | NATIVE -- CHAOS-4105 ported the locked-graph reconciliation to Go; the handler writes the canonical rows through the providersync PagerDuty effect sinks and the Python compute is deleted | `internal/streamrunnerservice/dependencies.go#streamConsumerSpecs` (`"pagerduty"` case); `internal/jobs/pagerduty/reconcile_native.go`; `internal/providersync/pagerduty_webhook_reconcile.go` | -- |
 
 ## SCHEDULER / RECONCILER / OPERATOR
 

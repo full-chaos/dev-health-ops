@@ -324,7 +324,7 @@ start_worker_stack() {
     # CHAOS-5025 tried 120s and then 30s on the theory that 2h1m was an
     # unbounded-teardown time bomb. It is not, and the worker REFUSES to
     # start below the contract (CHAOS-3873,
-    # internal/workerservice/dependencies.go:1247+):
+    # internal/workerservice/dependencies.go#buildWorkerDependencies):
     #
     #     workerDrainBudget = shutdownTimeout - workerFinalizationBuffer(60s)
     #     require workerDrainBudget >= longestTimeout of the selected queues

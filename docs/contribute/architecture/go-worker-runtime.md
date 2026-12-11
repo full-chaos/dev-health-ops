@@ -1786,7 +1786,7 @@ a `max_attempts = 3` job's entire retry budget and discard it permanently
 Two structural facts follow, and both are open:
 
 * **Readiness is evaluated at startup only.** `preclaim-readiness`
-  (`internal/workerservice/dependencies.go:309`) correctly refuses to start a
+  (`internal/workerservice/dependencies.go#preclaimReadinessComponent.Start`) correctly refuses to start a
   worker whose pools are unreachable, and it fails closed. But it is never
   re-evaluated, so a dependency that leaves *after* admission is invisible: the
   containers stayed `Up (healthy)` with no restarts through the whole two-hour

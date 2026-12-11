@@ -27,10 +27,14 @@ var (
 
 type dcPubRecord struct{ sourcePath, label, navPath string }
 
-// dcPubFlattenNav is _flatten_nav. A key or a value that Python's str() would refuse is an error.
-func dcPubFlattenNav(node any, trail []string) ([]dcPubRecord, error) {
-	switch n := node.(type) {
-	case string:
+// dcPubFlattenNav is _flatten_nav: the page records of a mkdocs.yml nav node.
+func dcPubFlattenNav(node *ylVal, trail []string) []dcPubRecord {
+	if node == nil {
+		return nil
+	}
+	switch node.kind {
+	case ylStr:
+		n := node.s
 		label := ""
 		navPath := ""
 		if len(trail) > 0 {
@@ -40,38 +44,27 @@ func dcPubFlattenNav(node any, trail []string) ([]dcPubRecord, error) {
 			label = dcTitle(strings.ReplaceAll(dcPyStem(n), "-", " "))
 			navPath = label
 		}
-		return []dcPubRecord{{strings.TrimLeft(n, "/"), label, navPath}}, nil
-	case *pyList:
+		return []dcPubRecord{{strings.TrimLeft(n, "/"), label, navPath}}
+	case ylList:
 		var out []dcPubRecord
-		for _, child := range n.items {
-			recs, err := dcPubFlattenNav(child, trail)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, recs...)
+		for _, child := range node.items {
+			out = append(out, dcPubFlattenNav(child, trail)...)
 		}
-		return out, nil
-	case *pyDict:
+		return out
+	case ylMap:
 		var out []dcPubRecord
-		for i := range n.keys {
-			label, err := pyStr(n.keys[i])
-			if err != nil {
-				return nil, err
-			}
+		for i := range node.keys {
+			label := ylString(node.keys[i])
 			next := append(append([]string(nil), trail...), label)
-			if child, ok := n.vals[i].(string); ok {
-				out = append(out, dcPubRecord{strings.TrimLeft(child, "/"), label, strings.Join(next, " > ")})
+			if child := node.vals[i]; child.kind == ylStr {
+				out = append(out, dcPubRecord{strings.TrimLeft(child.s, "/"), label, strings.Join(next, " > ")})
 				continue
 			}
-			recs, err := dcPubFlattenNav(n.vals[i], next)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, recs...)
+			out = append(out, dcPubFlattenNav(node.vals[i], next)...)
 		}
-		return out, nil
+		return out
 	}
-	return nil, nil
+	return nil
 }
 
 // dcPubLinks is LINK_RE.findall(text) with the href each match gives: raw.strip().split()[0].strip("<>"). An all-blank
@@ -111,15 +104,15 @@ func dcPubCanonicalURL(sourcePath string) string {
 }
 
 // dcPubLoadYAML is _load_yaml and _front_matter's loader: safe_load, and {} unless the result is a mapping.
-func dcPubLoadYAML(text string) (*pyDict, error) {
-	v, err := dcYAMLSafeLoad(text)
+func dcPubLoadYAML(text string) (*ylVal, error) {
+	v, err := ylLoad(text)
 	if err != nil {
 		return nil, err
 	}
-	if d, ok := v.(*pyDict); ok {
-		return d, nil
+	if v.kind == ylMap {
+		return v, nil
 	}
-	return newPyDict(), nil
+	return &ylVal{kind: ylMap}, nil
 }
 
 func dcPubIsFile(path string) bool {
@@ -127,17 +120,12 @@ func dcPubIsFile(path string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-func dcPubGetStr(d *pyDict, key string) any {
-	v, _ := d.getStr(key)
-	return v
-}
-
-// dcPubOr is `a or b`.
-func dcPubOr(a, b any) any {
-	if pyTruthy(a) {
-		return a
+// dcPubTruthy is the value of d[key] when it is set and not falsy, else nil.
+func dcPubTruthy(d *ylVal, key string) *ylVal {
+	if v := d.get(key); v != nil && !v.falsy() {
+		return v
 	}
-	return b
+	return nil
 }
 
 // dcPubWithSuffixMD is Path.with_suffix(".md").
@@ -222,7 +210,7 @@ func dcPubResolveRelative(page, href, docsDir string) (bool, error) {
 
 // dcPubFail is dcFail for the exceptions of the YAML port too.
 func dcPubFail(stderr io.Writer, err error) int {
-	var ye *dcYErr
+	var ye ylError
 	if errors.As(err, &ye) {
 		return a1Traceback(stderr, ye.kind, ye.msg)
 	}
@@ -289,23 +277,14 @@ func dcPubRun(root string, stdout io.Writer) ([]string, error) {
 		return nil, err
 	}
 	docsDirName := "docs"
-	if v := dcPubOr(dcPubGetStr(config, "docs_dir"), nil); v != nil {
-		if docsDirName, err = pyStr(v); err != nil {
-			return nil, err
-		}
+	if v := dcPubTruthy(config, "docs_dir"); v != nil {
+		docsDirName = ylString(v)
 	}
 	docsDir, err := dcResolve(dcJoin(root, docsDirName))
 	if err != nil {
 		return nil, err
 	}
-	var navNode any = &pyList{}
-	if v, ok := config.getStr("nav"); ok {
-		navNode = v
-	}
-	navRecords, err := dcPubFlattenNav(navNode, nil)
-	if err != nil {
-		return nil, err
-	}
+	navRecords := dcPubFlattenNav(config.get("nav"), nil)
 	navPaths := make([]string, len(navRecords))
 	for i, r := range navRecords {
 		navPaths[i] = r.sourcePath
@@ -350,12 +329,8 @@ func dcPubRun(root string, stdout io.Writer) ([]string, error) {
 		actual[rel] = true
 	}
 	// mkdocs does not build the paths in exclude_docs, so they need no navigation entry and their links are not served.
-	if v := dcPubOr(dcPubGetStr(config, "exclude_docs"), nil); v != nil {
-		list, err := pyStr(v)
-		if err != nil {
-			return nil, err
-		}
-		for _, line := range strings.Split(list, "\n") {
+	if v := dcPubTruthy(config, "exclude_docs"); v != nil {
+		for _, line := range strings.Split(ylString(v), "\n") {
 			delete(actual, strings.TrimSpace(line))
 		}
 	}
@@ -412,7 +387,7 @@ func dcPubRun(root string, stdout io.Writer) ([]string, error) {
 	var pubRows []pubRow
 	for _, rec := range navRecords {
 		page := dcJoin(docsDir, rec.sourcePath)
-		metadata := newPyDict()
+		metadata := &ylVal{kind: ylMap}
 		if dcPubIsFile(page) {
 			text, err := a1ReadText(page)
 			if err != nil {
@@ -426,17 +401,16 @@ func dcPubRun(root string, stdout io.Writer) ([]string, error) {
 		}
 		url := dcPubCanonicalURL(rec.sourcePath)
 		ia := iaByURL[url]
-		pick := func(key string, iaKey string, def any) (string, error) {
-			v := dcPubGetStr(metadata, key)
-			if !pyTruthy(v) && iaKey != "" {
+		pick := func(key string, iaKey string, def string) (string, error) {
+			if v := dcPubTruthy(metadata, key); v != nil {
+				return ylString(v), nil
+			}
+			if iaKey != "" {
 				if t, _ := ia.getOrEmpty(iaKey); t != "" {
-					v = t
+					return t, nil
 				}
 			}
-			if !pyTruthy(v) {
-				v = def
-			}
-			return pyStr(v)
+			return def, nil
 		}
 		pageID, err := pick("page_id", "id", "")
 		if err != nil {

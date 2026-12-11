@@ -146,16 +146,12 @@ func TestExcludeDocsHoldsExactlyTheApprovedPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := dcPubOr(dcPubGetStr(config, "exclude_docs"), nil)
+	v := dcPubTruthy(config, "exclude_docs")
 	if v == nil {
 		t.Fatal("mkdocs.yml has no exclude_docs")
 	}
-	list, err := pyStr(v)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var got []string
-	for _, line := range strings.Split(list, "\n") {
+	for _, line := range strings.Split(ylString(v), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			got = append(got, line)
 		}

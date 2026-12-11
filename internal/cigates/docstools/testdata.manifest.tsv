@@ -1,7 +1,7 @@
 # Every file under internal/cigates/docstools/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
-# python-recorded set: cd4784746a4059b61b0f86f2b1111d21a0b89d6428cf918126309bece88ed84b (747 files)
+# python-recorded set: 105f4e13f2e582818e1a349888f32443b321a87674ccb9201760b1ae754f9174 (746 files)
 # header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-850c1713eb4e5f92bf8751b7391bfde5dbdf784148bcb6b07d2475cbb2a7398d	hand-written	README.md
+5b9d56653a5ef169ca7528c04d1aa8deda2bdbb83685e591abbea9916cd448a8	hand-written	README.md
 773e9bc70b1f74bbc30ec438cdbc73ba1f688b9e2ee643df76a5eda0804109ce	python-recorded	helpers/canonurl.jsonl
 eb54fc299d34b9c73f06f1aad352ff1d5ccd2975258039bda3bc7c34510ad1fe	python-recorded	helpers/frontmatter.jsonl
 63d9592b29908345ca774d94c71f9c09b6a72962c7fa72b9203803208dbeabb6	python-recorded	helpers/jsonloads.jsonl
@@ -593,7 +593,7 @@ bc553ffe57e544498b12a9865dbf3abc2004c474e349c52c378eaa402287424b	hand-written	pa
 84226e353da576ec46c167ca0432c870bbffe1651dc2debbda53e5522a932c8f	python-recorded	parity/check-freshness-bad-day/stderr.traceback
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	python-recorded	parity/check-freshness-bad-day/stdout
 ad65b02f1838eef6b377335d2d6b036c2dae9f3dba7fd7f123a48a115fb1556e	hand-written	parity/check-freshness-ok/args
-242b3e951e6acd6c5dcab080cab914a6b58080e768012d1a5a18f03dad444bd8	hand-written	parity/check-freshness-ok/in/docs-data/freshness-inventory.yml
+2775aa1adea23da50cb156572f15f3a2ab36d4217baf68855d6c272043733bce	python-recorded	parity/check-freshness-ok/in/docs-data/freshness-inventory.yml
 bc553ffe57e544498b12a9865dbf3abc2004c474e349c52c378eaa402287424b	hand-written	parity/check-freshness-ok/in/docs/guide.md
 3203e738731f57fb9a1289bd08c17bc50d8de842c64ae0122be9fa2e6931fb9e	hand-written	parity/check-freshness-ok/in/docs/replacement.md
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa	python-recorded	parity/check-freshness-ok/rc
@@ -725,7 +725,7 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	python-recorded
 08bf19285c6f1aa8d3fcf947db395add4037bec4b4b75a152b2d5e06947075e8	python-recorded	parity/pub-front-matter-yaml-error/in/docs/reference.md.fixture
 cd3a05e8490ae8ea73b2abff90816a585a786634f89fe2e9c9d95d07e7bb42ce	python-recorded	parity/pub-front-matter-yaml-error/in/mkdocs.yml.fixture
 4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865	python-recorded	parity/pub-front-matter-yaml-error/rc
-5c904cb53078b032cfefa2416cc5eb488e563d537b36d34199d3575d03a393f2	python-recorded	parity/pub-front-matter-yaml-error/stderr.traceback
+2a56743131c8e237cf6fad8b71944121c4a5900c9c3a91a073515182d5d7e7c9	hand-written	parity/pub-front-matter-yaml-error/stderr
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	python-recorded	parity/pub-front-matter-yaml-error/stdout
 62f40a125754fdda53a68ee12b2c5a7e314fd5a9756c6e19265380bade66a0ef	python-recorded	parity/pub-mkdocs-yaml-error/args
 4e4fad82c0b9770eed99013617fa6165e8f5ff66ac4d1ad2d06af7f5bbc1f278	python-recorded	parity/pub-mkdocs-yaml-error/in/docs-data/ia/main.tsv.fixture
@@ -736,7 +736,7 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	python-recorded
 c482c814bcd03870e0ee784bb77e6478402bf35f02866d649351c157459212ef	python-recorded	parity/pub-mkdocs-yaml-error/in/docs/reference.md.fixture
 346dfcffb5275ed7b1c4eff7d59195b68887a147e30aab5197ea4c7bc5d5a77d	python-recorded	parity/pub-mkdocs-yaml-error/in/mkdocs.yml.fixture
 4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865	python-recorded	parity/pub-mkdocs-yaml-error/rc
-1bb9f7cab5c201c1eb3b76ec8525702651ce88bdf5e43c6ced49d197688e65b2	python-recorded	parity/pub-mkdocs-yaml-error/stderr.traceback
+5bd503d367e3db03325c48826df647d1e94a92d636c787d83113d69cb2ede617	hand-written	parity/pub-mkdocs-yaml-error/stderr
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	python-recorded	parity/pub-mkdocs-yaml-error/stdout
 62f40a125754fdda53a68ee12b2c5a7e314fd5a9756c6e19265380bade66a0ef	python-recorded	parity/pub-nav-key-types/args
 4e4fad82c0b9770eed99013617fa6165e8f5ff66ac4d1ad2d06af7f5bbc1f278	python-recorded	parity/pub-nav-key-types/in/docs-data/ia/main.tsv.fixture

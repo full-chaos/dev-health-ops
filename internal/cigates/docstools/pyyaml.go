@@ -21,7 +21,7 @@ import (
 // so a value that is a str to Python is a str here and a document Python refuses is refused here.
 //
 // Stricter than PyYAML, on purpose (each is an error here, while Python may accept): anchors and aliases, merge keys
-// (<<) and explicit tags ("!" alone is not one: PyYAML resolves it as an untagged plain scalar, and so does this).
+// (<<) and explicit tags, the non-specific tag "!" included.
 
 // ylError is a refusal of the YAML loader: kind is the Python exception line's kind.
 type ylError struct{ kind, msg string }
@@ -105,8 +105,7 @@ func (c ylConstruct) refuse(n *yaml.Node, what string) error {
 	return ylError{"RefusedYAML", fmt.Sprintf("%s at line %d, column %d is not supported (stricter than yaml.safe_load)", what, n.Line, n.Column)}
 }
 
-// bang reports the non-specific tag "!" on the node: yaml.v3 drops it, but the node starts at it. PyYAML resolves a
-// "!" scalar as a plain one, quoted or not.
+// bang reports the non-specific tag "!" on the node: yaml.v3 drops it, but the node starts at it.
 func (c ylConstruct) bang(n *yaml.Node) bool {
 	if n.Line < 1 || n.Line > len(c.lines) {
 		return false
@@ -122,12 +121,12 @@ func (c ylConstruct) node(n *yaml.Node, isKey bool) (*ylVal, error) {
 	if n.Kind == yaml.AliasNode || n.Anchor != "" {
 		return nil, c.refuse(n, "an anchor or alias")
 	}
-	if n.Style&yaml.TaggedStyle != 0 {
+	if n.Style&yaml.TaggedStyle != 0 || c.bang(n) {
 		return nil, c.refuse(n, "an explicit tag")
 	}
 	switch n.Kind {
 	case yaml.ScalarNode:
-		if !c.bang(n) && n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+		if n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
 			return &ylVal{kind: ylStr, s: n.Value}, nil
 		}
 		return c.plain(n, isKey)
@@ -550,4 +549,32 @@ func ylFloatRepr(f float64) string {
 		sign, exp = "-", -exp
 	}
 	return fmt.Sprintf("%se%s%02d", mant, sign, exp)
+}
+
+// ylString is str(v) as the publication validator printed it: a str as is, a date or datetime as ISO text, any other
+// value as its repr.
+func ylString(v *ylVal) string {
+	switch v.kind {
+	case ylStr:
+		return v.s
+	case ylDate:
+		return fmt.Sprintf("%04d-%02d-%02d", v.y, v.mo, v.d)
+	case ylDateTime:
+		s := fmt.Sprintf("%04d-%02d-%02d %02d:%02d:%02d", v.y, v.mo, v.d, v.h, v.mi, v.sec)
+		if v.us != 0 {
+			s += fmt.Sprintf(".%06d", v.us)
+		}
+		if v.tz != nil {
+			off, sign := *v.tz, "+"
+			if off < 0 {
+				sign, off = "-", -off
+			}
+			s += fmt.Sprintf("%s%02d:%02d", sign, off/3600, off%3600/60)
+			if off%60 != 0 {
+				s += fmt.Sprintf(":%02d", off%60)
+			}
+		}
+		return s
+	}
+	return v.repr()
 }

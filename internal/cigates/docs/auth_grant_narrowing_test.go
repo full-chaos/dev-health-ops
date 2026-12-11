@@ -281,7 +281,7 @@ func TestAuthGrantNarrowingGuardCatchesEachPlant(t *testing.T) {
 		{"G2_retry_acr_migration", []string{"acr_migration_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(grantAcrMigration)},
 		{"G2_retry_acr_authority", []string{"acr_authority_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(grantAcrAuthority)},
 		{"G6_sso_switch_off_order_reworded", []string{"sso_provider_routes: ", "misses \"remove AUTH_SSO_PROVIDERS_OWNED from goApi.extraEnv and roll go-api first\""}, func(t *testing.T, d docTree) docTree {
-			return d.edit(t, authConfigPage, "from `goApi.extraEnv` and roll go-api first (the go-api render", "from `goApi.extraEnv` and roll go-api afterwards (the go-api render")
+			return d.edit(t, authConfigPage, "from `goApi.extraEnv` and roll go-api first, then wait until", "from `goApi.extraEnv` and roll go-api afterwards, then wait until")
 		}},
 		{"G3_heading_and_section_in_html_comment", []string{"sso_provider_routes: ", "missing section \"### SSO provider routes\""}, func(t *testing.T, d docTree) docTree {
 			d = d.edit(t, authConfigPage, "### SSO provider routes\n", "<!--\n### SSO provider routes\n")

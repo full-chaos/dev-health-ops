@@ -1,6 +1,7 @@
 package devhealth_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -114,7 +115,11 @@ func TestGoAPISSOProvidersSwitchOffWithAckRefusedWhileExtraEnvEntryRemains(t *te
 	if err != nil {
 		t.Fatalf("switch-off with the acknowledgement and no extraEnv entry: %v\n%.400s", err, out)
 	}
-	if got := strings.Join(jobArgs(t, authDoc(docs, "Job", "a-dev-health-auth-migrate")), " "); !strings.Contains(got, ssoOffAckDigest) {
-		t.Errorf("auth-migrate args = %q, want the acknowledgement digest", got)
+	flag := "-ack-grant-narrowing=" + ssoOffAckDigest
+	if got := jobArgs(t, authDoc(docs, "Job", "a-dev-health-auth-migrate")); !reflect.DeepEqual(got, []string{flag}) {
+		t.Errorf("auth-migrate args = %v, want [%s]", got, flag)
+	}
+	if got := jobArgs(t, authDoc(docs, "Job", "a-dev-health-auth-grants")); !reflect.DeepEqual(got, []string{"grants", flag}) {
+		t.Errorf("auth-grants args = %v, want [grants %s]", got, flag)
 	}
 }

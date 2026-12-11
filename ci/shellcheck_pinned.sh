@@ -117,6 +117,8 @@ FILES=(
   "${ROOT}/ci/reach_store_receipt.sh"
   # CHAOS-15209: fetches the shard-weights artifact of the nearest main push (go-quality-weights).
   "${ROOT}/ci/shard_weights_fetch.sh"
+  # CHAOS-15209: packs and unpacks the shard-weights tables the plan job hands to the legs.
+  "${ROOT}/ci/shard_weights_handoff.sh"
   # CHAOS-9597: opens/updates/closes the one issue for the main venue state.
   "${ROOT}/ci/venue-main-alert.sh"
   # this script itself, AND the self-test that enforces it -- lane-4441's read:

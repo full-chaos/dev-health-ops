@@ -729,3 +729,56 @@ func TestWorkerChecksumIsReadFromTheDeploymentAnnotation(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckWorkerConfigDigestReadsAWorkerAfterABlankLine(t *testing.T) {
+	t.Parallel()
+
+	good := syntheticWorker("a-go-good", "        checksum/config: "+strings.Repeat("a", 64)+"\n")
+	render := syntheticDigestRender(1, good) + "\n---\n\n# Source: dev-health/templates/go-workers.yaml\n" +
+		syntheticWorker("a-go-blank-wrong", "        checksum/config: "+strings.Repeat("c", 64)+"\n")
+	_, _, problems := checkWorkerConfigDigest("blank", render)
+	if !strings.Contains(strings.Join(problems, "\n"), "Deployment a-go-blank-wrong ") {
+		t.Errorf("a worker whose source line follows a blank line must still be checked, got %v", problems)
+	}
+}
+
+func TestCheckWorkerConfigDigestCountsAnOverlayAfterACommentedSeparator(t *testing.T) {
+	t.Parallel()
+
+	good := syntheticWorker("a-go-good", "        checksum/config: "+strings.Repeat("a", 64)+"\n")
+	one := syntheticDigestRender(1, good)
+	two := syntheticDigestRender(2, good)
+	second := two[strings.LastIndex(two, "# Source: dev-health/templates/zz-config-digest.yaml"):]
+	second = second[:strings.Index(second, "\n---\n")]
+	render := one + "\n--- # second overlay\n" + second
+	_, _, problems := checkWorkerConfigDigest("commented", render)
+	if !strings.Contains(strings.Join(problems, "\n"), "2 overlay documents, want exactly 1") {
+		t.Errorf("an overlay after a commented separator must be counted, got %v", problems)
+	}
+}
+
+func TestCheckWorkerConfigDigestAcceptsYAMLScalarForms(t *testing.T) {
+	t.Parallel()
+
+	good := syntheticWorker("a-go-good", "        checksum/config: "+strings.Repeat("a", 64)+"\n")
+	render := syntheticDigestRender(1, good)
+	render = strings.Replace(render, "digest: \""+strings.Repeat("a", 64)+"\"", "digest: '"+strings.Repeat("a", 64)+"'", 1)
+	i := strings.Index(render, "  text: \"")
+	j := strings.Index(render[i:], "\"\n") + i
+	render = render[:i] + "  text: " + render[i+len("  text: \""):j] + render[j+1:]
+	_, _, problems := checkWorkerConfigDigest("scalars", render)
+	if len(problems) != 0 {
+		t.Errorf("a single-quoted digest and a plain-scalar text are the same YAML, want no problem, got %v", problems)
+	}
+}
+
+func TestCheckWorkerConfigDigestDecodesKindBeforeTheDeploymentSchema(t *testing.T) {
+	t.Parallel()
+
+	good := syntheticWorker("a-go-good", "        checksum/config: "+strings.Repeat("a", 64)+"\n")
+	other := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\nspec: scalar\n"
+	_, _, problems := checkWorkerConfigDigest("kind", syntheticDigestRender(1, good, other))
+	if len(problems) != 0 {
+		t.Errorf("a valid non-Deployment document in go-workers.yaml is not a problem, got %v", problems)
+	}
+}

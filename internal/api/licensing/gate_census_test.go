@@ -450,7 +450,12 @@ func TestGateCensusPlantsAreSeen(t *testing.T) {
 			"func Ungated(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", plantFeature)\n}\n\n" +
 			"func StoreFirst(ctx Ctx, db DB, org string) {\n\tdb.Query(ctx, \"select\", plantFeature)\n\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n}\n\n" +
 			"func GatedTwin(ctx Ctx, db DB, org string) {\n\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n\tdb.Query(ctx, \"select\", plantFeature)\n}\n"
-		got := plantProblems(t, map[string]string{"internal/x/x.go": src}, nil)
+		gateRow := astcensus.Row{Count: 1, Why: "the gate call"}
+		rows := map[string]astcensus.Row{
+			astcensus.Key("internal/x/x.go", "StoreFirst", "gate:OrgHasFeature:plant_alpha"): gateRow,
+			astcensus.Key("internal/x/x.go", "GatedTwin", "gate:OrgHasFeature:plant_alpha"):  gateRow,
+		}
+		got := plantProblems(t, map[string]string{"internal/x/x.go": src}, rows)
 		wantProblems(t, got,
 			astcensus.Key("internal/x/x.go", "Ungated", "plant_alpha")+": found 1, no row",
 			astcensus.Key("internal/x/x.go", "StoreFirst", "plant_alpha")+": found 1, no row")
@@ -487,12 +492,12 @@ func TestGateCensusPlantsAreSeen(t *testing.T) {
 		files := map[string]string{}
 		files["internal/feat/feat.go"] = "package feat\n\nconst Alpha = \"plant_alpha\"\n"
 		files["internal/y/y.go"] = "package y\n\nimport \"" + modulePath + "/internal/feat\"\n\nfunc Use(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", feat.Alpha)\n}\n"
-		files["internal/z/z.go"] = "package z\n\nimport f \"" + modulePath + "/internal/feat\"\n\nvar table = []string{\"plant_beta\"}\n\nfunc Use(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", f.Alpha)\n}\n"
+		files["internal/z/z.go"] = "package z\n\nimport f \"" + modulePath + "/internal/feat\"\n\nvar table = []string{f.Alpha}\n\nfunc Use(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", f.Alpha)\n}\n"
 		got := plantProblems(t, files, nil)
 		wantProblems(t, got,
 			astcensus.Key("internal/y/y.go", "Use", "plant_alpha")+": found 1, no row",
 			astcensus.Key("internal/z/z.go", "Use", "plant_alpha")+": found 1, no row",
-			astcensus.Key("internal/z/z.go", "<decl>", "plant_beta")+": found 1, no row")
+			astcensus.Key("internal/z/z.go", "<decl>", "plant_alpha")+": found 1, no row")
 	})
 	t.Run("a walk under its floors is a finding", func(t *testing.T) {
 		root := t.TempDir()
@@ -519,19 +524,20 @@ type plantFamily struct {
 	name string
 	dir  string
 	gate string
+	kind string
 }
 
 var plantFamilies = []plantFamily{
-	{name: "OrgHasFeature", dir: "internal/x", gate: "licensing.OrgHasFeature(ctx, db, org, plantFeature)"},
-	{name: "OrgHasFeature unqualified in the licensing package", dir: licensingDir, gate: "OrgHasFeature(ctx, db, org, plantFeature)"},
-	{name: "ProcessHasFeature", dir: "internal/x", gate: "licensing.ProcessHasFeature(plantFeature)"},
-	{name: "LoadState/Decide: Decide", dir: "internal/x", gate: "licensing.Decide(plantFeature, state)"},
-	{name: "LoadState/Decide: LoadState", dir: "internal/x", gate: "licensing.LoadState(ctx, db, org, plantFeature, now)"},
-	{name: "Store.Decide", dir: "internal/x", gate: "store.Decide(ctx, org, plantFeature)"},
-	{name: "FeatureFlagState", dir: "internal/x", gate: "licensing.FeatureFlagState(ctx, db, org, plantFeature, tier, now)"},
-	{name: "admin requireFeature", dir: adminDir, gate: "h.requireFeature(ctx, w, plantFeature, org)"},
-	{name: "admin gatedOrg", dir: adminDir, gate: "h.gatedOrg(ctx, w, plantFeature, errs)"},
-	{name: "sso gate", dir: ssoDir, gate: "h.gate(validate)"},
+	{name: "OrgHasFeature", dir: "internal/x", gate: "licensing.OrgHasFeature(ctx, db, org, plantFeature)", kind: "gate:OrgHasFeature:plant_alpha"},
+	{name: "OrgHasFeature unqualified in the licensing package", dir: licensingDir, gate: "OrgHasFeature(ctx, db, org, plantFeature)", kind: "gate:OrgHasFeature:plant_alpha"},
+	{name: "ProcessHasFeature", dir: "internal/x", gate: "licensing.ProcessHasFeature(plantFeature)", kind: "gate:ProcessHasFeature:plant_alpha"},
+	{name: "LoadState/Decide: Decide", dir: "internal/x", gate: "licensing.Decide(plantFeature, state)", kind: "gate:LoadState/Decide:plant_alpha"},
+	{name: "LoadState/Decide: LoadState", dir: "internal/x", gate: "licensing.LoadState(ctx, db, org, plantFeature, now)", kind: "gate:LoadState/Decide:plant_alpha"},
+	{name: "Store.Decide", dir: "internal/x", gate: "store.Decide(ctx, org, plantFeature)", kind: "gate:Store.Decide:plant_alpha"},
+	{name: "FeatureFlagState", dir: "internal/x", gate: "licensing.FeatureFlagState(ctx, db, org, plantFeature, tier, now)", kind: "gate:FeatureFlagState:plant_alpha"},
+	{name: "admin requireFeature", dir: adminDir, gate: "h.requireFeature(ctx, w, plantFeature, org)", kind: "gate:admin requireFeature:plant_alpha"},
+	{name: "admin gatedOrg", dir: adminDir, gate: "h.gatedOrg(ctx, w, plantFeature, errs)", kind: "gate:admin gatedOrg:plant_alpha"},
+	{name: "sso gate", dir: ssoDir, gate: "h.gate(validate)", kind: ""},
 }
 
 func plantFamilySource(gate string) string {
@@ -543,7 +549,11 @@ func TestGateCensusEveryFamilyCountsAsAGate(t *testing.T) {
 		t.Run(family.name, func(t *testing.T) {
 			rel := family.dir + "/x.go"
 			withGate := plantFamilySource("\t" + family.gate + "\n")
-			gated := plantProblems(t, map[string]string{rel: withGate}, nil)
+			rows := map[string]astcensus.Row{}
+			if family.kind != "" {
+				rows[astcensus.Key(rel, "Plant", family.kind)] = astcensus.Row{Count: 1, Why: "the gate call"}
+			}
+			gated := plantProblems(t, map[string]string{rel: withGate}, rows)
 			wantProblems(t, gated)
 			ungated := plantProblems(t, map[string]string{rel: plantFamilySource("")}, nil)
 			wantProblems(t, ungated, astcensus.Key(rel, "Plant", "plant_alpha")+": found 1, no row")
@@ -560,6 +570,59 @@ func TestGateCensusEveryFamilyCountsAsAGate(t *testing.T) {
 			wantProblems(t, got, astcensus.Key(rel, "Plant", "plant_alpha")+": found")
 		})
 	}
+}
+
+const gatedHandler = "func Handler(ctx Ctx, w W, h H, org string) {\n\tif !h.requireFeature(ctx, w, plantFeature, org) {\n\t\treturn\n\t}\n}\n"
+
+func TestGateCensusPinsTheGateCalls(t *testing.T) {
+	rel := adminDir + "/x.go"
+	gateKey := astcensus.Key(rel, "Handler", "gate:admin requireFeature:plant_alpha")
+	pinned := map[string]astcensus.Row{gateKey: {Count: 1, Why: "the gate call"}}
+	t.Run("a gate call with its row is green", func(t *testing.T) {
+		got := plantProblems(t, map[string]string{rel: plantHeader + gatedHandler}, pinned)
+		wantProblems(t, got)
+	})
+	t.Run("a gate call with no row is a finding", func(t *testing.T) {
+		got := plantProblems(t, map[string]string{rel: plantHeader + gatedHandler}, nil)
+		wantProblems(t, got, gateKey+": found 1, no row")
+	})
+	t.Run("a removed gate call leaves a stale row", func(t *testing.T) {
+		src := plantHeader + "func Handler(ctx Ctx, w W, h H, org string) {\n}\n"
+		got := plantProblems(t, map[string]string{rel: src}, pinned)
+		wantProblems(t, got, gateKey+": row (the gate call) matches no site")
+	})
+	t.Run("a gate call moved to another function is a stale row and an unlisted site", func(t *testing.T) {
+		src := plantHeader + "func Handler(ctx Ctx, w W, h H, org string) {\n}\n\n" +
+			"func Other(ctx Ctx, w W, h H, org string) {\n\tif !h.requireFeature(ctx, w, plantFeature, org) {\n\t\treturn\n\t}\n}\n"
+		got := plantProblems(t, map[string]string{rel: src}, pinned)
+		wantProblems(t, got,
+			gateKey+": row (the gate call) matches no site",
+			astcensus.Key(rel, "Other", "gate:admin requireFeature:plant_alpha")+": found 1, no row")
+	})
+}
+
+func TestGateCensusCountsOnlyConstRefsAndCallArgLiterals(t *testing.T) {
+	bare := plantHeader +
+		"var table = []string{\"plant_alpha\"}\n\n" +
+		"var byName = map[string]bool{\"plant_alpha\": true}\n\n" +
+		"const other = \"plant_alpha\"\n\n" +
+		"type T struct{ Key string }\n\n" +
+		"func Switch(k string) bool {\n\tswitch k {\n\tcase \"plant_alpha\":\n\t\treturn true\n\t}\n\treturn false\n}\n\n" +
+		"func Field() T {\n\treturn T{Key: \"plant_alpha\"}\n}\n\n" +
+		"func Ret() string {\n\treturn \"plant_alpha\"\n}\n\n" +
+		"func Elems() []string {\n\treturn []string{\"plant_beta\"}\n}\n"
+	rel := "internal/x/x.go"
+	t.Run("a key literal outside a call argument is not counted", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, map[string]string{rel: bare}, nil))
+	})
+	t.Run("the same literal as a call argument is counted", func(t *testing.T) {
+		src := bare + "\nfunc Called(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", \"plant_alpha\")\n}\n"
+		wantProblems(t, plantProblems(t, map[string]string{rel: src}, nil), astcensus.Key(rel, "Called", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a const reference is counted wherever it stands", func(t *testing.T) {
+		src := bare + "\nfunc Ref() []string {\n\treturn []string{plantFeature}\n}\n"
+		wantProblems(t, plantProblems(t, map[string]string{rel: src}, nil), astcensus.Key(rel, "Ref", "plant_alpha")+": found 1, no row")
+	})
 }
 
 const whyTable = "a registry or data table: it lists feature keys as data and reads no organization state"

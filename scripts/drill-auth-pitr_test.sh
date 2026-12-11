@@ -428,6 +428,10 @@ control_case() { # name, line planted in evidence/x.txt
 }
 control_case "a dotted identifier (Deployment.spec.template)" "Deployment.spec.template"
 control_case "a.b.c" "a.b.c"
+control_case "a JWT header start inside a word (framework.config.yaml)" "framework.config.yaml"
+control_case "a JWT header start inside a token (aCns.abc.def)" "aCns.abc.def"
+plant_case "a JWT after Bearer" "Authorization: Bearer $jwt"
+plant_case "a JWT after a double quote" "{\"t\":\"$jwt\"}"
 plant_case "a keyword value that starts with ;" "DB_PASSWORD=;$dsn_pw"
 plant_case "a keyword value that starts with &" "DB_PASSWORD=&$dsn_pw"
 control_case "a password keyword at the end of a line" "password="

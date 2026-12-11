@@ -23,7 +23,7 @@ const (
 )
 
 // Store is the org-scoped LLM settings reader. Pool is the registry
-// Postgres pool query-api already constructs (query_route.go's
+// Postgres pool query-api already constructs (query_route_build.go's
 // RegistryPostgresURI) -- this package never opens its own pool. Decryptor
 // must be keyed by the same SETTINGS_ENCRYPTION_KEY/SETTINGS_ENCRYPTION_SALT
 // the settings row was written under (providerfoundation.NewFernetDecryptor);

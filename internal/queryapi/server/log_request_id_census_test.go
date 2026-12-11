@@ -29,7 +29,7 @@ import (
 // requestIDExemptions: one row per raw read outside a log call, keyed file#function#ordinal (the read's order in
 // that function). A further read needs its own row; a row no read uses fails.
 var requestIDExemptions = map[string]string{
-	"query_route.go#envelopeRequestID#1":                     "the one raw read of the header",
+	"query_route_dispatch.go#envelopeRequestID#1":            "the one raw read of the header",
 	"rest_scope.go#restScopeOrg#1":                           "local is checked, then wrapped by logSafeRequestID at the log",
 	"rest_access.go#authenticateRESTRouted#1":                "local is checked, then wrapped by logSafeRequestID at the log",
 	"pdp_gate.go#writePDPDenied#1":                           "local is checked and stripped of CR and LF before the log",

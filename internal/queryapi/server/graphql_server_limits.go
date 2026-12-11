@@ -5,7 +5,7 @@ package server
 // is just an example ... Not for prod") -- introspection on, Automatic
 // Persisted Queries on, GET and websocket transports on, no depth or
 // complexity limit anywhere. Before /graphql moves to Go (CHAOS-6263), this
-// closes that gap with explicit options in newGraphQLServer (query_route.go),
+// closes that gap with explicit options in newGraphQLServer (query_route_graphql.go),
 // each with its own test in graphql_server_limits_test.go. gqlgen ships a
 // complexity limiter (extension.ComplexityLimit) but no depth limiter --
 // this file adds the missing half, matching that extension's own shape.

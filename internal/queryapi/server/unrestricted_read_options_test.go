@@ -47,7 +47,7 @@ func TestNewUnrestrictedReadClickHouseOptions_SetsUnrestrictedMaxBytesToRead(t *
 // dhclickhouse.NewClickHouseQueryClientWithOptions, then checking that the
 // enclosing function's own source also references
 // newUnrestrictedReadClickHouseOptions -- rather than a hand-maintained
-// list of the two known call sites (query_route.go's
+// list of the two known call sites (query_route_build.go's
 // newQueryRouteClickHouseClient, investment_explain_route.go's
 // buildInvestmentExplainRoute). A THIRD call site added later, that
 // builds its own dhclickhouse.Options{DSN: ...} literal instead of

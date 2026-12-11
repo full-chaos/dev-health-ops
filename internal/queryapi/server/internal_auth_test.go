@@ -328,7 +328,7 @@ func TestOnlyInternalPathsReadTheInternalIdentity(t *testing.T) {
 	// by internalidentity.MCP -- the MCP caller-class listener, a port no
 	// Ingress routes to -- and refuses everything else (off_mcp_listener).
 	wantImporters := map[string]bool{"internal_auth.go": true, "server.go": true, "mcp_route.go": true}
-	wantCallers := map[string]bool{"internal_auth.go": true, "query_route.go": true, "buildinfo_route.go": true}
+	wantCallers := map[string]bool{"internal_auth.go": true, "query_route_dispatch.go": true, "buildinfo_route.go": true}
 	if !sameSet(importers, wantImporters) {
 		t.Fatalf("files importing internalidentity: %v, want %v", importers, wantImporters)
 	}

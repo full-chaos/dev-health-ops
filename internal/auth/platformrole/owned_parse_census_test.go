@@ -34,7 +34,7 @@ var ownedParseCallers = []string{
 	"internal/auth/usersbackfill/platformrole_command.go",
 	"internal/auth/usersbackfill/users_create.go",
 	"internal/mintcli/edgetoken/main.go",
-	"internal/queryapi/server/query_route.go",
+	"internal/queryapi/server/query_route_switches.go",
 	"internal/rivermigrate/api_posture.go",
 	"internal/rivermigrate/rivermigrate.go",
 }
@@ -46,7 +46,7 @@ var ownedParseCallers = []string{
 var ownedNameDeclarations = []string{
 	"internal/auth/platformrole/rule/rule.go",
 	"internal/platform/config/queryapi_options.go",
-	"internal/queryapi/server/query_route.go",
+	"internal/queryapi/server/query_route_switches.go",
 }
 
 // ownedSwitchWarnSites are the only calls of ownedswitch.Warn and of authconfig.WarnInvalidPlatformRolesSwitch, by
@@ -64,7 +64,7 @@ var ownedSwitchWarnSites = []string{
 	"internal/auth/authruntime/runtime.go|Execute WarnInvalidPlatformRolesSwitch count=true",
 	"internal/auth/usersbackfill/command.go|warnInvalidPlatformRolesSwitch WarnInvalidPlatformRolesSwitch count=false",
 	"internal/mintcli/edgetoken/main.go|ResolvePlatformRolesOwned Warn count=false name=rule.OwnedEnv",
-	"internal/queryapi/server/query_route.go|warnInvalidPlatformRolesSwitch Warn count=true name=rule.OwnedEnv",
+	"internal/queryapi/server/query_route_switches.go|warnInvalidPlatformRolesSwitch Warn count=true name=rule.OwnedEnv",
 	"internal/rivermigrate/rivermigrate.go|Execute Warn count=false name=rule.OwnedEnv",
 }
 

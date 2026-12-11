@@ -7,7 +7,7 @@ package graph
 // (needs a live Postgres testcontainer), and even that file only
 // exercises the mismatch branch indirectly through a real HTTP round
 // trip. The EMPTY-CLAIMS branch (authctx.FromContext returning ok=false,
-// or an empty OrgID) cannot be reached through query_route.go's real HTTP
+// or an empty OrgID) cannot be reached through query_route_dispatch.go's real HTTP
 // path at all -- the router always calls authctx.WithClaims with a
 // non-empty OrgID once verifier.Verify succeeds -- so the only way to
 // exercise it is a direct resolver call with a bare context, which is

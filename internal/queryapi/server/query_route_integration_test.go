@@ -1115,7 +1115,7 @@ func TestInvestmentEvidenceQualityRoute_IsServedByTheCatalogAndPreservesNullZero
 // proving the guard is real, not just that a bigger number was typed in.
 //
 // Every subtest that exercises the FIXED configuration goes through
-// newQueryRouteClickHouseClient (query_route.go) -- the SAME function
+// newQueryRouteClickHouseClient (query_route_build.go) -- the SAME function
 // buildQueryRoute calls -- rather than reconstructing the options
 // inline. Codex review round 1 (P3, CONFIRMED by this lane) found the
 // first version of this test hand-copied the option literals, which
@@ -1205,7 +1205,7 @@ func TestQueryRouteClickHouseClient_ToleratesRealResultVolume(t *testing.T) {
 	// contributes up to 2 distinct endpoints, and each endpoint up to 2
 	// membership rows, so the real worst case is 4*MaxEdgesLimit
 	// ClickHouse-side rows. This subtest proves queryRouteMaxResultRows
-	// (derived from that same constant in query_route.go) actually
+	// (derived from that same constant in query_route_build.go) actually
 	// clears THAT worst case, not just today's smaller real-data
 	// measurement above or round 1's undercounted one.
 	t.Run("tolerates_the_worst_case_edges_endpoint_volume", func(t *testing.T) {
@@ -1307,7 +1307,7 @@ func TestQueryRouteClickHouseClient_ToleratesRealResultVolume(t *testing.T) {
 	// (newQueryRouteClickHouseClient), by querying ClickHouse's own
 	// system.settings -- the same session the client just opened.
 	//
-	// This is the subtest that catches CHAOS-4651's trap: query_route.go
+	// This is the subtest that catches CHAOS-4651's trap: query_route_build.go
 	// carried a comment instructing a future reader to "delete this field
 	// entirely" once dev-health-go v0.6.1 shipped. That instruction is
 	// wrong under v0.6.1's actual semantics (clickhouse/options.go,
@@ -1415,7 +1415,7 @@ func itoa(n int) string {
 
 // errorsAsUnwrapper is a tiny errors.As wrapper so the parent-defaults
 // subtest above can assert the SAME Unwrap() chain CHAOS-4647's
-// production fix (query_route.go's SetErrorPresenter) walks is actually
+// production fix (query_route_graphql.go's SetErrorPresenter) walks is actually
 // present on this error, not just that Query returned "an error".
 func errorsAsUnwrapper(err error, target *interface{ Unwrap() error }) bool {
 	return errors.As(err, target)

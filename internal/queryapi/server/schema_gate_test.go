@@ -64,7 +64,7 @@ func TestQueryAPISkipsTheGateOnAReadError(t *testing.T) {
 // buildQueryRoute needs a live ClickHouse, so the order is pinned at the call site: the gate runs
 // after the registry pool opens and before the posture check and readiness exist.
 func TestBuildQueryRouteRunsTheSchemaGateAfterThePoolAndBeforeReadiness(t *testing.T) {
-	src, err := os.ReadFile("query_route.go")
+	src, err := os.ReadFile("query_route_build.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestBuildQueryRouteRunsTheSchemaGateAfterThePoolAndBeforeReadiness(t *testi
 	last := -1
 	for _, call := range calls {
 		if strings.Count(text, call) != 1 {
-			t.Fatalf("query_route.go must contain %q exactly once", call)
+			t.Fatalf("query_route_build.go must contain %q exactly once", call)
 		}
 		at := strings.Index(text, call)
 		if at < last {

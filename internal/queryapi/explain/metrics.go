@@ -226,7 +226,7 @@ func (reader *Reader) fetchMetricValue(ctx context.Context, table, column, aggre
 	// native driver rejects scanning that into the *float64 destination
 	// below outright ("converting UInt64 to **float64 is unsupported"),
 	// the same class of mismatch newUnrestrictedReadClickHouseOptions'
-	// own doc comment (query_route.go) and quadrant.go's own
+	// own doc comment (query_route_build.go) and quadrant.go's own
 	// `toFloat64(%s) AS value` fix already document elsewhere in this
 	// binary. avg()-aggregated metrics (review_latency,
 	// change_failure_rate) already return Float64/Float32 on their own,

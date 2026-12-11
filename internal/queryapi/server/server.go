@@ -173,7 +173,7 @@ func NotConfiguredCheck() func(context.Context) error {
 
 // readyzDependencyClass extracts the safe-to-disclose dependency class
 // from a readinessCheck error -- see readyzDependencyError's doc comment
-// in query_route.go for what it deliberately does not disclose. Falls
+// in query_route_readiness.go for what it deliberately does not disclose. Falls
 // back to a generic, still-detail-free "dependency" label for any error
 // that is not a *readyzDependencyError: readyzHandler must NEVER fall
 // back to err.Error() here, because that is exactly the leak CHAOS-4724

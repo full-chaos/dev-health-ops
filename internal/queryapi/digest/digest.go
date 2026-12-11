@@ -7,7 +7,7 @@
 // instead of re-typing the algorithm in a different binary and hoping the
 // two copies never drift. PR2 added Schema for the same reason one level
 // up: a running process (its schema digest,
-// query_route.go's buildQueryRoute) and registrydump's schema-digest
+// query_route_build.go's buildQueryRoute) and registrydump's schema-digest
 // producer must compute the canonical value from the same function.
 //
 // CHAOS-5425 added a THIRD reader -- cmd/go-api-prove, an operator command

@@ -388,13 +388,16 @@ func TestClassGateDecidesPerDocumentWhenAnOperationHasTwoDocuments(t *testing.T)
 // Source guard: ONE constructor builds the class-row switch (newClassRowSwitch: canary and primary rows only), and buildQueryRoute and
 // newQueryHandler both use it. No switch admits SHADOW decisions any more (the measurement-only proof route is gone): a shadow root is dark on every port.
 func TestTheClassRowSwitchIsBuiltByOneConstructorThatDoesNotAdmitShadowRows(t *testing.T) {
-	raw, err := os.ReadFile("query_route.go")
-	if err != nil {
-		t.Fatal(err)
+	var text string
+	for _, name := range []string{"query_route.go", "query_route_build.go"} {
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text += string(raw)
 	}
-	text := string(raw)
 	if got := strings.Count(text, "classSwitch := newClassRowSwitch(pgPool)"); got != 2 {
-		t.Fatalf("query_route.go builds the class-row switch through newClassRowSwitch %d times, want 2 (buildQueryRoute and newQueryHandler's default)", got)
+		t.Fatalf("query_route.go and query_route_build.go build the class-row switch through newClassRowSwitch %d times, want 2 (buildQueryRoute and newQueryHandler's default)", got)
 	}
 	if !strings.Contains(text, "newMCPHandler(mcpClient, pgPool, classSwitch, getenv)") {
 		t.Fatal("the MCP handler is not built over the shared class-row switch")
@@ -403,7 +406,7 @@ func TestTheClassRowSwitchIsBuiltByOneConstructorThatDoesNotAdmitShadowRows(t *t
 		t.Fatal("buildQueryRoute does not build RunOperation as the class-gated alias of the serving handler")
 	}
 	if strings.Contains(text, "NewClassDecisionSwitch(pgPool, mcpRoutingDigests())") {
-		t.Fatal("query_route.go builds a class-row switch itself instead of through newClassRowSwitch")
+		t.Fatal("query_route.go or query_route_build.go builds a class-row switch itself instead of through newClassRowSwitch")
 	}
 	gate, err := os.ReadFile("class_row_gate.go")
 	if err != nil {

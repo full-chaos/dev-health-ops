@@ -23,7 +23,7 @@ verbs:
 
 The allowlist is EMPTY on every deployment until this verb adds an org --
 /query/proof-write refuses every org until then. See go_api_proof_orgs
-(alembic 0145) and internal/queryapi/server/query_route.go's
+(alembic 0145) and internal/queryapi/server/query_route_dispatch.go's
 newDocumentDispatchHandler doc comment for the request-time check this
 table backs.`
 

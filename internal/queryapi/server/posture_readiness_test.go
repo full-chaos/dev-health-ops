@@ -72,7 +72,7 @@ func TestQueryAPIPostureReadinessClassesAFailureAndPassesOtherwise(t *testing.T)
 // would gate nothing.
 func TestBuildQueryRouteWiresThePostureCheckIntoReadiness(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile("query_route.go")
+	src, err := os.ReadFile("query_route_build.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestBuildQueryRouteWiresThePostureCheckIntoReadiness(t *testing.T) {
 		"Probes:     readinessProbes(chClient, pgPool, posture),",
 	} {
 		if strings.Count(string(src), call) != 1 {
-			t.Fatalf("query_route.go must contain %q exactly once", call)
+			t.Fatalf("query_route_build.go must contain %q exactly once", call)
 		}
 	}
 }
@@ -311,7 +311,7 @@ func TestPostureProofStartsAtConstructionNotOnTheFirstProbe(t *testing.T) {
 // closes pgPool after the check exists stops the check first (closeRoute), the route's cleanup too.
 func TestBuildQueryRouteStopsThePostureCheckBeforeThePoolCloses(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile("query_route.go")
+	src, err := os.ReadFile("query_route_build.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,12 +319,12 @@ func TestBuildQueryRouteStopsThePostureCheckBeforeThePoolCloses(t *testing.T) {
 	start := strings.Index(text, "posture, stopPosture := queryAPIPostureCheck(getenv, pgPool)")
 	end := strings.Index(text, "return handlers, ready, cleanup, nil")
 	if start < 0 || end < start {
-		t.Fatal("query_route.go: posture check construction or the route's return not found")
+		t.Fatal("query_route_build.go: posture check construction or the route's return not found")
 	}
 	tail := text[start:end]
 	closer := "closeRoute := func() {\n\t\tstopPosture()\n\t\tpgPool.Close()\n\t}"
 	if strings.Count(tail, closer) != 1 {
-		t.Fatalf("query_route.go must define %q once after the posture check", closer)
+		t.Fatalf("query_route_build.go must define %q once after the posture check", closer)
 	}
 	if got := strings.Count(tail, "pgPool.Close()"); got != 1 {
 		t.Fatalf("pgPool.Close() appears %d times after the posture check, want only inside closeRoute", got)

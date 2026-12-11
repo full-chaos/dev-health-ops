@@ -39,7 +39,7 @@ import (
 // the PDP gate (pdp_gate.go:28-44) and the real Listeners/MCPListener. Its ClickHouse and Postgres point at a loopback
 // listener that counts each dial and closes it, and its access-token issuer at a second one, so a store dial or a key
 // fetch by a request is seen. B is the rest: the rows BuildWithLookup cannot build without a live ClickHouse (its
-// /query route pings ClickHouse at construction, query_route.go:6126-6133, and two REST builders ping a ClickHouse
+// /query route pings ClickHouse at construction, query_route_build.go:280-288, and two REST builders ping a ClickHouse
 // write connection), on the listener composition endpoint_profile_behaviour_test.go:66 builds, with a counting key
 // source and store.
 const (
@@ -397,7 +397,7 @@ func qGateRigOf(row wrongclass.Row, a *qGateRig) (rig, reason string) {
 	case a.unbuilt[key] != "":
 		return rigB, "build-time ClickHouse write ping: " + strings.SplitN(a.unbuilt[key], ":", 2)[0]
 	case !strings.HasPrefix(row.Route, "/api/v1/"):
-		return rigB, "buildQueryRoute pings ClickHouse at construction (query_route.go:6131)"
+		return rigB, "buildQueryRoute pings ClickHouse at construction (query_route_build.go:286)"
 	}
 	return "", "no rig mounts it"
 }

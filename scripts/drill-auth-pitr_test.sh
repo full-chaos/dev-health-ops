@@ -789,6 +789,16 @@ mkdir -p "$root/c-v4c"
 ART="$root/c-v4c/x"$'\n' run_ci v4c DRILL_DIR="$root/c-v4c/x"
 [[ "$rc" -ne 0 ]] && grep -q 'cannot resolve' "$root/c-v4c/out" && ! grep -q 'overlap' "$root/c-v4c/out" && ! grep -qs 'scan_complete=true' "$root/c-v4c/gh" && r=ok || r=bad
 check "CHAOS-15258 V4c an artifact directory ending in a newline is refused as unresolvable, not as an overlap" "$r"
+mkdir -p "$rdt2/realdir"
+ln -s "$rdt2/realdir" "$rdt2/nlname"$'\n'
+resolve_dir "$rdt2/nlname"$'\n' >"$tmpf" && rc=0 || rc=$?
+[[ "$rc" -ne 0 ]] && r=ok || r=bad
+check "CHAOS-15258 V4d an existing link whose name ends in a newline is not resolvable" "$r"
+mkdir -p "$root/c-v4e/realart"
+ln -s "$root/c-v4e/realart" "$root/c-v4e/art"$'\n'
+ART="$root/c-v4e/art"$'\n' run_ci v4e
+[[ "$rc" -ne 0 ]] && grep -q 'cannot resolve' "$root/c-v4e/out" && [[ ! -e "$root/c-v4e/run/evidence" ]] && ! grep -qs 'scan_complete=true' "$root/c-v4e/gh" && r=ok || r=bad
+check "CHAOS-15258 V4e an artifact path through a link whose name ends in a newline is refused as unresolvable" "$r"
 
 # CHAOS-14980 item 2: a repeated member of the attempt json (jq keeps the last value) is refused before the value checks
 mkfix dupkey_attempts "$good_result" "$good_pw" '{"attempts":[{"name":"auth-new"},{"name":"auth-old"}],"attempts":[{"name":"auth-old"},{"name":"auth-new"}],"hash_null_rows":1}'

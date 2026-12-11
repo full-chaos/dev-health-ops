@@ -9,6 +9,7 @@ internal/cigates/frozengoldens	git	temp repo only: git runs in repositories unde
 internal/cigates/livee2e	dynamic	self binary: the test reruns its own test binary (os.Executable) as the smtp-sink CLI on loopback with temp token and port files; the child reads no repo file
 internal/cigates/metricsproof	bash	inline: the test reads ci/run_metrics_executed_proof.sh itself and sources one extracted function from a temp file; the child reads no repo file
 internal/cigates/proofteardown	dynamic	inline: the test reads ci/lib/go_worker_fixture.sh and ci/run_metrics_executed_proof.sh itself and runs sliced functions with env and bash -c in a temp dir; the child reads no repo file
+internal/cigates/shardplan	awk	inline: the parity cell reads each awk script and table it passes to awk itself, and writes the rest under t.TempDir; the child reads no other repo file
 internal/cigates/suitecatalog	bash	temp tree only: the test copies ci/run_shell_tests.sh into a temp tree with a stub catalog and suite; the child reads no repo file
 internal/cigates/venueplan	go	toolchain list only: go list std names the standard library packages for the import guard; the child reads no repo file
 internal/ingressplanes	dynamic	temp tree only: nginx (integration tag, the binary its env names) runs on a config the test renders into a temp prefix; the child reads no repo file

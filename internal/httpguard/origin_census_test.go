@@ -2,12 +2,14 @@ package httpguard
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 // Every Go client that sends a credential and may be sent to another origin uses the ONE origin rule of origin.go.
@@ -19,12 +21,6 @@ import (
 //     by origin (guarded, drops-credential, custom-policy) names a file that reaches the shared rule: it calls httpguard
 //     or providerfoundation.DropCredentialsOnHostChange (which strips through httpguard). A new such client with a
 //     private rule has no such reference and FAILS here; a never-follows row needs no origin rule and is not asked for one.
-
-// notAnOriginRule are the production files that compare a Host, Port or Scheme field and are not a credential origin rule.
-var notAnOriginRule = map[string]string{
-	"platform/config/config.go":   "database endpoint count (host and port of a DSN fallback), not a URL",
-	"storage/postgres/runtime.go": "database endpoint equality (pgx config), not a URL",
-}
 
 // refusesEveryRedirect are rows of the origin classes whose policy refuses every redirect, so no origin rule is needed.
 var refusesEveryRedirect = map[string]string{
@@ -41,51 +37,85 @@ func originSelector(e ast.Expr) bool {
 	return ok && originFields[sel.Sel.Name]
 }
 
+// originRule counts the production URL origin comparisons outside httpguard and testsupport (use httpguard.SameOrigin),
+// and every import of net/http/cookiejar (a client with a Jar adds cookies after CheckRedirect has stripped them, which
+// the origin rule cannot undo).
+var originRule = astcensus.Rule{
+	Dirs: []string{"internal"},
+	Skip: func(rel string) bool {
+		return strings.HasPrefix(rel, "internal/httpguard/") || strings.HasPrefix(rel, "internal/testsupport/")
+	},
+	MinFiles: 500,
+	Match:    matchOriginSite,
+}
+
+func matchOriginSite(_ *ast.File, stack []ast.Node) []string {
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.BinaryExpr:
+		if (n.Op == token.EQL || n.Op == token.NEQ) && originSelector(n.X) && originSelector(n.Y) {
+			return []string{"compare URL origin"}
+		}
+	case *ast.ImportSpec:
+		if n.Path.Value == `"net/http/cookiejar"` {
+			return []string{"import net/http/cookiejar"}
+		}
+	}
+	return nil
+}
+
+// notAnOriginRule are the production sites that compare a Host, Port or Scheme field and are not a credential origin rule.
+var notAnOriginRule = map[string]astcensus.Row{
+	astcensus.Key("internal/platform/config/config.go", "parseWithDriver", "compare URL origin"): {
+		Count: 2, Why: "database endpoint count (host and port of a DSN fallback), not a URL",
+	},
+	astcensus.Key("internal/storage/postgres/runtime.go", "sameEndpoint", "compare URL origin"): {
+		Count: 2, Why: "database endpoint equality (pgx config), not a URL",
+	},
+}
+
 func TestNoPackageComparesURLOriginsByItself(t *testing.T) {
-	root := filepath.Join(moduleRootRel, "internal")
-	fset := token.NewFileSet()
-	walked := 0
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		if d.IsDir() {
-			if rel == "httpguard" || rel == "testsupport" || d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			return err
-		}
-		walked++
-		for _, spec := range file.Imports {
-			if spec.Path.Value == `"net/http/cookiejar"` {
-				t.Errorf("%s: imports net/http/cookiejar; a client with a Jar adds cookies after CheckRedirect has stripped them, which the origin rule cannot undo", fset.Position(spec.Pos()))
-			}
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			bin, ok := n.(*ast.BinaryExpr)
-			if _, exempt := notAnOriginRule[filepath.ToSlash(rel)]; exempt {
-				return false
-			}
-			if ok && (bin.Op == token.EQL || bin.Op == token.NEQ) && originSelector(bin.X) && originSelector(bin.Y) {
-				t.Errorf("%s: compares URL origin parts itself; use httpguard.SameOrigin", fset.Position(bin.Pos()))
-			}
-			return true
-		})
-		return nil
-	})
+	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if walked < 500 {
-		t.Fatalf("walked only %d production files: the guard measured nothing", walked)
+	astcensus.Check(t, root, originRule, notAnOriginRule)
+}
+
+func TestOriginCensusNamesAPlantedSite(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "x")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	compare := "package x\n\nimport \"net/url\"\n\nfunc Planted(a, b *url.URL) bool { return a.Host == b.Host }\n"
+	jar := "package x\n\nimport _ \"net/http/cookiejar\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(compare), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "jar.go"), []byte(jar), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := originRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		astcensus.Key("internal/x/x.go", "Planted", "compare URL origin"),
+		astcensus.Key("internal/x/jar.go", "<decl>", "import net/http/cookiejar"),
+	}
+	if len(problems) != len(keys) {
+		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))
+	}
+	for _, key := range keys {
+		found := false
+		for _, problem := range problems {
+			found = found || strings.Contains(problem, key)
+		}
+		if !found {
+			t.Errorf("no problem names %q in %q", key, problems)
+		}
 	}
 }
 

@@ -49,7 +49,11 @@ func (r helperRow) str(t *testing.T, raw json.RawMessage) string {
 
 func TestHelperURLSplitMatchesPython(t *testing.T) {
 	strict := 0
-	for _, r := range helperRows(t, "urlsplit") {
+	rows := helperRows(t, "urlsplit")
+	if len(rows) != 21 {
+		t.Fatalf("%d rows, pinned 21", len(rows))
+	}
+	for _, r := range rows {
 		in := r.str(t, r.In)
 		got, err := dcURLSplit(in)
 		if r.Err != nil {
@@ -83,7 +87,11 @@ func TestHelperURLSplitMatchesPython(t *testing.T) {
 }
 
 func TestHelperUnquoteMatchesPython(t *testing.T) {
-	for _, r := range helperRows(t, "unquote") {
+	rows := helperRows(t, "unquote")
+	if len(rows) != 20 {
+		t.Fatalf("%d rows, pinned 20", len(rows))
+	}
+	for _, r := range rows {
 		in, want := r.str(t, r.In), r.str(t, r.Out)
 		if got := dcUnquote(in); got != want {
 			t.Errorf("unquote(%q) = %q, Python %q", in, got, want)
@@ -92,7 +100,11 @@ func TestHelperUnquoteMatchesPython(t *testing.T) {
 }
 
 func TestHelperUnescapeMatchesPython(t *testing.T) {
-	for _, r := range helperRows(t, "unescape") {
+	rows := helperRows(t, "unescape")
+	if len(rows) != 13 {
+		t.Fatalf("%d rows, pinned 13", len(rows))
+	}
+	for _, r := range rows {
 		in := r.str(t, r.In)
 		got, err := dcUnescape(in)
 		if r.Err != nil {
@@ -109,7 +121,11 @@ func TestHelperUnescapeMatchesPython(t *testing.T) {
 }
 
 func TestHelperLowerMatchesPython(t *testing.T) {
-	for _, r := range helperRows(t, "lower") {
+	rows := helperRows(t, "lower")
+	if len(rows) != 14 {
+		t.Fatalf("%d rows, pinned 14", len(rows))
+	}
+	for _, r := range rows {
 		in, want := r.str(t, r.In), r.str(t, r.Out)
 		if got := dcLower(in); got != want {
 			t.Errorf("lower(%q) = %q, Python %q", in, got, want)
@@ -134,7 +150,11 @@ func TestHelperLowerTableCoversEveryCodePoint(t *testing.T) {
 }
 
 func TestHelperFloatReprMatchesPython(t *testing.T) {
-	for _, r := range helperRows(t, "floatrepr") {
+	rows := helperRows(t, "floatrepr")
+	if len(rows) != 13 {
+		t.Fatalf("%d rows, pinned 13", len(rows))
+	}
+	for _, r := range rows {
 		in, want := r.str(t, r.In), r.str(t, r.Out)
 		f, err := strconv.ParseFloat(in, 64)
 		if err != nil {
@@ -147,7 +167,11 @@ func TestHelperFloatReprMatchesPython(t *testing.T) {
 }
 
 func TestHelperCSVRowMatchesPython(t *testing.T) {
-	for _, r := range helperRows(t, "csvrow") {
+	rows := helperRows(t, "csvrow")
+	if len(rows) != 7 {
+		t.Fatalf("%d rows, pinned 7", len(rows))
+	}
+	for _, r := range rows {
 		var in []string
 		_ = json.Unmarshal(r.In, &in)
 		if got, want := dcCSVRow(in), r.str(t, r.Out); got != want {

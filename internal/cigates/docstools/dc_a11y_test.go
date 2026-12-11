@@ -69,6 +69,9 @@ func TestHTMLParserEventsMatchPython(t *testing.T) {
 		Out []any  `json:"out"`
 		Err string `json:"err"`
 	}](t, "htmlevents")
+	if len(rows) != 66 {
+		t.Fatalf("%d rows, pinned 66", len(rows))
+	}
 	for _, r := range rows {
 		rec := &eventRecorder{}
 		err := dcParseHTML(r.In, rec)
@@ -100,6 +103,9 @@ func TestAuditHTMLMatchesPython(t *testing.T) {
 		Out  []string `json:"out"`
 		Err  string   `json:"err"`
 	}](t, "a11yaudit")
+	if len(rows) != 72 {
+		t.Fatalf("%d rows, pinned 72", len(rows))
+	}
 	failing := 0
 	for _, r := range rows {
 		got, err := dcAuditHTMLText(r.In, r.Name)
@@ -128,10 +134,14 @@ func TestAuditHTMLMatchesPython(t *testing.T) {
 
 func TestTabindexMatchesPython(t *testing.T) {
 	counts := map[string]int{}
-	for _, r := range a11yRows[struct {
+	rows := a11yRows[struct {
 		In  string `json:"in"`
 		Out string `json:"out"`
-	}](t, "tabindex") {
+	}](t, "tabindex")
+	if len(rows) != 15 {
+		t.Fatalf("%d rows, pinned 15", len(rows))
+	}
+	for _, r := range rows {
 		pos, ok := dcPyIntPositive(r.In)
 		got := "nonpos"
 		switch {
@@ -152,10 +162,14 @@ func TestTabindexMatchesPython(t *testing.T) {
 
 func TestUTF8DecodeMessageMatchesPython(t *testing.T) {
 	bad := 0
-	for _, r := range a11yRows[struct {
+	rows := a11yRows[struct {
 		In  string  `json:"in"`
 		Out *string `json:"out"`
-	}](t, "utf8err") {
+	}](t, "utf8err")
+	if len(rows) != 26 {
+		t.Fatalf("%d rows, pinned 26", len(rows))
+	}
+	for _, r := range rows {
 		raw, err := hex.DecodeString(r.In)
 		if err != nil {
 			t.Fatal(err)

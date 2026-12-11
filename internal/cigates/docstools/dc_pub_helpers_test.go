@@ -191,7 +191,11 @@ func TestHelperCSVWriteMatchesPython(t *testing.T) {
 		In  []string `json:"in"`
 		Out string   `json:"out"`
 	}
-	for _, r := range helperRowsTyped[row](t, "csvwrite") {
+	rows := helperRowsTyped[row](t, "csvwrite")
+	if len(rows) != 7 {
+		t.Fatalf("%d rows, pinned 7", len(rows))
+	}
+	for _, r := range rows {
 		if got := dcPubCSVRow(r.In); got != r.Out {
 			t.Errorf("%q: %q, Python %q", r.In, got, r.Out)
 		}

@@ -83,7 +83,13 @@ func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d
 	}
 	recorder.mu.Unlock()
 	if stall {
-		enteredLive := ctx.Err() == nil
+		enteredAt := time.Now()
+		err := ctx.Err()
+		deadline, hasDeadline := ctx.Deadline()
+		// A deadline that passes after entry does not count against it; another cancel cause does.
+		beforeDeadline := !hasDeadline || deadline.After(enteredAt)
+		notCancelled := err == nil || hasDeadline && errors.Is(err, context.DeadlineExceeded)
+		enteredLive := beforeDeadline && notCancelled
 		<-ctx.Done()
 		recorder.mu.Lock()
 		recorder.stalled = stallRecord{ran: true, enteredLive: enteredLive, leftOn: ctx.Err()}
@@ -93,9 +99,7 @@ func (recorder *sqlRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d
 }
 
 func (recorder *sqlRecorder) stallNext(fragment string) {
-	recorder.mu.Lock()
-	recorder.stall, recorder.stallArg = fragment, ""
-	recorder.mu.Unlock()
+	recorder.stallNextFor(fragment, "")
 }
 
 // stallRecorded returns what the stall hook saw.
@@ -1678,5 +1682,53 @@ func TestStaleFinalizeLevelsCountTheCapAndNotTheLookaheadRow(t *testing.T) {
 	}
 	if result.StaleFinalizeLevels == nil || *result.StaleFinalizeLevels != (joboutbox.StaleFinalizeLevels{Live: 1000, Truncated: true}) {
 		t.Fatalf("1001 live runs: levels %+v failures %+v, want Live 1000, truncated", result.StaleFinalizeLevels, result.StaleFinalizeFailures)
+	}
+}
+
+// pastDeadlineCtx is past its deadline while its first Err is still nil: the window before the timer fires.
+type pastDeadlineCtx struct {
+	context.Context
+	errCalls atomic.Int32
+	deadline time.Time
+	done     chan struct{}
+}
+
+func newPastDeadlineCtx() *pastDeadlineCtx {
+	done := make(chan struct{})
+	close(done)
+	return &pastDeadlineCtx{Context: context.Background(), deadline: time.Now().Add(-time.Second), done: done}
+}
+
+func (ctx *pastDeadlineCtx) Deadline() (time.Time, bool) {
+	return ctx.deadline, true
+}
+
+func (ctx *pastDeadlineCtx) Done() <-chan struct{} { return ctx.done }
+
+func (ctx *pastDeadlineCtx) Err() error {
+	if ctx.errCalls.Add(1) == 1 {
+		return nil
+	}
+	return context.DeadlineExceeded
+}
+
+// A stall that starts past its deadline is not a live entry, even while Err is still nil.
+func TestStallHookPastDeadlineIsNotALiveEntry(t *testing.T) {
+	rec := &sqlRecorder{}
+	rec.stallNext("FOR UPDATE OF run")
+	rec.TraceQueryStart(newPastDeadlineCtx(), nil, pgx.TraceQueryStartData{SQL: "SELECT 1 FOR UPDATE OF run"})
+	got := rec.stallRecorded()
+	if !got.ran || got.enteredLive {
+		t.Fatalf("stall record %+v, want ran true and enteredLive false", got)
+	}
+}
+
+// stallNext starts a new stall with no record left from the last one.
+func TestStallNextClearsThePreviousStallRecord(t *testing.T) {
+	rec := &sqlRecorder{}
+	rec.stalled = stallRecord{ran: true, enteredLive: true, leftOn: context.DeadlineExceeded}
+	rec.stallNext("x")
+	if got := rec.stallRecorded(); got != (stallRecord{}) {
+		t.Fatalf("stall record after stallNext %+v, want zero", got)
 	}
 }

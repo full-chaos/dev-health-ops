@@ -104,13 +104,13 @@ func TestSessionRollingUpdateUnsetRendersByteEqual(t *testing.T) {
 		tip = strings.ReplaceAll(tip, otelOff, "")
 		// The chart default config.OTEL_ENABLED moved from "true" to "false" after the base (CHAOS-15035): the
 		// ConfigMap entries are restored to the base's, in ConfigMap documents only.
-		tipDocs := strings.Split(tip, "\n---\n")
+		tipDocs := splitRenderDocs(tip)
 		for i, doc := range tipDocs {
-			if strings.Contains(doc, "\nkind: ConfigMap\n") {
-				tipDocs[i] = strings.ReplaceAll(doc, "\n  OTEL_ENABLED: \"false\"\n", "\n  OTEL_ENABLED: \"true\"\n")
+			if strings.Contains(doc.body, "\nkind: ConfigMap\n") {
+				tipDocs[i].body = strings.ReplaceAll(doc.body, "\n  OTEL_ENABLED: \"false\"\n", "\n  OTEL_ENABLED: \"true\"\n")
 			}
 		}
-		tip = strings.Join(tipDocs, "\n---\n")
+		tip = joinRenderDocs(tipDocs)
 		// Every worker group's checksum/config was proven above to hash its own side's ConfigMap output; the tip's
 		// digest follows the ConfigMap change, so it is mapped to the base's validated digest.
 		tip = strings.ReplaceAll(tip, "checksum/config: "+tipDigest+"\n", "checksum/config: "+baseDigest+"\n")
@@ -566,46 +566,115 @@ func workerConfigDigest(t *testing.T, label, render string) (string, string) {
 	return digest, kept
 }
 
+// renderDoc is one YAML document of a helm render: the separator line that opened it (empty for the first document) and
+// its body with the original bytes.
+type renderDoc struct {
+	sep  string
+	body string
+}
+
+// isDocBoundary reports whether a render line starts a new YAML document: "---" alone, or "--- #" and a comment.
+func isDocBoundary(line string) bool {
+	return line == "---" || strings.HasPrefix(line, "--- #")
+}
+
+// splitRenderDocs cuts a render at document boundary lines. The newline before a boundary line ends the previous body
+// and is not part of it, so joinRenderDocs returns the original bytes.
+func splitRenderDocs(render string) []renderDoc {
+	var docs []renderDoc
+	sep, bodyStart := "", 0
+	for pos := 0; pos < len(render); {
+		nl := strings.IndexByte(render[pos:], '\n')
+		if nl < 0 {
+			break
+		}
+		lineEnd := pos + nl
+		if pos > 0 && isDocBoundary(render[pos:lineEnd]) {
+			docs = append(docs, renderDoc{sep: sep, body: render[bodyStart : pos-1]})
+			sep, bodyStart = render[pos:lineEnd+1], lineEnd+1
+		}
+		pos = lineEnd + 1
+	}
+	return append(docs, renderDoc{sep: sep, body: render[bodyStart:]})
+}
+
+// joinRenderDocs is the inverse of splitRenderDocs: the first document has no separator line before it.
+func joinRenderDocs(docs []renderDoc) string {
+	var b strings.Builder
+	for i, d := range docs {
+		if i > 0 {
+			b.WriteString("\n" + d.sep)
+		}
+		b.WriteString(d.body)
+	}
+	return b.String()
+}
+
+// docSource returns the path of the first "# Source: " line among the leading blank and comment lines of a document body,
+// and the body after that line.
+func docSource(body string) (string, string) {
+	rest := body
+	for rest != "" {
+		line, tail, _ := strings.Cut(rest, "\n")
+		switch {
+		case strings.HasPrefix(line, "# Source: "):
+			return strings.TrimPrefix(line, "# Source: "), tail
+		case strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#"):
+			rest = tail
+		default:
+			return "", body
+		}
+	}
+	return "", body
+}
+
 func checkWorkerConfigDigest(label, render string) (string, string, []string) {
-	const configSrc = "# Source: dev-health/templates/configmap.yaml\n"
-	const workersSrc = "# Source: dev-health/templates/go-workers.yaml\n"
-	const overlaySrc = "# Source: dev-health/templates/zz-config-digest.yaml\n"
+	const configSrc = "dev-health/templates/configmap.yaml"
+	const workersSrc = "dev-health/templates/go-workers.yaml"
+	const overlaySrc = "dev-health/templates/zz-config-digest.yaml"
 	var problems []string
 	var printed, overlay string
 	var workerDocs []string
 	overlays := 0
-	var kept []string
-	for _, part := range strings.Split(render, "\n---\n") {
-		switch {
-		case strings.HasPrefix(part, overlaySrc):
-			overlay = strings.TrimPrefix(part, overlaySrc)
+	var kept []renderDoc
+	for _, doc := range splitRenderDocs(render) {
+		src, rest := docSource(doc.body)
+		switch src {
+		case overlaySrc:
+			overlay = rest
 			overlays++
 			continue
-		case strings.HasPrefix(part, configSrc):
-			printed = strings.TrimPrefix(part, configSrc)
-		case strings.HasPrefix(part, workersSrc):
-			workerDocs = append(workerDocs, strings.TrimPrefix(part, workersSrc))
+		case configSrc:
+			printed = rest
+		case workersSrc:
+			workerDocs = append(workerDocs, rest)
 		}
-		kept = append(kept, part)
+		kept = append(kept, doc)
 	}
 	if overlays != 1 {
 		return "", "", []string{fmt.Sprintf("%s render: %d overlay documents, want exactly 1", label, overlays)}
 	}
-	digestMatch := regexp.MustCompile(`(?m)^  digest: "([0-9a-f]{64})"$`).FindStringSubmatch(overlay)
-	textMatch := regexp.MustCompile(`(?m)^  text: "([A-Za-z0-9+/=]+)"$`).FindStringSubmatch(overlay)
-	if digestMatch == nil || textMatch == nil || printed == "" {
+	var o struct {
+		Data struct {
+			Digest string `yaml:"digest"`
+			Text   string `yaml:"text"`
+		} `yaml:"data"`
+	}
+	if err := yaml.Unmarshal([]byte(overlay), &o); err != nil {
+		return "", "", []string{fmt.Sprintf("%s render: the overlay is not YAML: %v", label, err)}
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(o.Data.Digest) || o.Data.Text == "" || printed == "" {
 		return "", "", []string{label + " render: overlay, digest or configmap.yaml section missing"}
 	}
-	text, err := base64.StdEncoding.DecodeString(textMatch[1])
+	text, err := base64.StdEncoding.DecodeString(o.Data.Text)
 	if err != nil {
 		return "", "", []string{fmt.Sprintf("%s render: overlay text: %v", label, err)}
 	}
 	if strings.TrimSpace(string(text)) != strings.TrimSpace(printed) {
 		problems = append(problems, label+" render: the include text of configmap.yaml differs from the printed section")
 	}
-	want := digestMatch[1]
+	want := o.Data.Digest
 	type workerDeployment struct {
-		Kind     string `yaml:"kind"`
 		Metadata struct {
 			Name string `yaml:"name"`
 		} `yaml:"metadata"`
@@ -619,12 +688,19 @@ func checkWorkerConfigDigest(label, render string) (string, string, []string) {
 	}
 	groups := 0
 	for _, doc := range workerDocs {
-		var d workerDeployment
-		if err := yaml.Unmarshal([]byte(doc), &d); err != nil {
+		var k struct {
+			Kind string `yaml:"kind"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &k); err != nil {
 			problems = append(problems, fmt.Sprintf("%s render: a go-workers.yaml document is not YAML: %v", label, err))
 			continue
 		}
-		if d.Kind != "Deployment" {
+		if k.Kind != "Deployment" {
+			continue
+		}
+		var d workerDeployment
+		if err := yaml.Unmarshal([]byte(doc), &d); err != nil {
+			problems = append(problems, fmt.Sprintf("%s render: a go-workers.yaml document is not YAML: %v", label, err))
 			continue
 		}
 		groups++
@@ -639,7 +715,7 @@ func checkWorkerConfigDigest(label, render string) (string, string, []string) {
 	if groups == 0 {
 		problems = append(problems, label+" render: no worker Deployment in go-workers.yaml")
 	}
-	return want, strings.Join(kept, "\n---\n"), problems
+	return want, joinRenderDocs(kept), problems
 }
 
 // syntheticDigestRender builds a render shaped like the helm output for the overlay checks: the ConfigMap section, overlays
@@ -780,5 +856,79 @@ func TestCheckWorkerConfigDigestDecodesKindBeforeTheDeploymentSchema(t *testing.
 	_, _, problems := checkWorkerConfigDigest("kind", syntheticDigestRender(1, good, other))
 	if len(problems) != 0 {
 		t.Errorf("a valid non-Deployment document in go-workers.yaml is not a problem, got %v", problems)
+	}
+}
+
+func TestSplitRenderDocsCutsAtBoundaryLinesAndKeepsBytes(t *testing.T) {
+	t.Parallel()
+
+	render := "a: 1\n---\nb: 2\n--- # note\nc: 3\n----\nd: 4\n--- x\ne: 5\n"
+	docs := splitRenderDocs(render)
+	want := []renderDoc{
+		{sep: "", body: "a: 1"},
+		{sep: "---\n", body: "b: 2"},
+		{sep: "--- # note\n", body: "c: 3\n----\nd: 4\n--- x\ne: 5\n"},
+	}
+	if len(docs) != len(want) {
+		t.Fatalf("want %d documents, got %d: %q", len(want), len(docs), docs)
+	}
+	for i := range want {
+		if docs[i] != want[i] {
+			t.Errorf("document %d = %q, want %q", i, docs[i], want[i])
+		}
+	}
+	if got := joinRenderDocs(docs); got != render {
+		t.Errorf("join(split(render)) = %q, want the original bytes %q", got, render)
+	}
+}
+
+func TestSplitRenderDocsFindsTheSourceLineAfterBlankAndCommentLines(t *testing.T) {
+	t.Parallel()
+
+	src, rest := docSource("\n# a note\n# Source: x/y.yaml\nkind: A\n")
+	if src != "x/y.yaml" || rest != "kind: A\n" {
+		t.Errorf("source = %q rest = %q", src, rest)
+	}
+	if src, rest := docSource("kind: A\n# Source: x/y.yaml\n"); src != "" || rest != "kind: A\n# Source: x/y.yaml\n" {
+		t.Errorf("a source line after content is not a header: %q %q", src, rest)
+	}
+}
+
+func TestDigestOverlayIsInstalledWithAPrivateMode(t *testing.T) {
+	t.Parallel()
+
+	chart := t.TempDir()
+	if err := os.MkdirAll(chart+"/templates", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := installDigestOverlay(chart); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(chart + "/templates/zz-config-digest.yaml")
+	if err != nil {
+		t.Fatalf("the overlay must be at <chart>/templates/zz-config-digest.yaml: %v", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Errorf("overlay mode = %v, want a regular file with 0600", info.Mode())
+	}
+}
+
+func TestDigestOverlayCountKeepsTheRestOfTheRender(t *testing.T) {
+	t.Parallel()
+
+	ok := syntheticWorker("a-go-x", "        checksum/config: "+strings.Repeat("a", 64)+"\n")
+	digest, kept, problems := checkWorkerConfigDigest("one", syntheticDigestRender(1, ok))
+	if digest != strings.Repeat("a", 64) || len(problems) != 0 {
+		t.Errorf("one overlay: digest %q problems %v", digest, problems)
+	}
+	if want := syntheticDigestRender(0, ok); kept != want {
+		t.Errorf("one overlay: kept render\n%q\nwant the render without the overlay part\n%q", kept, want)
+	}
+	for n, want := range map[int]string{0: "zero render: 0 overlay documents, want exactly 1", 2: "two render: 2 overlay documents, want exactly 1"} {
+		label := map[int]string{0: "zero", 2: "two"}[n]
+		digest, kept, problems := checkWorkerConfigDigest(label, syntheticDigestRender(n, ok))
+		if digest != "" || kept != "" || len(problems) != 1 || problems[0] != want {
+			t.Errorf("%d overlays: digest %q kept %q problems %q, want an empty result and the one problem %q", n, digest, kept, problems, want)
+		}
 	}
 }

@@ -23,13 +23,18 @@ printf 'shard-weights %s 4242\n' "$1"
 // handoffBundle packs the rows with the real ci/shard_weights_handoff.sh pack and returns the bundle directory and its digest.
 func handoffBundle(t *testing.T, pkgRows string) (string, string) {
 	t.Helper()
+	return handoffBundleWithTests(t, pkgRows, "")
+}
+
+func handoffBundleWithTests(t *testing.T, pkgRows, testRows string) (string, string) {
+	t.Helper()
 	dir := t.TempDir()
 	stub := filepath.Join(dir, "fetch.sh")
 	if err := os.WriteFile(stub, []byte(bundleFetchStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	bundleDir, outFile := filepath.Join(dir, "bundle"), filepath.Join(dir, "github_output")
-	_, errs, err := run(t, []string{"SHARD_WEIGHTS_FETCH=" + stub, "STUB_SRC=" + artifactDir(t, pkgRows), "GITHUB_OUTPUT=" + outFile, "TMPDIR=" + dir},
+	_, errs, err := run(t, []string{"SHARD_WEIGHTS_FETCH=" + stub, "STUB_SRC=" + artifactDirWithTests(t, pkgRows, testRows), "GITHUB_OUTPUT=" + outFile, "TMPDIR=" + dir},
 		"bash", "ci/shard_weights_handoff.sh", "pack", "0123456789abcdef0123456789abcdef01234567", bundleDir)
 	if err != nil {
 		t.Fatalf("pack: %v\n%s", err, errs)
@@ -75,6 +80,59 @@ func TestALegPlansFromTheDownloadedShardWeightsBundle(t *testing.T) {
 	dir, sha := handoffBundle(t, key+"\t5000\t0\t5000.00\n")
 	if got := firstPackageOfShardOne(t, bundleEnv(dir, sha)); got != pkg {
 		t.Errorf("shard 1/2 starts with %s, want %s: its bundle row (5000 s) is the heaviest weight of the plan", got, pkg)
+	}
+}
+
+// CHAOS-15209 S3b part B (labelled run 48867620892, test-6-of-13, SPLIT-WALLS.md): the hand-off carries the package table only. An artifact
+// whose test rows are extreme (3000 s for every committed row of a split package) must plan exactly as the committed split rows plan
+// when its package table is the committed one: shards 1 and 2 of 2, every line of the plan.
+func TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem(t *testing.T) {
+	t.Parallel()
+	read := func(name string) []string {
+		b, err := os.ReadFile(filepath.Join(repoRoot(t), "ci", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []string
+		for _, l := range strings.Split(string(b), "\n") {
+			if l != "" && !strings.HasPrefix(l, "#") {
+				rows = append(rows, l)
+			}
+		}
+		return rows
+	}
+	var pkgRows, testRows strings.Builder
+	for _, l := range read("go_test_weights.tsv") {
+		if f := strings.Split(l, "\t"); len(f) == 2 {
+			pkgRows.WriteString(f[0] + "\t" + f[1] + "\t0\t" + f[1] + ".00\n")
+		}
+	}
+	split := strings.Split(read("go_test_splits.tsv")[0], "\t")[0]
+	for _, l := range read("go_test_split_weights.tsv") {
+		if f := strings.Split(l, "\t"); len(f) == 3 && f[0] == split {
+			testRows.WriteString(f[0] + "\t" + f[1] + "\t3000\t0\t3000.00\n")
+		}
+	}
+	if testRows.Len() == 0 {
+		t.Fatalf("no committed split row of %s: the cell proves nothing", split)
+	}
+	dir, sha := handoffBundleWithTests(t, pkgRows.String(), testRows.String())
+	noPins := filepath.Join(t.TempDir(), "pins.tsv")
+	if err := os.WriteFile(noPins, []byte("# no pin: the weights alone place the packages\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, shard := range []string{"1", "2"} {
+		want, errs, err := checkGo(t, []string{"GO_TEST_PINS=" + noPins}, "test-shard-plan", shard, "2")
+		if err != nil {
+			t.Fatalf("committed plan %s/2: %v\n%s", shard, err, errs)
+		}
+		got, errs, err := checkGo(t, append(bundleEnv(dir, sha), "GO_TEST_PINS="+noPins), "test-shard-plan", shard, "2")
+		if err != nil {
+			t.Fatalf("bundle plan %s/2: %v\n%s", shard, err, errs)
+		}
+		if got != want {
+			t.Errorf("shard %s/2 with a package-only bundle plans differently from the committed rows:\n%s\nwant:\n%s", shard, got, want)
+		}
 	}
 }
 

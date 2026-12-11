@@ -433,11 +433,16 @@ func TestTheUnweightedGuardReadsSummaryLinesThatCarryACoverageField(t *testing.T
 // artifactDir writes an unpacked shard-weights artifact (v1/ tables, synthetic rows "key<TAB>weight<TAB>age<TAB>values").
 func artifactDir(t *testing.T, pkgRows string) string {
 	t.Helper()
+	return artifactDirWithTests(t, pkgRows, "")
+}
+
+func artifactDirWithTests(t *testing.T, pkgRows, testRows string) string {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "v1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, rows := range map[string]string{"test-packages.tsv": pkgRows, "test-tests.tsv": "", "race-tests.tsv": ""} {
+	for name, rows := range map[string]string{"test-packages.tsv": pkgRows, "test-tests.tsv": testRows, "race-tests.tsv": ""} {
 		if err := os.WriteFile(filepath.Join(dir, "v1", name), []byte("# shard-weights v1 (synthetic)\n"+rows), 0o644); err != nil {
 			t.Fatal(err)
 		}

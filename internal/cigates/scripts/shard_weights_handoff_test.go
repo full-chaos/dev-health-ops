@@ -1,6 +1,10 @@
 package scripts_test
 
 import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -98,7 +102,7 @@ func unpackEnv(bundleDir string, o map[string]string) []string {
 	return []string{"DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR=" + bundleDir, "DEV_HEALTH_SHARD_WEIGHTS_SHA256=" + o["sha256"], "DEV_HEALTH_SHARD_WEIGHTS_RECEIPT=" + o["receipt"]}
 }
 
-func TestShardWeightsHandoffPackUnpackRoundTripsTheThreeTables(t *testing.T) {
+func TestShardWeightsHandoffPackUnpackRoundTripsThePackageTableOnly(t *testing.T) {
 	t.Parallel()
 	r, o, bundleDir := pack(t, handoffArtifact(t, "", nil), "0")
 	if r.code != 0 || len(o["sha256"]) != 64 || o["receipt"] != "shard-weights 0123456789abcdef0123456789abcdef01234567 4242" {
@@ -115,14 +119,14 @@ func TestShardWeightsHandoffPackUnpackRoundTripsTheThreeTables(t *testing.T) {
 	if u.code != 0 || u.stdout != o["receipt"]+" "+o["sha256"][:12]+"\n" {
 		t.Fatalf("unpack: exit %d, stdout %q, stderr %q", u.code, u.stdout, u.stderr)
 	}
-	for _, name := range []string{"test-packages.tsv", "test-tests.tsv", "race-tests.tsv"} {
-		got, err := os.ReadFile(filepath.Join(out, "v1", name))
-		if err != nil || string(got) != handoffTables[name] {
-			t.Errorf("%s: %q (%v), want %q", name, got, err, handoffTables[name])
-		}
+	got, err := os.ReadFile(filepath.Join(out, "v1", "test-packages.tsv"))
+	if err != nil || string(got) != handoffTables["test-packages.tsv"] {
+		t.Errorf("test-packages.tsv: %q (%v), want %q", got, err, handoffTables["test-packages.tsv"])
 	}
-	if _, err := os.Stat(filepath.Join(out, "v1", "race-packages.tsv")); err == nil {
-		t.Errorf("race-packages.tsv was handed to the legs: S3b reads no race package table")
+	for _, name := range []string{"test-tests.tsv", "race-tests.tsv", "race-packages.tsv"} {
+		if _, err := os.Stat(filepath.Join(out, "v1", name)); err == nil {
+			t.Errorf("%s was handed to the legs: the hand-off carries the package table only (SPLIT-WALLS.md: the test rows broke test-6-of-13)", name)
+		}
 	}
 }
 
@@ -163,6 +167,32 @@ func TestShardWeightsHandoffUnpackFailsOnAChangedByteOrDigest(t *testing.T) {
 	}
 }
 
+// A bundle that holds a second table (a leg must never plan from artifact test rows) is refused even behind a matching digest.
+func TestShardWeightsHandoffUnpackOfABundleWithASecondTableExitsOne(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	if _, err := w.Write([]byte("@@table test-packages.tsv\n" + handoffTables["test-packages.tsv"] + "@@table test-tests.tsv\n" + handoffTables["test-tests.tsv"])); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "shard-weights.gz"), gz.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(gz.Bytes())
+	out := filepath.Join(t.TempDir(), "unpacked")
+	u := runHandoff(t, []string{"DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR=" + dir, "DEV_HEALTH_SHARD_WEIGHTS_SHA256=" + hex.EncodeToString(sum[:]), "DEV_HEALTH_SHARD_WEIGHTS_RECEIPT=shard-weights x 1"}, "unpack", out)
+	if u.code != 1 || !strings.Contains(u.stderr, "not a shard-weights table") {
+		t.Errorf("exit %d, stderr %q; want exit 1 and the file named as no hand-off table", u.code, u.stderr)
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Errorf("the refused bundle left %s", out)
+	}
+}
+
 func TestShardWeightsHandoffUnpackOfAMissingBundleExitsThreeAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	out := filepath.Join(t.TempDir(), "unpacked")
@@ -187,7 +217,7 @@ func TestShardWeightsHandoffPackOfAMissOrAnErrorWritesNoBundleAndEmptyOutputs(t 
 	}{
 		"a miss (exit 3)":              {"3", handoffArtifact(t, "", nil), "stub failure"},
 		"an error (exit 4)":            {"4", handoffArtifact(t, "", nil), "exited 4"},
-		"a table the legs cannot read": {"0", handoffArtifact(t, "race-tests.tsv", nil), "race-tests.tsv"},
+		"a missing package table": {"0", handoffArtifact(t, "test-packages.tsv", nil), "test-packages.tsv"},
 	} {
 		r, o, bundleDir := pack(t, c.src, c.rc)
 		if r.code != 0 || o["sha256"] != "" || o["receipt"] != "" {

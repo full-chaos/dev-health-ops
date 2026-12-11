@@ -1,4 +1,4 @@
-package pyheaders
+package httpmw
 
 import (
 	"bytes"

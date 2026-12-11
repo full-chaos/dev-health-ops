@@ -1,11 +1,11 @@
-// Package pyheaders is the Python api's response middleware that more than
+// Package httpmw is the api's response middleware that more than
 // one Go listener serves behind: its security headers
 // (src/dev_health_ops/api/middleware/security_headers.py) and Starlette's
 // CORSMiddleware with the Python api's parameters (api/_middleware.py). The
 // go-api listener (internal/apiservice) and query-api's /graphql
 // (internal/queryapi/server) both install them, so a browser and a cache
 // see the same headers whichever plane answers.
-package pyheaders
+package httpmw
 
 import (
 	"bufio"

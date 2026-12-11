@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
-	"github.com/full-chaos/dev-health-ops/internal/api/pyheaders"
+	"github.com/full-chaos/dev-health-ops/internal/api/httpmw"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/authctx"
 )
@@ -126,14 +126,14 @@ type graphQLEdgeDeps struct {
 // header, as it did not on the Python api; everything inside does. The org
 // scope and impersonation middlewares are go-api's own ports
 // (internal/api/policy), the headers and CORS the shared ones
-// (internal/api/pyheaders), so query-api and go-api cannot drift apart on
+// (internal/api/httpmw), so query-api and go-api cannot drift apart on
 // them. The provenance stamp is outermost, so every answer is bound to the build that gave it.
 func graphQLEdgeChain(query http.HandlerFunc, deps graphQLEdgeDeps) http.Handler {
 	scope := policy.NewScope(deps.auth, deps.logger)
 	scope.RefuseLegacyImpersonationReading(deps.refuseLegacyImpersonation, graphQLEdgeReads(deps.maxBytes))
 	var handler http.Handler = newGraphQLEdgeHandler(query)
-	handler = pyheaders.NewCORS(deps.corsOrigins).Wrap(handler)
-	handler = pyheaders.SecurityHeaders(handler)
+	handler = httpmw.NewCORS(deps.corsOrigins).Wrap(handler)
+	handler = httpmw.SecurityHeaders(handler)
 	handler = graphQLEdgeLimits(deps.maxBytes, handler)
 	handler = scope.Impersonation(handler)
 	handler = scope.Principal(scope.OrgScope(handler))
@@ -145,7 +145,7 @@ func graphQLEdgeChain(query http.HandlerFunc, deps graphQLEdgeDeps) http.Handler
 	// Every /graphql line names its document; a refusal before the document is
 	// resolved says so, rather than carrying nothing.
 	handler = markGraphQLDocumentNotResolved(handler)
-	handler = pyheaders.UnhandledErrorShape(handler)
+	handler = httpmw.UnhandledErrorShape(handler)
 	return withProofProvenance(handler.ServeHTTP, runningBuild())
 }
 
@@ -397,7 +397,7 @@ func plainRefusal(status int, text string) edgeRefusal {
 // the unhandled error its json.loads raises for anything but a syntax error
 // (a lone invalid UTF-8 byte, an integer past 4300 digits) or its
 // data.get on a JSON body that is not an object: the main app's generic 500,
-// answered outside every other middleware (pyheaders.UnhandledErrorShape).
+// answered outside every other middleware (httpmw.UnhandledErrorShape).
 var (
 	refuseUnsupportedContentType = plainRefusal(http.StatusBadRequest, "Unsupported content type")
 	refuseUnparseable            = plainRefusal(http.StatusBadRequest, "Unable to parse request body as JSON")

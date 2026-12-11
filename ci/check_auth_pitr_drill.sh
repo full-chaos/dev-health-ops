@@ -3,7 +3,8 @@
 #
 # Needs DRILL_DIR (a new directory the drill fills) and DRILL_ARTIFACT_DIR (a fresh, empty directory the job uploads; a
 # non-empty one is refused). The two resolved physical paths (symlinks and ".." followed) must not overlap: equal or nested
-# paths are refused before the drill runs. The drill console goes to a private work directory, never to the job log and never to the upload
+# paths are refused before the drill runs. A path that cannot be resolved (a dangling link or loop, or a newline in the name) is refused too.
+# The drill console goes to a private work directory, never to the job log and never to the upload
 # directory. The console and the evidence result files (never a *secrets* file) are staged, the stage is scanned for a drill
 # secret value, a DSN with a password, a keyword or query password and a JWT, and only the clean files and the VERDICT are
 # copied into DRILL_ARTIFACT_DIR. A file with a hit, or one the scanner could not read, is dropped: the run prints only
@@ -166,21 +167,27 @@ publish_cleared() { # stage directory, cleared list, destination directory
 
 # resolve_dir prints the physical path of a directory that may not exist yet: the deepest existing ancestor is resolved
 # (symlinks included, physically: cd -P) and the missing names are appended; repeated separators count as one. A missing
-# name of "." or ".." cannot be resolved: status 1.
+# name of "." or ".." cannot be resolved: status 1. Neither can a dangling link or a link loop in the missing tail, nor a
+# path that holds a newline (the given path or the resolved one).
 resolve_dir() { # path
   local p="$1" tail="" base
   [[ -n "$p" ]] || return 1
+  [[ "$p" != *$'\n'* ]] || return 1
   while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
   while [[ "$p" == */ && "$p" != "/" ]]; do p="${p%/}"; done
   while [[ "$p" != "/" && ! -e "$p" ]]; do
     base="${p##*/}"
     case "$base" in "" | . | ..) return 1 ;; esac
+    if [[ -L "$p" ]]; then return 1; fi
     tail="/$base$tail"
     if [[ "$p" == */* ]]; then p="${p%/*}"; else p="."; fi
     [[ -n "$p" ]] || p="/"
   done
-  p="$(cd -P -- "$p" 2>/dev/null && pwd -P)" || return 1
+  p="$(cd -P -- "$p" 2>/dev/null && pwd -P && printf x)" || return 1
+  p="${p%x}"
+  p="${p%$'\n'}"
   [[ "$p" == "/" ]] && p=""
+  [[ "$p$tail" != *$'\n'* ]] || return 1
   printf '%s\n' "$p$tail"
 }
 

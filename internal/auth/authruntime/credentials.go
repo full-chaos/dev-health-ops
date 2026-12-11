@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/authmail"
+	"github.com/full-chaos/dev-health-ops/internal/auth/acrmint"
 	"github.com/full-chaos/dev-health-ops/internal/auth/authapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/authconfig"
 	"github.com/full-chaos/dev-health-ops/internal/auth/contracts"
@@ -182,6 +183,7 @@ func credentialRoutes(
 	}
 	routes, err := authapi.CredentialRoutes(authapi.CredentialDeps{
 		Flows: flows, Sessions: sessions, Users: pgUsers(cfg, pool, schema), Issuer: issuer, Logger: logger, Limits: limits,
+		Actors: acrmint.PGImpersonation{Pool: pool, Sessions: sessions},
 	})
 	if err != nil {
 		_ = sender.Close(context.Background())

@@ -395,7 +395,7 @@
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the session row, the users row, the organization row and the membership row are read live, and the guard reads the user, the organization and the membership again inside the transaction that supersedes the caller's session.",
       "delegated_bearer": "denied",
-      "disclosure_behavior": "go-api's wire: the body is read before the bearer, so a refused body or bearer is go-api's own bytes (401 Not authenticated, Invalid authorization header or Invalid or expired token; 400 Invalid organization ID; 422 for a body with a schema error). A target organization the caller is not a member of, or one that is inactive, is the same 403 text. A delegated or impersonation bearer is a 403. The body never echoes the organization id or a token.",
+      "disclosure_behavior": "go-api's wire: the body is read before the bearer, so a refused body or bearer is go-api's own bytes (401 Not authenticated, Invalid authorization header or Invalid or expired token; 400 Invalid organization ID; 422 for a body with a schema error). A target organization the caller is not a member of, or one that is inactive, is the same 403 text. A delegated or impersonation bearer is a 403, and so is a principal on the actor side of an impersonation (a live impersonation_sessions row for the principal, or the real actor of a live delegation), before any projection or session write; an actor read that fails is go-api's 503 Authentication service unavailable, with nothing written. The body never echoes the organization id or a token.",
       "gaps": [],
       "graphql_field_name": null,
       "id": "POST /api/v1/auth/switch-org [dev-health-auth-service @api]",
@@ -443,7 +443,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/switch_org.go",
-        "line": 34
+        "line": 35
       },
       "surface_kind": "rest",
       "tenant_requirement": "none",
@@ -2442,7 +2442,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/credentials.go",
-        "line": 140
+        "line": 147
       },
       "surface_kind": "rest",
       "tenant_requirement": "none"
@@ -2478,7 +2478,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/credentials.go",
-        "line": 141
+        "line": 148
       },
       "surface_kind": "rest",
       "tenant_requirement": "none"
@@ -2496,7 +2496,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/credentials.go",
-        "line": 142
+        "line": 149
       },
       "surface_kind": "rest",
       "tenant_requirement": "none"
@@ -2514,7 +2514,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/credentials.go",
-        "line": 143
+        "line": 150
       },
       "surface_kind": "rest",
       "tenant_requirement": "none"
@@ -2529,7 +2529,7 @@
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the session row and the users row are read live on every request.",
       "delegated_bearer": "denied",
-      "disclosure_behavior": "A wrong current password is a 403 with a fixed text; no field of the body is echoed, logged or audited.",
+      "disclosure_behavior": "A wrong current password is a 403 with a fixed text; no field of the body is echoed, logged or audited. A delegated bearer and a principal on the actor side of an impersonation (a live impersonation_sessions row for the principal, or the real actor of a live delegation) are the 403 Password change is not allowed for this session, before any password or session write; an actor read that fails is 503 Authentication service unavailable, with nothing written.",
       "gaps": [],
       "graphql_field_name": null,
       "id": "POST /api/v1/auth/change-password [dev-health-auth-service @api]",
@@ -2577,7 +2577,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/credentials.go",
-        "line": 144
+        "line": 151
       },
       "surface_kind": "rest",
       "tenant_requirement": "none",
@@ -2949,7 +2949,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/oauth.go",
-        "line": 154
+        "line": 158
       },
       "surface_kind": "rest",
       "tenant_requirement": "none"
@@ -2964,7 +2964,7 @@
       "classification": "protected",
       "current_state_cache_behavior": "No cache: the session row and the users row are read live on every request, and a decision reads the request row under its lock.",
       "delegated_bearer": "denied",
-      "disclosure_behavior": "A bearer refusal is the 401 error.v1 of the session routes. A body that is not one form of action and request_id (and csrf_token for approve and deny) is 400 malformed; a request bound to another session, a wrong or spent anti-CSRF token, an expired request and a decided request are the same 400 malformed, so a caller learns nothing of a request it does not hold. An org-less web session and a principal on the actor side of an impersonation are refused at approve. No code, token or state is logged or audited.",
+      "disclosure_behavior": "A bearer refusal is the 401 error.v1 of the session routes. A body that is not one form of action and request_id (and csrf_token for approve and deny) is 400 malformed; a request bound to another session, a wrong or spent anti-CSRF token, an expired request and a decided request are the same 400 malformed, so a caller learns nothing of a request it does not hold. A principal on the actor side of an impersonation (a live impersonation_sessions row for the principal, or the real actor of a live delegation) is a 403 at describe before the request is bound, at deny before the decision is written, and at approve; an actor read that fails is a 503 with nothing written. An org-less web session is refused at approve. No code, token or state is logged or audited.",
       "gaps": [],
       "graphql_field_name": null,
       "id": "POST /oauth/authorize [dev-health-auth-service @api]",
@@ -3012,7 +3012,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/oauth.go",
-        "line": 155
+        "line": 159
       },
       "surface_kind": "rest",
       "tenant_requirement": "none",
@@ -3036,7 +3036,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/oauth.go",
-        "line": 156
+        "line": 160
       },
       "surface_kind": "rest"
     },
@@ -3053,7 +3053,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/oauth.go",
-        "line": 157
+        "line": 161
       },
       "surface_kind": "rest"
     },
@@ -3070,7 +3070,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authapi/oauth.go",
-        "line": 158
+        "line": 162
       },
       "surface_kind": "rest"
     }

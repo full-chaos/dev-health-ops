@@ -32,6 +32,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/apimetrics"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/audit"
+	"github.com/full-chaos/dev-health-ops/internal/auth/acrmint"
 	"github.com/full-chaos/dev-health-ops/internal/auth/authapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/authconfig"
 	"github.com/full-chaos/dev-health-ops/internal/auth/authstore"
@@ -200,7 +201,10 @@ func compatRoutes(
 			return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return fn(ctx, tx) })
 		},
 		Limits:   limits,
-		Validate: validateConfig(cfg, pool, schema, signer), SwitchOrg: &authapi.SwitchOrgConfig{Sessions: sessions, Reads: pgUsers(cfg, pool, schema)},
+		Validate: validateConfig(cfg, pool, schema, signer),
+		SwitchOrg: &authapi.SwitchOrgConfig{
+			Sessions: sessions, Reads: pgUsers(cfg, pool, schema), Actors: acrmint.PGImpersonation{Pool: pool, Sessions: sessions},
+		},
 	}
 	if cfg.Session.LoginEnabled {
 		deps.Login = &authapi.LoginConfig{

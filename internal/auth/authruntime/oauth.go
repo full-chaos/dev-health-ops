@@ -30,15 +30,13 @@ func oauthRoutes(
 	if err != nil {
 		return nil, err
 	}
-	store, err := oauthgrant.New(oauthgrant.Config{
-		Pool: pool, Schema: schema, Sessions: sessions, Logger: logger,
-		Actors: acrmint.PGImpersonation{Pool: pool, Sessions: sessions},
-	})
+	actors := acrmint.PGImpersonation{Pool: pool, Sessions: sessions}
+	store, err := oauthgrant.New(oauthgrant.Config{Pool: pool, Schema: schema, Sessions: sessions, Logger: logger, Actors: actors})
 	if err != nil {
 		return nil, err
 	}
 	return authapi.OAuthRoutes(authapi.OAuthDeps{
-		Store: store, Registry: registry, Limits: limits, JWKS: jwks,
+		Store: store, Actors: actors, Registry: registry, Limits: limits, JWKS: jwks,
 		Session:   authapi.Deps{Sessions: sessions, Users: pgUsers(cfg, pool, schema), Issuer: issuer, Logger: logger},
 		IssuerURL: cfg.TokenIssuerURL, WebOrigin: cfg.OAuthWebOrigin,
 		ResourceACRAPI: cfg.OAuthResourceACRAPI, ResourceACRMCP: cfg.OAuthResourceACRMCP,

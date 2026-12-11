@@ -115,8 +115,8 @@ func (h compatHandlers) withSwitchOrgRoute(routes []httpapi.Route, rows []byte) 
 	if h.SwitchOrg == nil {
 		return routes, nil
 	}
-	if h.SwitchOrg.Sessions == nil || h.SwitchOrg.Reads == nil {
-		return nil, errors.New("authapi: the switch-org route needs its sessions and its reads")
+	if h.SwitchOrg.Sessions == nil || h.SwitchOrg.Reads == nil || h.SwitchOrg.Actors == nil {
+		return nil, errors.New("authapi: the switch-org route needs its sessions, its reads and its actor check")
 	}
 	if h.Issuer == nil || h.Issuer.access == nil {
 		h.rec.logger.Info("auth switch-org route not mounted: AUTH_TOKEN_ISSUER_URL is unset (no access-token verifier)", "route", PatternCompatSwitchOrg)
@@ -208,6 +208,15 @@ func (h switchOrgHandler) compatSwitchOrg(w http.ResponseWriter, r *http.Request
 	}
 	if err := h.Issuer.Preflight(ctx); err != nil {
 		h.unavailableCompat(w, r, opSwitchOrg, err)
+		return
+	}
+	// The actor check, before every write: an actor is the delegated
+	// session's 403, and a failed read fails closed as the 503.
+	if impersonating, err := h.SwitchOrg.Actors.ImpersonatingActor(ctx, principal, bearer.SessionID); err != nil {
+		h.unavailableCompat(w, r, opSwitchOrg, err)
+		return
+	} else if impersonating {
+		h.refuse(w, r, refuseNotAllowed)
 		return
 	}
 	// A first read on the pool: an organization the caller holds no

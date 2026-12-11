@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -94,6 +95,9 @@ type OAuthDeps struct {
 	// is a refusal at request time.
 	WebOrigin, ResourceACRAPI, ResourceACRMCP string
 	Meter                                     metric.Meter
+	// Actors is the one actor check (acrmint.PGImpersonation). describe and deny
+	// run it before the store writes; approve runs it in the store. Required.
+	Actors oauthgrant.Actors
 }
 
 type oauthHandlers struct {
@@ -124,8 +128,8 @@ func oauthRoutesRows(deps OAuthDeps, rows []byte) ([]httpapi.Route, error) {
 		logger.Info("auth oauth routes not mounted: no endpoint-profile row", "route", missing)
 		return nil, nil
 	}
-	if deps.Store == nil || deps.Limits == nil || deps.JWKS == nil {
-		return nil, errors.New("authapi: the OAuth routes need a store, limits and a key set")
+	if deps.Store == nil || deps.Limits == nil || deps.JWKS == nil || deps.Actors == nil {
+		return nil, errors.New("authapi: the OAuth routes need a store, limits, a key set and an actor check")
 	}
 	if deps.Session.Sessions == nil || deps.Session.Users == nil || deps.Session.Issuer == nil {
 		return nil, errors.New("authapi: the OAuth routes need the session routes' deps")
@@ -366,6 +370,9 @@ type oauthDescription struct {
 }
 
 func (h oauthHandlers) describe(w http.ResponseWriter, r *http.Request, request uuid.UUID, record session.Record) {
+	if h.refuseActor(w, r, record.PrincipalID, record.ID) {
+		return
+	}
 	described, err := h.Store.Describe(r.Context(), oauthgrant.DescribeInput{
 		RequestID: request, WebSessionID: record.ID, PrincipalID: record.PrincipalID, OrganizationID: record.OrganizationID,
 	})
@@ -403,6 +410,9 @@ func (h oauthHandlers) approve(w http.ResponseWriter, r *http.Request, decision 
 }
 
 func (h oauthHandlers) deny(w http.ResponseWriter, r *http.Request, decision oauthgrant.Decision) {
+	if h.refuseActor(w, r, decision.PrincipalID, decision.WebSessionID) {
+		return
+	}
 	denied, err := h.Store.Deny(r.Context(), decision)
 	if err != nil {
 		h.refuseDecision(w, r, err)
@@ -411,6 +421,22 @@ func (h oauthHandlers) deny(w http.ResponseWriter, r *http.Request, decision oau
 	h.record(r.Context(), oauthEvent{operation: oauthOpConsent, outcome: oauthOutcomeRefused, reason: "access_denied",
 		audience: denied.Audience, class: denied.ClientClass, client: denied.ClientID})
 	h.answerRedirect(w, denied.RedirectURI, url.Values{"error": {"access_denied"}, "state": {denied.State}})
+}
+
+// refuseActor runs the actor check before describe binds the request or deny
+// decides it: an actor is approve's 403, and a failed read fails closed as the
+// store's 503. It reports whether it answered.
+func (h oauthHandlers) refuseActor(w http.ResponseWriter, r *http.Request, principal, webSession uuid.UUID) bool {
+	impersonating, err := h.Actors.ImpersonatingActor(r.Context(), principal, webSession)
+	switch {
+	case err != nil:
+		h.refuseDecision(w, r, fmt.Errorf("%w: %w", oauthgrant.ErrActorUnavailable, err))
+	case impersonating:
+		h.refuseDecision(w, r, oauthgrant.ErrActorRefused)
+	default:
+		return false
+	}
+	return true
 }
 
 // answerRedirect is the answer of a decision: web's server side sends the browser on.

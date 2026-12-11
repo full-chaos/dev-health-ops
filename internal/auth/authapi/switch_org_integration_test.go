@@ -55,7 +55,7 @@ func newSwitchOrgLive(t *testing.T, ctx context.Context, wrap func(SwitchOrgRead
 		Sessions: p.store, Users: users, Issuer: issuer, Projector: ids, Logger: slog.New(slog.DiscardHandler),
 		AppendAudit: func(context.Context, audit.AuditEvent) error { return nil },
 		Limits:      mustLimits(t, httpapi.NewMemoryCounters(nil)),
-		SwitchOrg:   &SwitchOrgConfig{Sessions: p.store, Reads: reads},
+		SwitchOrg:   &SwitchOrgConfig{Sessions: p.store, Reads: reads, Actors: &fakeActors{}},
 	}, switchRows("user_access_token"))
 	if err != nil {
 		t.Fatal(err)

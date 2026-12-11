@@ -199,7 +199,7 @@ func TestLimitedRoutesRefuseToBuildWithoutACounterStore(t *testing.T) {
 	if _, err := CompatRoutes(deps); !errors.Is(err, errNoLimits) {
 		t.Fatalf("refresh without counters: %v", err)
 	}
-	if _, err := CredentialRoutes(CredentialDeps{Flows: &local.Flows{}, Sessions: f.sessions, Users: f.users, Issuer: f.issuer}); !errors.Is(err, errNoLimits) {
+	if _, err := CredentialRoutes(CredentialDeps{Flows: &local.Flows{}, Sessions: f.sessions, Users: f.users, Issuer: f.issuer, Actors: &fakeActors{}}); !errors.Is(err, errNoLimits) {
 		t.Fatalf("credentials without counters: %v", err)
 	}
 	if _, err := SocialLinkRoutes(SocialLinkDeps{Sessions: f.sessions, Users: f.users, Issuer: f.issuer, Social: &fakeLinkDomain{}}); !errors.Is(err, errNoLimits) {

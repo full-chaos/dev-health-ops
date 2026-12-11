@@ -15,6 +15,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/auth/identity/local"
+	"github.com/full-chaos/dev-health-ops/internal/auth/oauthgrant"
 	"github.com/full-chaos/dev-health-ops/internal/auth/requestid"
 	"github.com/full-chaos/dev-health-ops/internal/auth/session"
 )
@@ -68,6 +69,10 @@ type CredentialDeps struct {
 	Meter    metric.Meter
 	// Limits holds the rate-limit windows and the digest key. Required.
 	Limits *Limits
+	// Actors is the one actor check (acrmint.PGImpersonation): change-password
+	// refuses a principal on the actor side of an impersonation before it
+	// writes. Required.
+	Actors oauthgrant.Actors
 }
 
 type credentialHandlers struct {
@@ -75,6 +80,7 @@ type credentialHandlers struct {
 	compat compatHandlers
 	change http.Handler
 	flows  CredentialFlows
+	actors oauthgrant.Actors
 
 	limits              *Limits
 	resetIP, resetToken *httpapi.KeyedLimiter
@@ -100,8 +106,8 @@ type changeCaller struct {
 // CredentialRoutes returns go-api's password and e-mail verification routes.
 // Each registration is on a line of its own.
 func CredentialRoutes(deps CredentialDeps) ([]httpapi.Route, error) {
-	if deps.Flows == nil || deps.Sessions == nil || deps.Users == nil || deps.Issuer == nil {
-		return nil, errors.New("authapi: credential routes need flows, sessions, users and an issuer")
+	if deps.Flows == nil || deps.Sessions == nil || deps.Users == nil || deps.Issuer == nil || deps.Actors == nil {
+		return nil, errors.New("authapi: credential routes need flows, sessions, users, an issuer and an actor check")
 	}
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
@@ -121,6 +127,7 @@ func CredentialRoutes(deps CredentialDeps) ([]httpapi.Route, error) {
 		handlers: handlers{Deps: Deps{Sessions: deps.Sessions, Users: deps.Users, Issuer: deps.Issuer, Logger: deps.Logger}, rec: rec},
 		compat:   compatHandlers{CompatDeps: CompatDeps{Logger: deps.Logger}, rec: rec},
 		flows:    deps.Flows,
+		actors:   deps.Actors,
 		limits:   deps.Limits,
 	}
 	write := goAPIRefusal
@@ -385,6 +392,15 @@ func (h credentialHandlers) changePassword(w http.ResponseWriter, r *http.Reques
 	input := inputOf(r)
 	if err := h.Issuer.Preflight(ctx); err != nil {
 		h.compat.unavailableCompat(w, r, opChangePassword, err)
+		return
+	}
+	// The actor check, before every write: an actor is the delegated
+	// session's 403, and a failed read fails closed as the 503.
+	if impersonating, err := h.actors.ImpersonatingActor(ctx, caller.bearer.PrincipalID, caller.bearer.SessionID); err != nil {
+		h.compat.unavailableCompat(w, r, opChangePassword, err)
+		return
+	} else if impersonating {
+		h.compat.refuseCompat(w, r, opChangePassword, http.StatusForbidden, reasonChangeNotAllowed, textChangeNotAllowed)
 		return
 	}
 	outcome, err := h.flows.Change(ctx, local.ChangeRequest{

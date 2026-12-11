@@ -101,7 +101,7 @@ func newOAuthFixture(t *testing.T, f *fixture, edit func(*OAuthDeps)) *oauthFixt
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	store := &oauthStoreFake{}
 	deps := OAuthDeps{Store: store, Registry: oauthRegistry(t), Limits: limits, JWKS: documentOf(signer), IssuerURL: oauthIssuer,
-		WebOrigin: oauthWeb, ResourceACRAPI: oauthAPI, ResourceACRMCP: oauthMCP,
+		WebOrigin: oauthWeb, ResourceACRAPI: oauthAPI, ResourceACRMCP: oauthMCP, Actors: &fakeActors{},
 		Session: Deps{Sessions: f.sessions, Users: f.users, Issuer: f.issuer, Logger: logger}}
 	if edit != nil {
 		edit(&deps)
@@ -623,7 +623,7 @@ func TestOAuthRoutesMountOnlyWithEveryRowAndTheirBodyPolicies(t *testing.T) {
 	}
 	signer, _, _ := fileSigner(t)
 	deps := OAuthDeps{Store: &oauthStoreFake{}, Registry: oauthRegistry(t), Limits: limits, JWKS: documentOf(signer), IssuerURL: oauthIssuer,
-		Session: Deps{Sessions: f.sessions, Users: f.users, Issuer: f.issuer}}
+		Actors: &fakeActors{}, Session: Deps{Sessions: f.sessions, Users: f.users, Issuer: f.issuer}}
 	if routes, err := OAuthRoutes(deps); err != nil || len(routes) != 5 {
 		t.Fatalf("the embedded document mounted %d routes, %v, want its five rows' routes", len(routes), err)
 	}

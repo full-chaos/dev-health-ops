@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/vektah/gqlparser/v2"
@@ -12,7 +13,7 @@ import (
 )
 
 // investmentFullDocumentPattern extracts registeredInvestmentFullDocument's
-// literal text straight from internal/queryapi/server/query_route.go, rather than
+// literal text straight from the internal/queryapi/server package source, rather than
 // retyping it here -- a second, hand-copied statement of the document is
 // exactly the kind of artefact that silently drifts from the one actually
 // registered (this package cannot import cmd/query-api's `internal/graph`
@@ -26,7 +27,7 @@ var investmentFullDocumentPattern = regexp.MustCompile(
 
 // TestInvestmentFullVariablesAskForSankey is the shape test for the
 // investmentFull fix: the operation's registered document
-// (internal/queryapi/server/query_route.go's registeredInvestmentFullDocument)
+// (the internal/queryapi/server package's registeredInvestmentFullDocument)
 // selects `analytics.sankey.nodes.value` / `.edges.value`, but the batch
 // this table built never asked the resolver for a sankey sub-request --
 // `resolveSankey` only runs when `batch.Sankey != nil`
@@ -54,13 +55,26 @@ func TestInvestmentFullVariablesAskForSankey(t *testing.T) {
 		t.Fatalf("parse SDL: %v", schemaErr)
 	}
 
-	routeSource, err := os.ReadFile(filepath.Join(root, "internal", "queryapi", "server", "query_route.go"))
+	serverDir := filepath.Join(root, "internal", "queryapi", "server")
+	entries, err := os.ReadDir(serverDir)
 	if err != nil {
-		t.Fatalf("read query_route.go: %v", err)
+		t.Fatalf("read %s: %v", serverDir, err)
 	}
-	match := investmentFullDocumentPattern.FindSubmatch(routeSource)
+	var serverSource []byte
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		source, err := os.ReadFile(filepath.Join(serverDir, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		serverSource = append(serverSource, source...)
+	}
+	match := investmentFullDocumentPattern.FindSubmatch(serverSource)
 	if match == nil {
-		t.Fatal("could not find registeredInvestmentFullDocument in query_route.go -- this test's extraction regex has stopped matching")
+		t.Fatal("could not find registeredInvestmentFullDocument in the query-api server package -- this test's extraction regex has stopped matching")
 	}
 	docText := string(match[1])
 	if !regexp.MustCompile(`sankey\s*\{[^}]*value`).MatchString(docText) {

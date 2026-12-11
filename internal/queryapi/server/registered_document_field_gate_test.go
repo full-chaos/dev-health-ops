@@ -29,11 +29,12 @@
 // Three things are parsed fresh from source on every run, never
 // hand-copied:
 //
-//  1. The registered documents themselves -- query_route.go's
+//  1. The registered documents themselves -- the server package's
 //     `const registeredXDocument = ...` declarations, discovered by
-//     walking that file's AST for every `registered*Document` constant,
-//     and the digestByOperation composite literal (also in query_route.go)
-//     that maps an operation name to the constant identifier it digests.
+//     walking every non-test file's AST for every `registered*Document`
+//     constant, and the registration tables (`[]documentRegistration`
+//     literals, the same source query-api builds its digest maps from)
+//     that map an operation name to the constant of its current text.
 //     Reading both from source, rather than hand-typing a
 //     operation->constant map here, means a 13th registered document
 //     appears in this gate's coverage with no separate edit -- exactly
@@ -135,110 +136,124 @@ func documentFieldGateRepoRoot(t *testing.T) string {
 	}
 }
 
-// parseQueryRouteDocuments parses query_route.go's AST and returns:
+// parseQueryRouteDocuments parses every non-test .go file of the query-api
+// server package and returns:
 //   - documentConstants: identifier name -> the raw (backtick) string
 //     value of every `const registered<X>Document = ...` declaration.
-//   - operationToIdentifier: operation name -> the identifier it digests,
-//     read from the digestByOperation composite literal
-//     (`"operationName": digestHex(registeredXDocument)`).
+//   - operationToIdentifier: operation name -> the identifier of its current
+//     text, read from the registration tables (every package-level
+//     `[]documentRegistration{...}` literal: `{Operation: "op", Current: registeredXDocument, ...}`).
 //
 // Both are derived from source text, never hand-copied -- see this file's
 // package doc comment for why that matters.
 func parseQueryRouteDocuments(t *testing.T, repoRoot string) (documentConstants map[string]string, operationToIdentifier map[string]string) {
 	t.Helper()
-	path := filepath.Join(repoRoot, "internal", "queryapi", "server", "query_route.go")
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, nil, 0)
+	dir := filepath.Join(repoRoot, "internal", "queryapi", "server")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("parse %s: %v", path, err)
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	fset := token.NewFileSet()
+	var files []*goast.File
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		files = append(files, file)
 	}
 
 	documentConstants = map[string]string{}
-	for _, decl := range file.Decls {
-		genDecl, ok := decl.(*goast.GenDecl)
-		if !ok || genDecl.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range genDecl.Specs {
-			valueSpec, ok := spec.(*goast.ValueSpec)
-			if !ok || len(valueSpec.Names) != 1 || len(valueSpec.Values) != 1 {
+	operationToIdentifier = map[string]string{}
+	for _, file := range files {
+		path := fset.Position(file.Package).Filename
+		for _, decl := range file.Decls {
+			genDecl, ok := decl.(*goast.GenDecl)
+			if !ok {
 				continue
 			}
-			name := valueSpec.Names[0].Name
-			if !strings.HasPrefix(name, "registered") || !strings.HasSuffix(name, "Document") {
-				continue
+			for _, spec := range genDecl.Specs {
+				valueSpec, ok := spec.(*goast.ValueSpec)
+				if !ok || len(valueSpec.Names) != 1 || len(valueSpec.Values) != 1 {
+					continue
+				}
+				name := valueSpec.Names[0].Name
+				if genDecl.Tok == token.CONST {
+					if !strings.HasPrefix(name, "registered") || !strings.HasSuffix(name, "Document") {
+						continue
+					}
+					lit, ok := valueSpec.Values[0].(*goast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						t.Fatalf("%s: %s is not a plain string literal constant -- parseQueryRouteDocuments' extraction assumption broke", path, name)
+					}
+					text, err := unquoteGoStringLiteral(lit.Value)
+					if err != nil {
+						t.Fatalf("%s: %s: %v", path, name, err)
+					}
+					documentConstants[name] = text
+					continue
+				}
+				table, ok := valueSpec.Values[0].(*goast.CompositeLit)
+				if !ok || !isDocumentRegistrationTable(table.Type) {
+					continue
+				}
+				for _, element := range table.Elts {
+					row, ok := element.(*goast.CompositeLit)
+					if !ok {
+						t.Fatalf("%s: a row of %s is not a composite literal: %#v", path, name, element)
+					}
+					opName, identifier := "", ""
+					for _, field := range row.Elts {
+						kv, ok := field.(*goast.KeyValueExpr)
+						if !ok {
+							t.Fatalf("%s: a row of %s is not keyed: %#v", path, name, field)
+						}
+						switch key, _ := kv.Key.(*goast.Ident); {
+						case key != nil && key.Name == "Operation":
+							keyLit, ok := kv.Value.(*goast.BasicLit)
+							if !ok || keyLit.Kind != token.STRING {
+								t.Fatalf("%s: %s Operation is not a string literal: %#v", path, name, kv.Value)
+							}
+							opName, err = unquoteGoStringLiteral(keyLit.Value)
+							if err != nil {
+								t.Fatalf("%s: %s Operation: %v", path, name, err)
+							}
+						case key != nil && key.Name == "Current":
+							ident, ok := kv.Value.(*goast.Ident)
+							if !ok {
+								t.Fatalf("%s: %s Current is not an identifier: %#v", path, name, kv.Value)
+							}
+							identifier = ident.Name
+						}
+					}
+					if opName == "" || identifier == "" {
+						t.Fatalf("%s: a row of %s has no Operation or no Current", path, name)
+					}
+					operationToIdentifier[opName] = identifier
+				}
 			}
-			lit, ok := valueSpec.Values[0].(*goast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				t.Fatalf("%s: %s is not a plain string literal constant -- parseQueryRouteDocuments' extraction assumption broke", path, name)
-			}
-			text, err := unquoteGoStringLiteral(lit.Value)
-			if err != nil {
-				t.Fatalf("%s: %s: %v", path, name, err)
-			}
-			documentConstants[name] = text
 		}
 	}
 	if len(documentConstants) == 0 {
-		t.Fatalf("%s: found zero `const registered*Document` declarations -- extraction is broken, not the registry", path)
+		t.Fatalf("%s: found zero `const registered*Document` declarations -- extraction is broken, not the registry", dir)
 	}
-
-	operationToIdentifier = map[string]string{}
-	goast.Inspect(file, func(n goast.Node) bool {
-		assign, ok := n.(*goast.AssignStmt)
-		if !ok {
-			return true
-		}
-		for _, rhs := range assign.Rhs {
-			composite, ok := rhs.(*goast.CompositeLit)
-			if !ok {
-				continue
-			}
-			mapType, ok := composite.Type.(*goast.MapType)
-			if !ok {
-				continue
-			}
-			if !isStringIdent(mapType.Key) || !isStringIdent(mapType.Value) {
-				continue
-			}
-			// This IS digestByOperation's `map[string]string{...}`
-			// literal (query_route.go has exactly one -- registrydump's
-			// own doc comment asserts the same uniqueness).
-			for _, elt := range composite.Elts {
-				kv, ok := elt.(*goast.KeyValueExpr)
-				if !ok {
-					t.Fatalf("%s: digestByOperation entry is not a key:value pair: %#v", path, elt)
-				}
-				keyLit, ok := kv.Key.(*goast.BasicLit)
-				if !ok || keyLit.Kind != token.STRING {
-					t.Fatalf("%s: digestByOperation key is not a string literal: %#v", path, kv.Key)
-				}
-				opName, err := unquoteGoStringLiteral(keyLit.Value)
-				if err != nil {
-					t.Fatalf("%s: digestByOperation key: %v", path, err)
-				}
-				call, ok := kv.Value.(*goast.CallExpr)
-				if !ok {
-					t.Fatalf("%s: digestByOperation[%q] value is not a call expression: %#v", path, opName, kv.Value)
-				}
-				ident, ok := call.Args[0].(*goast.Ident)
-				if !ok || len(call.Args) != 1 {
-					t.Fatalf("%s: digestByOperation[%q] call does not take exactly one identifier argument: %#v", path, opName, call.Args)
-				}
-				operationToIdentifier[opName] = ident.Name
-			}
-		}
-		return true
-	})
 	if len(operationToIdentifier) == 0 {
-		t.Fatalf("%s: found zero digestByOperation entries -- extraction is broken, not the registry", path)
+		t.Fatalf("%s: found zero registration table rows -- extraction is broken, not the registry", dir)
 	}
 	return documentConstants, operationToIdentifier
 }
 
-func isStringIdent(e goast.Expr) bool {
-	ident, ok := e.(*goast.Ident)
-	return ok && ident.Name == "string"
+func isDocumentRegistrationTable(e goast.Expr) bool {
+	array, ok := e.(*goast.ArrayType)
+	if !ok || array.Len != nil {
+		return false
+	}
+	ident, ok := array.Elt.(*goast.Ident)
+	return ok && ident.Name == "documentRegistration"
 }
 
 // unquoteGoStringLiteral handles both backtick raw-string literals (every

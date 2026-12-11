@@ -17,6 +17,7 @@ package server
 import (
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"sort"
 
@@ -6807,99 +6808,12 @@ func digestHex(document string) string {
 // newQueryHandlerWithEdge builds the /query, proof, proof-write and registry handlers over the edge carrier the caller
 // built (buildQueryEdgeAuthenticatorFromEnv), so /buildinfo shares the same one.
 func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.Pool, schemaDigest string, getenv getenvFunc, edgeAuth *policy.Authenticator, edgeStore policy.Store, classSwitches ...routeswitch.Switch) (http.HandlerFunc, http.HandlerFunc, http.HandlerFunc, http.HandlerFunc, error) {
-	// digestByOperation is this route's registered-document inventory:
-	// operation name -> the sha256 digest of that operation's registered
-	// document text. CHAOS-4369 Wave 3 generalizes what Wave 1/2 hardcoded
-	// as two named locals (featureFlagsDigest, reviewEdgesDigest) into a
-	// map keyed by operation name, so a later wave adding a further
-	// operation extends this map rather than threading another positional
-	// parameter through newQueryHandler/operationForDocument.
-	// NOTE (CHAOS-4538): "investmentBreakdown"/"investmentFull" below are
-	// this route's OWN internal Mux/PostgresSwitch operation keys, chosen
-	// to disambiguate the TWO distinct registered documents that both
-	// invoke the SAME GraphQL root field (`analytics`) -- unlike every
-	// other row in this map, where the key already matches the GraphQL
-	// field name 1:1. operationForDocument resolves by DOCUMENT DIGEST,
-	// never by GraphQL operation/field name, so this key only has to be
-	// internally consistent across this map and digestByOperation's reverse
-	// index -- it is never compared against request text.
-	// "investmentBreakdownTeam"/"investmentBreakdownRepository" (CHAOS-12698)
-	// are two more keys over `analytics`: the investmentBreakdown body under
-	// acr's own operation names, one registry row per acr policy entry.
-	//
-	// This is cmd/registrydump's parse target -- see
-	// mountedRouteLogMessage's doc comment above for why this literal's
-	// exact shape (a single `digestByOperation := map[string]string{...}`
-	// assignment) must stay untouched.
-	digestByOperation := map[string]string{
-		"featureFlags":                      digestHex(registeredFeatureFlagsDocument),
-		"reviewEdges":                       digestHex(registeredReviewEdgesDocument),
-		"cognitiveLoad":                     digestHex(registeredCognitiveLoadDocument),
-		"complexityTimeseries":              digestHex(registeredComplexityTimeseriesDocument),
-		"hotspots":                          digestHex(registeredHotspotsDocument),
-		"operatingReview":                   digestHex(registeredOperatingReviewDocument),
-		"home":                              digestHex(registeredHomeDocument),
-		"releaseImpact":                     digestHex(registeredReleaseImpactDocument),
-		"workGraphEdges":                    digestHex(registeredWorkGraphEdgesDocument),
-		"workGraphFlow":                     digestHex(registeredWorkGraphFlowDocument),
-		"workUnitTeamAttributions":          digestHex(registeredWorkUnitTeamAttributionsDocument),
-		"workGraphArtifacts":                digestHex(registeredWorkGraphArtifactsDocument),
-		"flowMatrix":                        digestHex(registeredFlowMatrixDocument),
-		"investmentBreakdown":               digestHex(registeredInvestmentBreakdownDocument),
-		"investmentBreakdownTeam":           digestHex(registeredInvestmentBreakdownTeamDocument),
-		"investmentBreakdownRepository":     digestHex(registeredInvestmentBreakdownRepositoryDocument),
-		"teamWorkItemBreakdown":             digestHex(registeredTeamWorkItemBreakdownDocument),
-		"investmentEvidenceQuality":         digestHex(registeredInvestmentEvidenceQualityDocument),
-		"investmentFull":                    digestHex(registeredInvestmentFullDocument),
-		"capacityForecast":                  digestHex(registeredCapacityForecastDocument),
-		"capacityCompletionDistribution":    digestHex(registeredCapacityCompletionDistributionDocument),
-		"capacityForecasts":                 digestHex(registeredCapacityForecastsDocument),
-		"throughputForecast":                digestHex(registeredThroughputForecastDocument),
-		"featureFlagEvents":                 digestHex(registeredFeatureFlagEventsDocument),
-		"pr":                                digestHex(registeredPrDetailDocument),
-		"securityOverview":                  digestHex(registeredSecurityOverviewDocument),
-		"securityAlerts":                    digestHex(registeredSecurityAlertsDocument),
-		"connectorsDataHealth":              digestHex(registeredConnectorsDataHealthDocument),
-		"dataHealthIdentity":                digestHex(registeredDataHealthIdentityDocument),
-		"metricLineage":                     digestHex(registeredMetricLineageDocument),
-		"mappingCoverageHealth":             digestHex(registeredMappingCoverageHealthDocument),
-		"catalogValues":                     digestHex(registeredCatalogValuesDocument),
-		"acrRepositoryScopes":               digestHex(registeredAcrRepositoryScopesDocument),
-		"busFactor":                         digestHex(registeredBusFactorDocument),
-		"testOpsPipeline":                   digestHex(registeredTestOpsPipelineDocument),
-		"testOpsCoverage":                   digestHex(registeredTestOpsCoverageDocument),
-		"featureFlagTimeseries":             digestHex(registeredFeatureFlagTimeseriesDocument),
-		"savedReports":                      digestHex(registeredSavedReportsDocument),
-		"savedReport":                       digestHex(registeredSavedReportDocument),
-		"reportRuns":                        digestHex(registeredReportRunsDocument),
-		"createSavedReport":                 digestHex(registeredCreateSavedReportDocument),
-		"updateSavedReport":                 digestHex(registeredUpdateSavedReportDocument),
-		"deleteSavedReport":                 digestHex(registeredDeleteSavedReportDocument),
-		"cloneSavedReport":                  digestHex(registeredCloneSavedReportDocument),
-		"triggerReport":                     digestHex(registeredTriggerReportDocument),
-		"productTelemetryDashboard":         digestHex(registeredProductTelemetryDashboardDocument),
-		"productTelemetryPlatformDashboard": digestHex(registeredProductTelemetryPlatformDashboardDocument),
-		"experiments":                       digestHex(registeredExperimentsDocument),
-		"aiImpactSummary":                   digestHex(registeredAiImpactSummaryDocument),
-		"aiComparison":                      digestHex(registeredAiComparisonDocument),
-		"aiReviewLoad":                      digestHex(registeredAiReviewLoadDocument),
-		"compoundingRisk":                   digestHex(registeredCompoundingRiskDocument),
-		"aiOpportunities":                   digestHex(registeredAiOpportunitiesDocument),
-		"improveOpportunities":              digestHex(registeredImproveOpportunitiesDocument),
-		"aiGovernanceSummary":               digestHex(registeredAiGovernanceSummaryDocument),
-		"aiWorkflowDrilldown":               digestHex(registeredAiWorkflowDrilldownDocument),
-		"aiRiskBreakdown":                   digestHex(registeredAiRiskBreakdownDocument),
-		"aiAttributedPrs":                   digestHex(registeredAiAttributedPrsDocument),
-		"aiAttributionOverview":             digestHex(registeredAiAttributionOverviewDocument),
-		"testopsRisk":                       digestHex(registeredTestopsRiskDocument),
-		"testopsJobFailures":                digestHex(registeredTestopsJobFailuresDocument),
-		"testopsTestWindow":                 digestHex(registeredTestopsTestWindowDocument),
-		"coverageBaselines":                 digestHex(registeredCoverageBaselinesDocument),
-		"coverageScopeBaseline":             digestHex(registeredCoverageScopeBaselineDocument),
-		"sourceHealth":                      digestHex(registeredSourceHealthDocument),
-		"workItemTeamAttributions":          digestHex(registeredWorkItemTeamAttributionsDocument),
-		"recommendations":                   digestHex(registeredRecommendationsDocument),
+	// digestByOperation is this route's registered-document inventory: operation -> the digest of its current
+	// registered text, built once from the registration tables (query_documents.go). Each call gets its own copy.
+	if documentRegistryErr != nil {
+		return nil, nil, nil, nil, fmt.Errorf("query-api: registered documents: %w", documentRegistryErr)
 	}
+	digestByOperation := maps.Clone(registeredDigestByOperation)
 	// CHAOS-4710 deliverable 3: log the mounted set HERE, where
 	// digestByOperation actually lives, rather than handing main.go a
 	// hand-typed guess of what this function registers -- see
@@ -6978,41 +6892,118 @@ func newQueryHandlerWithEdge(chClient featureflags.QueryClient, pgPool *pgxpool.
 		registryHandler, nil
 }
 
-// legacyDigestsByOperation lists, per operation, the digests of the registered texts it accepted BEFORE its
-// current one (CHAOS-8000 dual accept). A request carrying a legacy text resolves to the same operation as one
-// carrying the current text, so a web build still on the old text keeps working while the new text rolls out;
-// the operation keeps ONE current document in digestByOperation. Each legacy text is a
-// `registered<Operation>V<n>Document` const (a literal, so cmd/registrydump can read it) named once here and never in
-// digestByOperation. The literal below is cmd/registrydump's second parse target: keep its exact shape
-// (`"<operation>": {digestHex(<constIdent>), ...}`). Empty = every operation accepts one text.
-var legacyDigestsByOperation = map[string][]string{
-	"testOpsPipeline":       {digestHex(registeredTestOpsPipelineV1Document), digestHex(registeredTestOpsPipelineV2Document), digestHex(registeredTestOpsPipelineV3Document)},
-	"testOpsCoverage":       {digestHex(registeredTestOpsCoverageV1Document), digestHex(registeredTestOpsCoverageV2Document)},
-	"testopsJobFailures":    {digestHex(registeredTestopsJobFailuresV1Document)},
-	"testopsTestWindow":     {digestHex(registeredTestopsTestWindowV1Document), digestHex(registeredTestopsTestWindowV2Document)},
-	"testopsRisk":           {digestHex(registeredTestopsRiskV1Document), digestHex(registeredTestopsRiskV2Document), digestHex(registeredTestopsRiskV3Document), digestHex(registeredTestopsRiskV4Document), digestHex(registeredTestopsRiskV5Document)},
-	"dataHealthIdentity":    {digestHex(registeredDataHealthIdentityV1Document), digestHex(registeredDataHealthIdentityV2Document)},
-	"connectorsDataHealth":  {digestHex(registeredConnectorsDataHealthV1Document)},
-	"metricLineage":         {digestHex(registeredMetricLineageV1Document)},
-	"mappingCoverageHealth": {digestHex(registeredMappingCoverageHealthV1Document)},
-	"aiGovernanceSummary":   {digestHex(registeredAiGovernanceSummaryV1Document)},
-	"aiAttributionOverview": {digestHex(registeredAiAttributionOverviewV1Document)},
-	"aiReviewLoad":          {digestHex(registeredAiReviewLoadV1Document)},
-	"aiOpportunities":       {digestHex(registeredAiOpportunitiesV1Document)},
-	"aiWorkflowDrilldown":   {digestHex(registeredAiWorkflowDrilldownV1Document)},
-	"capacityForecast":      {digestHex(registeredCapacityForecastV2Document), digestHex(registeredCapacityForecastV3Document)},
-	"capacityForecasts":     {digestHex(registeredCapacityForecastsV1Document)},
-	"cognitiveLoad":         {digestHex(registeredCognitiveLoadV1Document)},
-	"compoundingRisk":       {digestHex(registeredCompoundingRiskV1Document), digestHex(registeredCompoundingRiskV2Document)},
-	"coverageScopeBaseline": {digestHex(registeredCoverageScopeBaselineV1Document)},
-	"hotspots":              {digestHex(registeredHotspotsV1Document)},
-	"home":                  {digestHex(registeredHomeV1Document), digestHex(registeredHomeV2Document), digestHex(registeredHomeV3Document), digestHex(registeredHomeV4Document), digestHex(registeredHomeV5Document), digestHex(registeredHomeV6Document), digestHex(registeredHomeV7Document), digestHex(registeredHomeV8Document), digestHex(registeredHomeV9Document), digestHex(registeredHomeV10Document), digestHex(registeredHomeV11Document), digestHex(registeredHomeV12Document), digestHex(registeredHomeV13Document)},
-	"improveOpportunities":  {digestHex(registeredImproveOpportunitiesV1Document), digestHex(registeredImproveOpportunitiesV2Document)},
-	"operatingReview":       {digestHex(registeredOperatingReviewV1Document), digestHex(registeredOperatingReviewV2Document), digestHex(registeredOperatingReviewV3Document), digestHex(registeredOperatingReviewV4Document), digestHex(registeredOperatingReviewV5Document), digestHex(registeredOperatingReviewV6Document)},
-	"reviewEdges":           {digestHex(registeredReviewEdgesV1Document)},
-	"investmentFull":        {digestHex(registeredInvestmentFullV1Document)},
-	"investmentBreakdown":   {digestHex(registeredInvestmentBreakdownV1Document)},
-	"throughputForecast":    {digestHex(registeredThroughputForecastV1Document), digestHex(registeredThroughputForecastV2Document), digestHex(registeredThroughputForecastV3Document), digestHex(registeredThroughputForecastV4Document)},
+// The registration tables: one row per served operation, read by buildDocumentRegistry and by cmd/registrydump.
+// Each Legacy list keeps the order of the texts it accepted before (CHAOS-8000 dual accept). A row is keyed and on
+// one line; a table is never written after its declaration.
+
+var featureFlagDocumentRegistrations = []documentRegistration{
+	{Operation: "featureFlags", Current: registeredFeatureFlagsDocument},
+	{Operation: "featureFlagEvents", Current: registeredFeatureFlagEventsDocument},
+	{Operation: "featureFlagTimeseries", Current: registeredFeatureFlagTimeseriesDocument},
+}
+
+var codeHealthDocumentRegistrations = []documentRegistration{
+	{Operation: "reviewEdges", Current: registeredReviewEdgesDocument, Legacy: []string{registeredReviewEdgesV1Document}},
+	{Operation: "cognitiveLoad", Current: registeredCognitiveLoadDocument, Legacy: []string{registeredCognitiveLoadV1Document}},
+	{Operation: "complexityTimeseries", Current: registeredComplexityTimeseriesDocument},
+	{Operation: "hotspots", Current: registeredHotspotsDocument, Legacy: []string{registeredHotspotsV1Document}},
+	{Operation: "busFactor", Current: registeredBusFactorDocument},
+	{Operation: "compoundingRisk", Current: registeredCompoundingRiskDocument, Legacy: []string{registeredCompoundingRiskV1Document, registeredCompoundingRiskV2Document}},
+}
+
+var operatingReviewDocumentRegistrations = []documentRegistration{
+	{Operation: "operatingReview", Current: registeredOperatingReviewDocument, Legacy: []string{registeredOperatingReviewV1Document, registeredOperatingReviewV2Document, registeredOperatingReviewV3Document, registeredOperatingReviewV4Document, registeredOperatingReviewV5Document, registeredOperatingReviewV6Document}},
+}
+
+var homeDocumentRegistrations = []documentRegistration{
+	{Operation: "home", Current: registeredHomeDocument, Legacy: []string{registeredHomeV1Document, registeredHomeV2Document, registeredHomeV3Document, registeredHomeV4Document, registeredHomeV5Document, registeredHomeV6Document, registeredHomeV7Document, registeredHomeV8Document, registeredHomeV9Document, registeredHomeV10Document, registeredHomeV11Document, registeredHomeV12Document, registeredHomeV13Document}},
+}
+
+var workGraphDocumentRegistrations = []documentRegistration{
+	{Operation: "workGraphEdges", Current: registeredWorkGraphEdgesDocument},
+	{Operation: "releaseImpact", Current: registeredReleaseImpactDocument},
+	{Operation: "workUnitTeamAttributions", Current: registeredWorkUnitTeamAttributionsDocument},
+	{Operation: "workGraphFlow", Current: registeredWorkGraphFlowDocument},
+	{Operation: "workGraphArtifacts", Current: registeredWorkGraphArtifactsDocument},
+	{Operation: "workItemTeamAttributions", Current: registeredWorkItemTeamAttributionsDocument},
+	{Operation: "pr", Current: registeredPrDetailDocument},
+}
+
+// "investmentBreakdown" and "investmentFull" (CHAOS-4538) are this route's own operation keys for two documents that
+// both select the GraphQL root field analytics; "investmentBreakdownTeam" and "investmentBreakdownRepository"
+// (CHAOS-12698) are two more, the investmentBreakdown body under acr's operation names. operationForDocument
+// resolves by document digest, never by GraphQL operation or field name.
+var investmentDocumentRegistrations = []documentRegistration{
+	{Operation: "flowMatrix", Current: registeredFlowMatrixDocument},
+	{Operation: "investmentBreakdown", Current: registeredInvestmentBreakdownDocument, Legacy: []string{registeredInvestmentBreakdownV1Document}},
+	{Operation: "investmentBreakdownTeam", Current: registeredInvestmentBreakdownTeamDocument},
+	{Operation: "investmentBreakdownRepository", Current: registeredInvestmentBreakdownRepositoryDocument},
+	{Operation: "teamWorkItemBreakdown", Current: registeredTeamWorkItemBreakdownDocument},
+	{Operation: "investmentEvidenceQuality", Current: registeredInvestmentEvidenceQualityDocument},
+	{Operation: "investmentFull", Current: registeredInvestmentFullDocument, Legacy: []string{registeredInvestmentFullV1Document}},
+}
+
+var forecastDocumentRegistrations = []documentRegistration{
+	{Operation: "capacityForecast", Current: registeredCapacityForecastDocument, Legacy: []string{registeredCapacityForecastV2Document, registeredCapacityForecastV3Document}},
+	{Operation: "capacityCompletionDistribution", Current: registeredCapacityCompletionDistributionDocument},
+	{Operation: "capacityForecasts", Current: registeredCapacityForecastsDocument, Legacy: []string{registeredCapacityForecastsV1Document}},
+	{Operation: "throughputForecast", Current: registeredThroughputForecastDocument, Legacy: []string{registeredThroughputForecastV1Document, registeredThroughputForecastV2Document, registeredThroughputForecastV3Document, registeredThroughputForecastV4Document}},
+}
+
+var testOpsDocumentRegistrations = []documentRegistration{
+	{Operation: "testOpsPipeline", Current: registeredTestOpsPipelineDocument, Legacy: []string{registeredTestOpsPipelineV1Document, registeredTestOpsPipelineV2Document, registeredTestOpsPipelineV3Document}},
+	{Operation: "testOpsCoverage", Current: registeredTestOpsCoverageDocument, Legacy: []string{registeredTestOpsCoverageV1Document, registeredTestOpsCoverageV2Document}},
+	{Operation: "testopsJobFailures", Current: registeredTestopsJobFailuresDocument, Legacy: []string{registeredTestopsJobFailuresV1Document}},
+	{Operation: "testopsTestWindow", Current: registeredTestopsTestWindowDocument, Legacy: []string{registeredTestopsTestWindowV1Document, registeredTestopsTestWindowV2Document}},
+	{Operation: "testopsRisk", Current: registeredTestopsRiskDocument, Legacy: []string{registeredTestopsRiskV1Document, registeredTestopsRiskV2Document, registeredTestopsRiskV3Document, registeredTestopsRiskV4Document, registeredTestopsRiskV5Document}},
+	{Operation: "coverageBaselines", Current: registeredCoverageBaselinesDocument},
+	{Operation: "coverageScopeBaseline", Current: registeredCoverageScopeBaselineDocument, Legacy: []string{registeredCoverageScopeBaselineV1Document}},
+}
+
+var aiDocumentRegistrations = []documentRegistration{
+	{Operation: "aiImpactSummary", Current: registeredAiImpactSummaryDocument},
+	{Operation: "aiComparison", Current: registeredAiComparisonDocument},
+	{Operation: "aiReviewLoad", Current: registeredAiReviewLoadDocument, Legacy: []string{registeredAiReviewLoadV1Document}},
+	{Operation: "aiOpportunities", Current: registeredAiOpportunitiesDocument, Legacy: []string{registeredAiOpportunitiesV1Document}},
+	{Operation: "improveOpportunities", Current: registeredImproveOpportunitiesDocument, Legacy: []string{registeredImproveOpportunitiesV1Document, registeredImproveOpportunitiesV2Document}},
+	{Operation: "aiGovernanceSummary", Current: registeredAiGovernanceSummaryDocument, Legacy: []string{registeredAiGovernanceSummaryV1Document}},
+	{Operation: "aiWorkflowDrilldown", Current: registeredAiWorkflowDrilldownDocument, Legacy: []string{registeredAiWorkflowDrilldownV1Document}},
+	{Operation: "aiRiskBreakdown", Current: registeredAiRiskBreakdownDocument},
+	{Operation: "aiAttributedPrs", Current: registeredAiAttributedPrsDocument},
+	{Operation: "aiAttributionOverview", Current: registeredAiAttributionOverviewDocument, Legacy: []string{registeredAiAttributionOverviewV1Document}},
+	{Operation: "experiments", Current: registeredExperimentsDocument},
+	{Operation: "recommendations", Current: registeredRecommendationsDocument},
+}
+
+var reportDocumentRegistrations = []documentRegistration{
+	{Operation: "savedReports", Current: registeredSavedReportsDocument},
+	{Operation: "savedReport", Current: registeredSavedReportDocument},
+	{Operation: "reportRuns", Current: registeredReportRunsDocument},
+	{Operation: "createSavedReport", Current: registeredCreateSavedReportDocument},
+	{Operation: "updateSavedReport", Current: registeredUpdateSavedReportDocument},
+	{Operation: "deleteSavedReport", Current: registeredDeleteSavedReportDocument},
+	{Operation: "cloneSavedReport", Current: registeredCloneSavedReportDocument},
+	{Operation: "triggerReport", Current: registeredTriggerReportDocument},
+}
+
+var securityDocumentRegistrations = []documentRegistration{
+	{Operation: "securityOverview", Current: registeredSecurityOverviewDocument},
+	{Operation: "securityAlerts", Current: registeredSecurityAlertsDocument},
+}
+
+var dataHealthDocumentRegistrations = []documentRegistration{
+	{Operation: "sourceHealth", Current: registeredSourceHealthDocument},
+	{Operation: "catalogValues", Current: registeredCatalogValuesDocument},
+	{Operation: "acrRepositoryScopes", Current: registeredAcrRepositoryScopesDocument},
+	{Operation: "connectorsDataHealth", Current: registeredConnectorsDataHealthDocument, Legacy: []string{registeredConnectorsDataHealthV1Document}},
+	{Operation: "dataHealthIdentity", Current: registeredDataHealthIdentityDocument, Legacy: []string{registeredDataHealthIdentityV1Document, registeredDataHealthIdentityV2Document}},
+	{Operation: "metricLineage", Current: registeredMetricLineageDocument, Legacy: []string{registeredMetricLineageV1Document}},
+	{Operation: "mappingCoverageHealth", Current: registeredMappingCoverageHealthDocument, Legacy: []string{registeredMappingCoverageHealthV1Document}},
+}
+
+var productTelemetryDocumentRegistrations = []documentRegistration{
+	{Operation: "productTelemetryDashboard", Current: registeredProductTelemetryDashboardDocument},
+	{Operation: "productTelemetryPlatformDashboard", Current: registeredProductTelemetryPlatformDashboardDocument},
 }
 
 // buildOperationByDigest is the reverse index digest -> operation over every accepted text: each operation's

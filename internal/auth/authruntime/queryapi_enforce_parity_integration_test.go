@@ -1012,44 +1012,71 @@ func qpSelectionRoots(doc *gqlast.QueryDocument, set gqlast.SelectionSet, prefix
 	return keys
 }
 
-// qpRegisteredDocuments maps each operation of query-api's digestByOperation to its registered document text.
+// qpRegisteredDocuments maps each operation of query-api's registration tables to its current registered document
+// text, read from every non-test file of the server package.
 func qpRegisteredDocuments(t *testing.T) map[string]string {
 	t.Helper()
-	path := filepath.Join(qpRepoRoot(t), "internal", "queryapi", "server", "query_route.go")
-	file, err := parser.ParseFile(gotoken.NewFileSet(), path, nil, 0)
+	dir := filepath.Join(qpRepoRoot(t), "internal", "queryapi", "server")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	texts, constOf := map[string]string{}, map[string]string{}
-	goast.Inspect(file, func(node goast.Node) bool {
-		switch n := node.(type) {
-		case *goast.ValueSpec:
-			for i, ident := range n.Names {
-				if lit, ok := qpValueAt(n.Values, i).(*goast.BasicLit); ok && strings.HasPrefix(ident.Name, "registered") {
-					if text, err := strconv.Unquote(lit.Value); err == nil {
-						texts[ident.Name] = text
-					}
-				}
-			}
-		case *goast.AssignStmt:
-			if ident, ok := n.Lhs[0].(*goast.Ident); ok && ident.Name == "digestByOperation" && len(n.Rhs) == 1 {
-				literal, _ := n.Rhs[0].(*goast.CompositeLit)
-				for _, element := range qpElements(literal) {
-					pair, _ := element.(*goast.KeyValueExpr)
-					key, _ := pair.Key.(*goast.BasicLit)
-					call, _ := pair.Value.(*goast.CallExpr)
-					if key == nil || call == nil || len(call.Args) != 1 {
-						continue
-					}
-					if arg, ok := call.Args[0].(*goast.Ident); ok {
-						name, _ := strconv.Unquote(key.Value)
-						constOf[name] = arg.Name
-					}
-				}
-			}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
 		}
-		return true
-	})
+		file, err := parser.ParseFile(gotoken.NewFileSet(), filepath.Join(dir, entry.Name()), nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		goast.Inspect(file, func(node goast.Node) bool {
+			switch n := node.(type) {
+			case *goast.ValueSpec:
+				for i, ident := range n.Names {
+					if lit, ok := qpValueAt(n.Values, i).(*goast.BasicLit); ok && strings.HasPrefix(ident.Name, "registered") {
+						if text, err := strconv.Unquote(lit.Value); err == nil {
+							texts[ident.Name] = text
+						}
+					}
+				}
+			case *goast.CompositeLit:
+				array, _ := n.Type.(*goast.ArrayType)
+				if array == nil {
+					return true
+				}
+				if elt, ok := array.Elt.(*goast.Ident); !ok || elt.Name != "documentRegistration" {
+					return true
+				}
+				for _, element := range qpElements(n) {
+					row, _ := element.(*goast.CompositeLit)
+					name, constant := "", ""
+					for _, field := range qpElements(row) {
+						pair, _ := field.(*goast.KeyValueExpr)
+						if pair == nil {
+							continue
+						}
+						key, _ := pair.Key.(*goast.Ident)
+						switch {
+						case key == nil:
+						case key.Name == "Operation":
+							if lit, ok := pair.Value.(*goast.BasicLit); ok {
+								name, _ = strconv.Unquote(lit.Value)
+							}
+						case key.Name == "Current":
+							if arg, ok := pair.Value.(*goast.Ident); ok {
+								constant = arg.Name
+							}
+						}
+					}
+					if name != "" && constant != "" {
+						constOf[name] = constant
+					}
+				}
+			}
+			return true
+		})
+	}
 	out := map[string]string{}
 	for operation, constant := range constOf {
 		text, ok := texts[constant]
@@ -1059,7 +1086,7 @@ func qpRegisteredDocuments(t *testing.T) map[string]string {
 		out[operation] = text
 	}
 	if len(out) < 50 {
-		t.Fatalf("read %d registered documents from %s, want at least 50", len(out), path)
+		t.Fatalf("read %d registered documents from %s, want at least 50", len(out), dir)
 	}
 	return out
 }

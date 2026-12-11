@@ -28,7 +28,7 @@ func ackJobs(t *testing.T, docs []map[string]any) map[string][]string {
 }
 
 // The grants pass has no deferral: with the acknowledgement set, both auth-migrate Jobs pass it as their one flag at
-// every phase and users stage, and a values file that still sets the retired narrowAfterFlipBack changes nothing.
+// every phase, and a values file that still sets the retired narrowAfterFlipBack changes nothing.
 func TestNoAuthJobDefersTheGrantNarrowing(t *testing.T) {
 	t.Parallel()
 
@@ -39,8 +39,6 @@ func TestNoAuthJobDefersTheGrantNarrowing(t *testing.T) {
 	}
 	for name, docs := range map[string][]map[string]any{
 		"phase 3": renderPhase(t, 3, "--set", "authService.migrate.acknowledgeGrantNarrowing="+ackDigest),
-		"phase 4 stage goApi": renderPhase(t, 4, "--set", "authService.usersOwnedStage=goApi",
-			"--set", "authService.migrate.acknowledgeGrantNarrowing="+ackDigest),
 		"phase 4 stage owned": renderPhase(t, 4, "--set", "authService.usersOwnedStage=owned",
 			"--set", "authService.migrate.acknowledgeGrantNarrowing="+ackDigest),
 		"phase 4 stage owned, narrowAfterFlipBack set": renderPhase(t, 4, "--set", "authService.usersOwnedStage=owned",

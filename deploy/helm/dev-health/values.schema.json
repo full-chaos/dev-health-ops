@@ -196,9 +196,9 @@
           "enum": ["", "authService", "goApi"]
         },
         "usersOwnedStage": {
-          "description": "CHAOS-11606: the roll order of phase 4, goApi then owned. Required at phase 4, refused elsewhere (the templates check both).",
+          "description": "CHAOS-13360: retired no-op. Phase 4 alone is users owned; owned or empty at every phase, any other value is refused.",
           "type": "string",
-          "enum": ["", "goApi", "owned"]
+          "enum": ["", "owned"]
         },
         "sso": {
           "description": "OIDC and SAML sign-in through auth-service. A switch on needs phase >= 2, secretName and every key name its protocol reads.",
@@ -238,7 +238,7 @@
           "type": "string"
         },
         "ssoJit": {
-          "description": "Render AUTH_SSO_JIT=true on auth-service. true needs authService.phase 4 with usersOwnedStage=owned.",
+          "description": "Render AUTH_SSO_JIT=true on auth-service. true needs authService.phase 4.",
           "type": "boolean"
         },
         "ssoProvidersOwned": {

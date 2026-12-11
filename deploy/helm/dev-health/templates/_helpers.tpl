@@ -779,10 +779,9 @@ public.memberships stay the authority), refuses AUTH_ORGS_OWNED in every extraEn
 {{- if not $routes }}{{- fail "goApi.authProxy.orgProvisioning needs authService.extraEnv AUTH_MEMBERSHIP_ROUTES=true (the exact name; the last entry with that name must be the string \"true\", not a YAML boolean): go-api calls auth-service's provisioning routes, which auth-service mounts only with that setting" }}{{- end }}
 {{- end -}}
 {{- if ge (int $p) 5 }}{{- fail (printf "authService.phase %d: phase 5 (orgs owned) is cancelled (D6651): public.organizations and public.memberships stay the authority, so phase 4 is the highest phase; set authService.phase to 4 or lower" (int $p)) }}{{- end -}}
+{{- /* CHAOS-13360: phase 4 alone is users owned; the key is a retired no-op, owned or empty. */ -}}
 {{- $stage := toString (default "" $v.authService.usersOwnedStage) -}}
-{{- if not (has $stage (list "" "goApi" "owned")) }}{{- fail (printf "authService.usersOwnedStage must be goApi or owned, got %q" $stage) }}{{- end -}}
-{{- if and (eq (int $p) 4) (eq $stage "") }}{{- fail "authService.phase 4 needs authService.usersOwnedStage: goApi first (go-api forwards the credential routes, auth-service does not own users yet), then owned after the barrier (docs/operate/runbooks/auth-users-owned-flip-and-rollback.md)" }}{{- end -}}
-{{- if and (ne (int $p) 4) (ne $stage "") }}{{- fail (printf "authService.usersOwnedStage is set but authService.phase is %d: the stage exists only at phase 4" (int $p)) }}{{- end -}}
+{{- if not (has $stage (list "" "owned")) }}{{- fail (printf "authService.usersOwnedStage is retired and owned is the only state: set it to owned or remove the key, got %q" $stage) }}{{- end -}}
 {{- $loginStage := toString (default "" $v.authService.loginStage) -}}
 {{- if not (has $loginStage (list "" "authService" "goApi")) }}{{- fail (printf "authService.loginStage must be authService or goApi, got %q" $loginStage) }}{{- end -}}
 {{- if and (eq (int $p) 3) (eq $loginStage "") }}{{- fail "authService.phase 3 needs authService.loginStage: authService first (auth-service mounts the login route and the social clients, go-api still logs in locally), then goApi (go-api forwards login and social once every auth-service pod serves them); a rollback runs the other way, goApi to authService, then phase 2 with no stage (docs/contribute/architecture/auth-control-plane-deployment.md)" }}{{- end -}}
@@ -873,8 +872,8 @@ and the other enable flags say. templates/auth-service.yaml includes it once, ou
 {{- if eq (include "dev-health.authOn" (dict "flag" "localLogin" "context" .)) "true" }}
 {{- if not (include "dev-health.validSecretKey" .Values.authService.sessionKeys.loginLockout.secretKey) }}{{- fail "authService.phase >= 3 (login) needs authService.sessionKeys.loginLockout.secretKey to be a Secret key: letters, digits, '-', '_', '.'" }}{{- end }}
 {{- end }}
-{{- if and .Values.goApi.enabled (lt (int (include "dev-health.authPhase" .)) 4) }}{{- fail "goApi.enabled=true needs authService.phase 4 with authService.usersOwnedStage owned: go-api always runs users-owned and does not start without AUTH_PROXY_SESSIONS, AUTH_PROXY_LOCAL_LOGIN and AUTH_PROXY_CREDENTIALS (docs/operate/runbooks/auth-users-owned-flip-and-rollback.md)" }}{{- end }}
-{{- if and (ge (int (include "dev-health.authPhase" .)) 4) (not .Values.goApi.enabled) }}{{- fail (printf "authService.usersOwnedStage=%s needs go-api (goApi.enabled=true): go-api forwards the credential routes and refuses local user writes, and an owned auth-service must never run without it" .Values.authService.usersOwnedStage) }}{{- end }}
+{{- if and .Values.goApi.enabled (lt (int (include "dev-health.authPhase" .)) 4) }}{{- fail "goApi.enabled=true needs authService.phase 4: go-api always runs users-owned and does not start without AUTH_PROXY_SESSIONS, AUTH_PROXY_LOCAL_LOGIN and AUTH_PROXY_CREDENTIALS (docs/operate/runbooks/auth-users-owned-flip-and-rollback.md)" }}{{- end }}
+{{- if and (ge (int (include "dev-health.authPhase" .)) 4) (not .Values.goApi.enabled) }}{{- fail "authService.phase 4 needs go-api (goApi.enabled=true): go-api forwards the credential routes and refuses local user writes, and an owned auth-service must never run without it" }}{{- end }}
 {{- $_ := include "dev-health.authEdDSAIssuer" . }}
 {{- $_ := include "dev-health.authSSOOn" (dict "flag" "oidc" "context" .) }}
 {{- $_ := include "dev-health.authSSOOn" (dict "flag" "saml" "context" .) }}
@@ -889,16 +888,15 @@ usersOwned 4. credentials moves with go-api's users switch: go-api refuses AUTH_
 go to auth-service. auth-service mounts them from phase 2 (a 503 stub until users are owned).
 Phase 3 has two stages (authService.loginStage, CHAOS-12532): localLogin and social (auth-service: the lockout key and the social client env)
 are on at both; goApiLocalLogin and goApiSocial (go-api's AUTH_PROXY_LOCAL_LOGIN and AUTH_PROXY_SOCIAL) are off at stage authService, so go-api
-forwards login only after every auth-service pod serves it. Phase 3 needs the stage (like usersOwnedStage at phase 4) and it exists only at phase 3.
-Phase 4 has two stages (authService.usersOwnedStage): goApiUsersOwned (go-api's AUTH_USERS_OWNED) is on at both; usersOwned (auth-service,
-the auth Jobs, the grants) is on only at stage owned, so go-api rolls first and auth-service owns users after (CHAOS-11606).
+forwards login only after every auth-service pod serves it. Phase 3 needs the stage and it exists only at phase 3.
+Phase 4 alone is users owned (CHAOS-13360): goApiUsersOwned (go-api's AUTH_USERS_OWNED) and usersOwned (auth-service, the auth Jobs, the grants) are both on at phase 4.
 */}}
 {{- define "dev-health.authOn" -}}
 {{- $ladder := dict "service" 1 "sessions" 2 "localLogin" 3 "social" 3 "goApiLocalLogin" 3 "goApiSocial" 3 "credentials" 4 "goApiUsersOwned" 4 "usersOwned" 4 -}}
 {{- if not (hasKey $ladder .flag) }}{{- fail (printf "dev-health.authOn: %s is not a ladder flag" .flag) }}{{- end -}}
 {{- $phase := int (include "dev-health.authPhase" .context) -}}
 {{- if ge $phase (int (get $ladder .flag)) -}}
-{{- if and (or (ne .flag "usersOwned") (eq (toString .context.Values.authService.usersOwnedStage) "owned")) (or (not (has .flag (list "goApiLocalLogin" "goApiSocial"))) (ne (toString .context.Values.authService.loginStage) "authService")) -}}true{{- end -}}
+{{- if and (or (not (has .flag (list "goApiLocalLogin" "goApiSocial"))) (ne (toString .context.Values.authService.loginStage) "authService")) -}}true{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -911,7 +909,7 @@ moves from public.users.is_superuser to auth.platform_role_assignments only afte
 {{- $v := .Values.authService.platformRolesOwned -}}
 {{- if not (kindIs "bool" $v) }}{{- fail "authService.platformRolesOwned must be true or false" }}{{- end -}}
 {{- if $v -}}
-{{- if ne (include "dev-health.authOn" (dict "flag" "usersOwned" "context" .)) "true" }}{{- fail "authService.platformRolesOwned needs users owned: authService.phase 4 with authService.usersOwnedStage=owned (docs/operate/runbooks/auth-platform-roles-flip-and-rollback.md)" }}{{- end -}}
+{{- if ne (include "dev-health.authOn" (dict "flag" "usersOwned" "context" .)) "true" }}{{- fail "authService.platformRolesOwned needs users owned: authService.phase 4 (docs/operate/runbooks/auth-platform-roles-flip-and-rollback.md)" }}{{- end -}}
 true
 {{- end -}}
 {{- end -}}
@@ -995,13 +993,13 @@ true
 {{/*
 "true" when authService.ssoJit is on, else "". The one read of the switch. true is refused unless users are owned
 (authOn usersOwned): go-api refuses its own sign-in join and account create while AUTH_USERS_OWNED is on (internal/api/sso/provision.go),
-and go-api has that switch from stage goApi, before auth-service owns users, so auth-service is then the only writer.
+and go-api has that switch at phase 4, so auth-service is then the only writer.
 */}}
 {{- define "dev-health.ssoJit" -}}
 {{- $v := .Values.authService.ssoJit -}}
 {{- if not (kindIs "bool" $v) }}{{- fail "authService.ssoJit must be true or false" }}{{- end -}}
 {{- if $v -}}
-{{- if ne (include "dev-health.authOn" (dict "flag" "usersOwned" "context" .)) "true" }}{{- fail "authService.ssoJit=true needs users owned: authService.phase 4 with authService.usersOwnedStage=owned (below it go-api's own sign-in join still writes, and two writers would race)" }}{{- end -}}
+{{- if ne (include "dev-health.authOn" (dict "flag" "usersOwned" "context" .)) "true" }}{{- fail "authService.ssoJit=true needs users owned: authService.phase 4 (below it go-api's own sign-in join still writes, and two writers would race)" }}{{- end -}}
 true
 {{- end -}}
 {{- end -}}

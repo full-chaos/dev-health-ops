@@ -68,7 +68,7 @@ Worked example, 2 CPU cores per pod and 60 logins per minute at peak: `safe(logi
 
 ## Chart values
 
-The chart keeps auth-service off by default (`authService.phase: 0`). go-api renders only at phase 4 (`authService.usersOwnedStage: owned`), so every release with go-api runs auth-service. When it is on (phase 1 or more), the defaults follow the rules above:
+The chart keeps auth-service off by default (`authService.phase: 0`). go-api renders only at phase 4, so every release with go-api runs auth-service. When it is on (phase 1 or more), the defaults follow the rules above:
 
 | Value | Default | Why |
 |---|---|---|

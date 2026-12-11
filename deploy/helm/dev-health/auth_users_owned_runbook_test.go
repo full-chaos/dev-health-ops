@@ -22,50 +22,51 @@ func TestPhase3WithoutTheAcknowledgementRendersNoDefer(t *testing.T) {
 	}
 }
 
-func runbookStep(t *testing.T, prefix string) string {
-	t.Helper()
-	raw, err := os.ReadFile("../../../docs/operate/runbooks/auth-users-owned-flip-and-rollback.md")
+const usersOwnedRunbook = "../../../docs/operate/runbooks/auth-users-owned-flip-and-rollback.md"
+
+// CHAOS-13360: phase 4 alone is users owned. The runbook calls the stage key a retired no-op, names the roll windows of
+// the credential routes, and has no flip back to not-owned: rollback is an image revert of the same roll.
+func TestUsersOwnedRunbookHasNoStageAndNoFlipBack(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(usersOwnedRunbook)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.Contains(line, prefix) {
-			return line
+	text := string(raw)
+	for _, path := range []string{"/api/v1/auth/verify", "/api/v1/auth/resend-verification", "/api/v1/auth/forgot-password",
+		"/api/v1/auth/reset-password", "/api/v1/auth/change-password", "/api/v1/auth/register"} {
+		if !strings.Contains(text, "`"+path+"`") {
+			t.Errorf("the runbook does not name the credential route %s", path)
 		}
 	}
-	t.Fatalf("the runbook has no step %q", prefix)
-	return ""
-}
-
-// The rollback steps D1, D2 and D3 are named in one form, and D2 and D3 say what the acknowledgement does.
-func TestRollbackRunbookStepsD1D2D3(t *testing.T) {
-	t.Parallel()
-
-	for step, wants := range map[string][]string{
-		"**D1.**": {"usersOwnedStage: goApi", "acknowledgeGrantNarrowing"},
-		"**D2.**": {"authService.phase: 3", "keep the acknowledgement", "-defer-narrowing", "refused"},
-		"**D3.**": {"authService.phase: 3", "narrowAfterFlipBack: true", "acknowledgeGrantNarrowing"},
+	for _, want := range []string{
+		"retired no-op",
+		"up to 60 seconds",
+		"low-traffic window",
+		"status notice",
+		"There is no flip back to not-owned",
+		"revert the go-api, auth-service and `auth-migrate` images together",
+		"fails closed",
+		"not in a pod spec",
 	} {
-		line := runbookStep(t, step)
-		for _, want := range wants {
-			if !strings.Contains(line, want) {
-				t.Errorf("runbook step %s lacks %q: %.200s", step, want, line)
-			}
+		if !strings.Contains(text, want) {
+			t.Errorf("the runbook lacks %q", want)
 		}
 	}
-	raw, _ := os.ReadFile("../../../docs/operate/runbooks/auth-users-owned-flip-and-rollback.md")
-	if !strings.Contains(string(raw), "false,false,false") {
-		t.Error("the runbook does not give the expected readback false,false,false")
+	for _, bad := range []string{"usersOwnedStage: goApi", "usersOwnedStage: owned", "**D1.**", "**D2.**", "**D3.**", "goApi stage", "stage clock", "false,false,false"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("the runbook still describes the stage as a switch: %q", bad)
+		}
 	}
 }
 
-// No credential on argv: a database readback never puts a DSN or password in a command line (ps, shell history). The
-// runbook reads the grants with the one named read-only exec, SQL on stdin inside BEGIN READ ONLY ... ROLLBACK.
+// No credential on argv: a database command never puts a DSN or password in a command line (ps, shell history).
 func TestUsersOwnedDocsPutNoDSNOnArgv(t *testing.T) {
 	t.Parallel()
 
 	for _, path := range []string{
-		"../../../docs/operate/runbooks/auth-users-owned-flip-and-rollback.md",
+		usersOwnedRunbook,
 		"../../../docs/contribute/architecture/auth-control-plane-deployment.md",
 	} {
 		raw, err := os.ReadFile(path)
@@ -76,110 +77,6 @@ func TestUsersOwnedDocsPutNoDSNOnArgv(t *testing.T) {
 			if regexp.MustCompile(`psql\s+("?\$|.*(postgres(ql)?://|DSN|PASSWORD))`).MatchString(line) {
 				t.Errorf("%s:%d puts a DSN or password on a psql command line: %.120s", path, i+1, line)
 			}
-		}
-	}
-	raw, _ := os.ReadFile("../../../docs/operate/runbooks/auth-users-owned-flip-and-rollback.md")
-	for _, want := range []string{"exec -i", "psql -X -q -v ON_ERROR_STOP=1 -At", "BEGIN READ ONLY;", "ROLLBACK;"} {
-		if !strings.Contains(string(raw), want) {
-			t.Errorf("the D3 readback lacks %q", want)
-		}
-	}
-}
-
-// sixStubRoutes are the six credential routes the not-owned auth-service of the older images answered with 503 +
-// Retry-After 1 (authapi.NotOwnedCredentialRoutes at f5620aa1; deleted since).
-func sixStubRoutes(*testing.T) []string {
-	return []string{"/api/v1/auth/verify", "/api/v1/auth/resend-verification", "/api/v1/auth/forgot-password",
-		"/api/v1/auth/reset-password", "/api/v1/auth/change-password", "/api/v1/auth/register"}
-}
-
-// During the whole goApi stage the credential writes answer 503 + Retry-After 1 (go-api forwards them, and the not-owned
-// auth-service serves the stub). The runbook names the six routes, says login and refresh are not affected, and bounds the
-// stage with a time budget, a low-traffic window and a rollback when over budget.
-func TestStageOutageIsNamedAndBounded(t *testing.T) {
-	t.Parallel()
-
-	raw, err := os.ReadFile("../../../docs/operate/runbooks/auth-users-owned-flip-and-rollback.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(raw)
-	for _, path := range sixStubRoutes(t) {
-		if !strings.Contains(text, "`"+path+"`") {
-			t.Errorf("the runbook does not name the stub route %s", path)
-		}
-	}
-	for _, want := range []string{
-		"NotOwnedCredentialRoutes",
-		"whole goApi stage",
-		"a valid request answers `503` with `Retry-After: 1`",
-		"go-api validates the body first and answers `422` to an invalid one",
-		"internal/apiservice/authproxy.go:147-149",
-		"Login and refresh are not affected",
-		"internal/apiservice/authproxy.go",
-		"stage time budget of 15 minutes",
-		"over budget",
-		"low-traffic window",
-		"status notice",
-		"up to 60 seconds",
-		"roll windows",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the runbook lacks %q", want)
-		}
-	}
-	if strings.Contains(text, "six credential routes answer `503`") {
-		t.Error("the stage outage line still says the routes simply answer 503: an invalid body is answered 422 by go-api first")
-	}
-	if strings.Contains(text, "- Expect up to 60 seconds of `503`") {
-		t.Error("the old rule that put the 60 s text on the whole roll is still there")
-	}
-	over := runbookStep(t, "over budget")
-	for _, want := range []string{"D1", "D2", "roll back"} {
-		if !strings.Contains(over, want) {
-			t.Errorf("the over-budget line lacks %q: %.200s", want, over)
-		}
-	}
-}
-
-// The roll windows overlap old and new pods; the runbook says so, cites where the local handler is chosen, and names what the
-// barrier cannot see.
-func TestOverlapWindowsAreNamed(t *testing.T) {
-	t.Parallel()
-
-	raw, err := os.ReadFile("../../../docs/operate/runbooks/auth-users-owned-flip-and-rollback.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(raw)
-	for _, want := range []string{
-		"The U1 overlap",
-		"The U3 overlap",
-		"The D1 overlap",
-		"internal/auth/authruntime/credentials.go:147",
-		"fails closed",
-		"mentions dho",
-		"shell with -c",
-		"server container",
-		"internal/apiservice/authproxy.go:264-267",
-		"not in a pod spec",
-		"cannot see",
-		"kubectl exec",
-		"any users subcommand",
-		"namespace",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the runbook lacks %q", want)
-		}
-	}
-	for _, bad := range []string{
-		"For the whole goApi stage, from the start of U1 to the end of U3, six credential routes are stubbed",
-		"auth-service returns to the phase 3 form and go-api still forwards, so the credential routes answer `503` until the stubs are up",
-		"all six routes remain stubbed through the end of U3",
-		"until the end of U3, six credential routes are stubbed",
-	} {
-		if strings.Contains(text, bad) {
-			t.Errorf("the runbook still makes an unqualified claim: %q", bad)
 		}
 	}
 }

@@ -14,7 +14,7 @@ import (
 // (deploy values.prod.yaml: phase 4, usersOwnedStage owned). No venue file may set AUTH_USERS_OWNED to false: not a
 // compose value, an override default (${AUTH_USERS_OWNED:-false}), a one-shot `-e AUTH_USERS_OWNED=false`, a flag
 // table row, or a secret file named false. The seed tool (`dho auth users-backfill -insert-only`) runs owned.
-// The chart (deploy/helm) is out of this cell: its usersOwnedStage key goes in its own PR (CHAOS-13351 PR-C).
+// The chart (deploy/helm) is out of this cell: its usersOwnedStage key is a retired no-op (CHAOS-13360).
 
 // venueRoots are the trees that hold venues and CI legs: the compose files at the root, the CI scripts, overrides
 // and tables, the drill scripts, the image build inputs and the workflows.
@@ -211,7 +211,7 @@ func TestEveryVenueGoAPIStartSetsUsersOwned(t *testing.T) {
 // so an auth-service start that omits it runs users not owned. The starts outside the chart are the compose service and the
 // live-e2e auth stack (its environment is the auth-service rows of ci/live_e2e_auth_flags.tsv). The chart venues
 // (ci/check_auth_k8s.sh, ci/rehearse_auth_key_rotation_k3s.sh, ci/pdp_load_k3s.sh) render through deploy/helm at authService.phase 1 or 2,
-// where the chart sets no AUTH_USERS_OWNED: that is the chart's usersOwnedStage key, CHAOS-13351 PR-C, and not this cell.
+// where the chart sets no AUTH_USERS_OWNED: that is the chart's phase ladder (AUTH_USERS_OWNED renders from phase 4), not this cell.
 
 // composeUsersOwned reports whether the parsed environment of a compose service defaults AUTH_USERS_OWNED to true.
 func composeUsersOwned(env map[string]*string) bool {
@@ -246,7 +246,7 @@ func authFlagsRowOwned(tsv string) bool {
 // helmVenueRe matches a CI script line that installs the chart's auth-service image (every helm venue sets it with --set).
 var helmVenueRe = regexp.MustCompile(`--set[ \t]+"?authService\.image\.repository=`)
 
-const helmVenueReason = "chart renders no AUTH_USERS_OWNED below phase 4; 13351 PR-C (usersOwnedStage)"
+const helmVenueReason = "chart renders no AUTH_USERS_OWNED below phase 4"
 
 // helmVenueExempt lists the helm venues that start auth-service below phase 4.
 var helmVenueExempt = map[string]string{

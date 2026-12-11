@@ -11,9 +11,9 @@ import (
 // AUTH_PROXY_LOCAL_LOGIN and AUTH_PROXY_CREDENTIALS, which the chart renders only at authService.phase 4. So
 // goApi.enabled=true below phase 4 fails at helm template; go-api off renders at any phase.
 
-const phaseRefusalText = "goApi.enabled=true needs authService.phase 4 with authService.usersOwnedStage owned: go-api always runs users-owned and does not start without AUTH_PROXY_SESSIONS, AUTH_PROXY_LOCAL_LOGIN and AUTH_PROXY_CREDENTIALS (docs/operate/runbooks/auth-users-owned-flip-and-rollback.md)"
+const phaseRefusalText = "goApi.enabled=true needs authService.phase 4: go-api always runs users-owned and does not start without AUTH_PROXY_SESSIONS, AUTH_PROXY_LOCAL_LOGIN and AUTH_PROXY_CREDENTIALS (docs/operate/runbooks/auth-users-owned-flip-and-rollback.md)"
 
-// goAPIPhase4Inputs is every value auth-service needs at phase 4, stage owned. helmCommand puts it first in a
+// goAPIPhase4Inputs is every value auth-service needs at phase 4. helmCommand puts it first in a
 // render that enables go-api and names no phase, so the test's own values win.
 var goAPIPhase4Inputs = func() []string {
 	out := append([]string{}, authBase...)
@@ -25,8 +25,8 @@ var goAPIPhase4Inputs = func() []string {
 	return append(out, "--set", "authService.phase=4", "--set", "authService.usersOwnedStage=owned")
 }()
 
-// goAPIOwned renders go-api at phase 4, stage owned, with every precondition auth-service needs there. An extra
-// that names another phase drops the stage, so a refusal case renders the check it names.
+// goAPIOwned renders go-api at phase 4 with every precondition auth-service needs there. An extra
+// that names another phase drops the retired stage key, so a refusal case renders the check it names.
 func goAPIOwned(extra ...string) []string {
 	out := append([]string{"--set", "goApi.enabled=true"}, goAPIPhase4Inputs...)
 	if slices.ContainsFunc(extra, func(a string) bool { return strings.HasPrefix(a, "authService.phase=") && a != "authService.phase=4" }) {
@@ -69,16 +69,16 @@ func TestGoAPIRefusedBelowPhase4(t *testing.T) {
 func TestGoAPIRendersAtPhase4(t *testing.T) {
 	t.Parallel()
 
-	for _, stage := range []string{"owned", "goApi"} {
-		t.Run(stage, func(t *testing.T) {
+	for _, stage := range []string{"owned", ""} {
+		t.Run("stage "+stage, func(t *testing.T) {
 			t.Parallel()
 
 			docs, out, err := renderAuth(t, goAPIOwned("--set", "authService.usersOwnedStage="+stage)...)
 			if err != nil {
-				t.Fatalf("go-api at phase 4 stage %s: %v\n%.600s", stage, err, out)
+				t.Fatalf("go-api at phase 4 stage %q: %v\n%.600s", stage, err, out)
 			}
 			if authDoc(docs, "Deployment", "a-dev-health-go-api") == nil {
-				t.Fatalf("phase 4 stage %s rendered no go-api Deployment", stage)
+				t.Fatalf("phase 4 stage %q rendered no go-api Deployment", stage)
 			}
 		})
 	}

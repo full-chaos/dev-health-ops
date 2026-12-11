@@ -86,7 +86,7 @@ func TestSSOJITLineSitsOnAuthServiceOnly(t *testing.T) {
 	}
 }
 
-// ssoJit=true renders only where users are owned: phase 4 with usersOwnedStage=owned.
+// ssoJit=true renders only where users are owned: phase 4.
 func TestSSOJITRendersAtPhase4Owned(t *testing.T) {
 	t.Parallel()
 
@@ -114,18 +114,17 @@ func TestSSOJITRendersAtPhase4Owned(t *testing.T) {
 	}
 }
 
-// Below users owned the render is refused and the text names the stage that allows it.
+// Below users owned the render is refused and the text names the phase that allows it.
 func TestSSOJITRefusedBelowOwned(t *testing.T) {
 	t.Parallel()
 
 	const on = "authService.ssoJit=true"
 	for name, args := range map[string][]string{
-		"phase 2":       phaseArgs(2, "--set", on),
-		"phase 3":       phaseArgs(3, "--set", on),
-		"phase 4 goApi": phaseArgs(4, "--set", "authService.usersOwnedStage=goApi", "--set", on),
+		"phase 2": phaseArgs(2, "--set", on),
+		"phase 3": phaseArgs(3, "--set", on),
 	} {
 		_, out, err := renderAuth(t, args...)
-		if err == nil || !strings.Contains(out, "authService.usersOwnedStage=owned") {
+		if err == nil || !strings.Contains(out, "authService.phase 4") {
 			t.Errorf("%s: rendered or wrong refusal: err=%v out=%.300s", name, err, out)
 		}
 	}

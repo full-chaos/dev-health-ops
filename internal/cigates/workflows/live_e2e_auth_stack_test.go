@@ -148,11 +148,17 @@ func TestLiveE2EGoAPIEnvIsProdsFlagSet(t *testing.T) {
 
 // goAPIProxyFlagProblems names each go-api aggregate whose state differs from prod's.
 func goAPIProxyFlagProblems(cfg apiservice.AuthProxyConfig) []string {
-	var problems []string
-	for agg, want := range map[apiservice.AuthAggregate]bool{
+	prod := map[apiservice.AuthAggregate]bool{
 		apiservice.AuthSessions: true, apiservice.AuthLocalLogin: true, apiservice.AuthSocial: true,
-		apiservice.AuthCredentials: true, apiservice.AuthOIDC: false, apiservice.AuthSAML: false,
-	} {
+		apiservice.AuthCredentials: true, apiservice.AuthOIDC: false, apiservice.AuthSAML: false, apiservice.AuthOAuth: false,
+	}
+	var problems []string
+	for _, agg := range apiservice.AuthAggregates {
+		want, named := prod[agg]
+		if !named {
+			problems = append(problems, fmt.Sprintf("FAIL: go-api %s has no prod state here: name it", agg))
+			continue
+		}
 		if cfg.Enabled(agg) != want {
 			problems = append(problems, fmt.Sprintf("FAIL: go-api %s enabled=%v, prod %v", agg, cfg.Enabled(agg), want))
 		}

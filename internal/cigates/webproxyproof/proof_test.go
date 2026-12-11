@@ -130,21 +130,24 @@ func TestAuthWebProxyProofStackHasNoHostGlobalName(t *testing.T) {
 // keep them OFF (chris: login does not switch to the control plane until social login works).
 // CHAOS-13107: compose.yml turns production's set on (sessions, local login, credentials and social: the
 // local stack signs users in through auth-service, as production does); OIDC and SAML stay off there.
-var (
-	proxyFlagOn            = regexp.MustCompile(`(?im)^\s*AUTH_PROXY_(SESSIONS|LOCAL_LOGIN|CREDENTIALS|SOCIAL|OIDC|SAML)\s*[:=]\s*["']?(true|1|on)\b`)
-	proxyFlagOnButSessions = regexp.MustCompile(`(?im)^\s*AUTH_PROXY_(OIDC|SAML)\s*[:=]\s*["']?(true|1|on)\b`)
-)
+// proxyFlagOn matches any AUTH_PROXY_* switch set on, so a new aggregate (AUTH_PROXY_OAUTH) is off unless a venue
+// names it below.
+var proxyFlagOn = regexp.MustCompile(`(?im)^\s*AUTH_PROXY_([A-Z_]+)\s*[:=]\s*["']?(true|1|on)\b`)
 
-// proxyFlagOnProblems names each auth proxy flag the venue file rel turns on that it must keep off.
+// composeProxyFlagsOn are the switches compose.yml turns on: production's set.
+var composeProxyFlagsOn = map[string]bool{"SESSIONS": true, "LOCAL_LOGIN": true, "CREDENTIALS": true, "SOCIAL": true}
+
+// proxyFlagOnProblems names each auth proxy switch the venue file rel turns on that it must keep off: in compose.yml
+// any but production's set, elsewhere every one.
 func proxyFlagOnProblems(rel string, raw []byte) []string {
-	re := proxyFlagOn
-	if rel == "compose.yml" {
-		re = proxyFlagOnButSessions
+	var problems []string
+	for _, m := range proxyFlagOn.FindAllSubmatch(raw, -1) {
+		if rel == "compose.yml" && composeProxyFlagsOn[string(m[1])] {
+			continue
+		}
+		problems = append(problems, rel+" turns an auth proxy flag on: "+strings.TrimSpace(string(m[0])))
 	}
-	if m := re.Find(raw); m != nil {
-		return []string{rel + " turns an auth proxy flag on: " + strings.TrimSpace(string(m))}
-	}
-	return nil
+	return problems
 }
 
 func TestAuthProxyFlagsAreOffOutsideTheProofOverrides(t *testing.T) {
@@ -164,6 +167,11 @@ func TestAuthProxyFlagsAreOffOutsideTheProofOverrides(t *testing.T) {
 	}
 	if !proxyFlagOn.Match(over) {
 		t.Error("the proof override does not turn the proxy flags on, so the proof would not exercise the proxy")
+	}
+	for _, m := range proxyFlagOn.FindAllSubmatch(over, -1) {
+		if string(m[1]) == "OAUTH" {
+			t.Errorf("the proof override turns AUTH_PROXY_OAUTH on: %q", strings.TrimSpace(string(m[0])))
+		}
 	}
 }
 

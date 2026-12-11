@@ -105,10 +105,10 @@ func TestThePlanJobShardWeightsPlantedDefectsAreCaught(t *testing.T) {
 	}{
 		{"a step that can fail the job", mutation{gq, stepHead, "        id: shard-weights\n"}, "must be continue-on-error"},
 		{"a step that skips some events", mutation{gq, stepHead, stepHead + "        if: github.event_name == 'pull_request'\n"}, "runs on every event"},
-		{"no token", mutation{gq, "        env:\n          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}\n          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          EVENT_NAME: ${{ github.event_name }}\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          set -uo pipefail\n          mb=", "        env:\n          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}\n          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          EVENT_NAME: ${{ github.event_name }}\n        run: |\n          set -uo pipefail\n          mb="}, "GH_TOKEN is"},
+		{"no token", mutation{gq, "          GH_TOKEN: ${{ github.token }}\n        run: |\n          set -uo pipefail\n          if ! mb=", "        run: |\n          set -uo pipefail\n          if ! mb="}, "GH_TOKEN is"},
 		{"a table output not wired", mutation{gq, "      shard_weights: ${{ steps.shard-weights.outputs.table }}\n", "      shard_weights: ${{ steps.shard-weights.outputs.sha256 }}\n"}, "output shard_weights is"},
 		{"the digest output not wired", mutation{gq, "      shard_weights_sha256: ${{ steps.shard-weights.outputs.sha256 }}\n", ""}, "output shard_weights_sha256 is"},
-		{"another base than the planned one", mutation{gq, shardWeightsBase, `mb="${BASE_SHA}"`}, "lacks"},
+		{"another base than the planned one", mutation{gq, "          if ! mb=\"$(bash ci/pr_effective_base.sh)\"; then\n            echo \"::warning title=NO SHARD", "          if ! mb=\"${BASE_SHA}\"; then\n            echo \"::warning title=NO SHARD"}, "lacks"},
 		{"an inline expression in run", mutation{gq, shardWeightsPack, `bash ci/shard_weights_handoff.sh pack "${{ github.sha }}"`}, "holds a ${{ }} expression"},
 		{"a leg that fetches by itself", mutation{gq, "        run: bash ci/check_go.sh ci-leg ${{ matrix.args }}", "        run: bash ci/shard_weights_fetch.sh \"${GITHUB_SHA}\" /tmp/x && bash ci/check_go.sh ci-leg ${{ matrix.args }}"}, "a leg never fetches by itself"},
 	} {
@@ -169,7 +169,7 @@ func TestEveryTestAndRaceLegShardWeightsPlantedDefectsAreCaught(t *testing.T) {
 		{"the digest env for every leg", mutation{gq, "${{ " + shardWeightsLegCond + " && needs.go-quality-plan.outputs.shard_weights_sha256 || '' }}", "${{ needs.go-quality-plan.outputs.shard_weights_sha256 }}"}, "DEV_HEALTH_SHARD_WEIGHTS_SHA256 is"},
 		{"no receipt env", mutation{gq, "          DEV_HEALTH_SHARD_WEIGHTS_RECEIPT: ${{ " + shardWeightsLegCond + " && needs.go-quality-plan.outputs.shard_weights_receipt || '' }}\n", ""}, "DEV_HEALTH_SHARD_WEIGHTS_RECEIPT is"},
 		{"the value inline in run", mutation{gq, "        run: bash ci/check_go.sh ci-leg ${{ matrix.args }}", "        run: DEV_HEALTH_SHARD_WEIGHTS_B64='${{ needs.go-quality-plan.outputs.shard_weights }}' bash ci/check_go.sh ci-leg ${{ matrix.args }}"}, "the weights go through env"},
-		{"another step reads it", mutation{gq, "      - name: Reduce the leg's go test -json to per-test timings\n        if: always()", "      - name: Reduce the leg's go test -json to per-test timings\n        env:\n          DEV_HEALTH_SHARD_WEIGHTS_B64: x\n        if: always()"}, "only the Run Go quality leg step reads"},
+		{"another step reads it", mutation{gq, "          LEG_OUTCOME: ${{ steps.leg.outcome }}\n", "          LEG_OUTCOME: ${{ steps.leg.outcome }}\n          DEV_HEALTH_SHARD_WEIGHTS_B64: x\n"}, "only the Run Go quality leg step reads"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			expectViolation(t, shardWeightsLegViolations(t, plantTree(t, root, []string{gq}, c.m)), c.want)

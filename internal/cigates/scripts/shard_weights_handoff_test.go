@@ -1,6 +1,8 @@
 package scripts_test
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,13 +148,9 @@ func TestShardWeightsHandoffPackOfAMissOrAnErrorWritesEmptyOutputs(t *testing.T)
 	t.Parallel()
 	big := map[string]string{"test-packages.tsv": "# header\n"}
 	var b strings.Builder
-	for i := 0; i < 20000; i++ {
-		b.WriteString("pkg")
-		b.WriteString(strings.Repeat("x", i%7))
-		b.WriteString(strings.Repeat(string(rune('a'+i%26)), 1+i%9))
-		b.WriteString("\t")
-		b.WriteString(strings.Repeat(string(rune('0'+(i*7)%10)), 1+i%5))
-		b.WriteString("\t0\t1.00\n")
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for i := 0; i < 6000; i++ {
+		fmt.Fprintf(&b, "pkg/%016x%016x\t%d\t0\t%d.00\n", rnd.Uint64(), rnd.Uint64(), 1+i%90, 1+i%90)
 	}
 	big["test-packages.tsv"] += b.String()
 	for name, c := range map[string]struct {

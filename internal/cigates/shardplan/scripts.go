@@ -254,6 +254,13 @@ func UnweightedSlow(c SlowConfig, stream string) (Result, string) {
 		errs.WriteString("::warning::unweighted-slow-warning: " + t + " took " + sec + "s (>= " + thresh + " s, < " + fail + " s) and has no row in " + label + "; add this row (" + how + "):\n" + row + "\n")
 		summary.WriteString("unweighted-slow warning (add the row in a pull request): " + t + " took " + sec + "s (>= " + thresh + " s, < " + fail + " s), no row in " + label + "; add this row:\n" + row + "\n")
 	}
+	if c.WarnOnly {
+		for _, t := range sortedKeys(slow) {
+			errs.WriteString("::warning::unmeasured: " + t + " took " + slow[t] + "s (>= " + fail + " s) and has no row in " + label + "; the next main push measures it\n")
+			summary.WriteString("unmeasured: " + t + " took " + slow[t] + "s, no row in " + label + "; the next main push measures it\n")
+		}
+		slow = map[string]string{}
+	}
 	for _, t := range sortedKeys(slow) {
 		errs.WriteString("unweighted-slow-test: " + t + " took " + slow[t] + "s (>= " + thresh + " s) and has no row in " + label + ": add a row to ci/go_providersync_race_weights.tsv (median ms of 3 race runs)\n")
 		code = 1

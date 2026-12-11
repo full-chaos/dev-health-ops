@@ -1,3 +1,4 @@
+# CHAOS-15209: CI plans from the shard-weights artifact of a main push first (ci/shard_weights_handoff.sh, shardplan weights-effective); the rows below are the fallback when no artifact was read, and for a key it lacks.
 # Wall seconds of one package under `go test` in the go-quality test leg (CHAOS-10355), the weight shardplan plan balances the test shards by
 # (`check_go.sh ci-leg test K N`). A row is the LARGER of the warm and the cold value (CHAOS-13730), so the plan fits both kinds of run:
 # - warm (CHAOS-13622): MEDIAN (rounded to whole seconds) of the uncached `ok <pkg> <n>s` lines of the test legs of the 5 successful full-plan

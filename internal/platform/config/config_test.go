@@ -2626,3 +2626,21 @@ func TestPurposeStateSecretsThatShareAValueStillLoad(t *testing.T) {
 		t.Fatal("sso equals github: the state keys do not carry their values")
 	}
 }
+
+func TestMaxConnsOutOfRangeRefusalText(t *testing.T) {
+	t.Parallel()
+
+	for key, bound := range map[string]string{
+		"WORKER_DOMAIN_DATABASE_MAX_CONNS":      "between 1 and 16",
+		"WORKER_DATABASE_MAX_CONNS":             "between 1 and 4",
+		"WORKER_COORDINATOR_DATABASE_MAX_CONNS": "between 1 and 4",
+	} {
+		for _, value := range []string{"0", "99999999999", "-4294967295", "abc"} {
+			_, err := Load(workerSpec(map[string]string{key: value}))
+			want := key + " must be " + bound
+			if err == nil || err.Error() != want {
+				t.Fatalf("%s=%q: error = %v; want %q", key, value, err, want)
+			}
+		}
+	}
+}

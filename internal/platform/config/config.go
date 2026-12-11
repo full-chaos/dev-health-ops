@@ -823,7 +823,7 @@ func Load(spec Spec) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	domainMaxConns, err := boundedIntEnv(
+	domainMaxConns, err := boundedInt32Env(
 		lookup,
 		"WORKER_DOMAIN_DATABASE_MAX_CONNS",
 		defaultDomainMaxConns,
@@ -833,7 +833,7 @@ func Load(spec Spec) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	queueMaxConns, err := boundedIntEnv(
+	queueMaxConns, err := boundedInt32Env(
 		lookup,
 		"WORKER_DATABASE_MAX_CONNS",
 		defaultQueueMaxConns,
@@ -846,7 +846,7 @@ func Load(spec Spec) (Config, error) {
 	// 1..4 mirrors deploymentcontract's CoordinatorMaxConnections bound: the
 	// coordinator connection is direct and server-counted, so it shares the
 	// queue-control ceiling rather than the PgBouncer-pooled domain ceiling.
-	coordinatorMaxConns, err := boundedIntEnv(
+	coordinatorMaxConns, err := boundedInt32Env(
 		lookup,
 		"WORKER_COORDINATOR_DATABASE_MAX_CONNS",
 		defaultCoordinatorMaxConns,
@@ -856,9 +856,9 @@ func Load(spec Spec) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	cfg.DomainDatabaseMaxConns = int32(domainMaxConns)
-	cfg.QueueDatabaseMaxConns = int32(queueMaxConns)
-	cfg.CoordinatorDatabaseMaxConns = int32(coordinatorMaxConns)
+	cfg.DomainDatabaseMaxConns = domainMaxConns
+	cfg.QueueDatabaseMaxConns = queueMaxConns
+	cfg.CoordinatorDatabaseMaxConns = coordinatorMaxConns
 
 	cfg.CompletedJobRetention, err = durationEnv(
 		lookup,

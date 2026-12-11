@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -290,7 +292,7 @@ func newDocumentDispatchHandler(getenv getenvFunc, routeMux *routeswitch.Mux, op
 				}
 			}
 			if !allowed {
-				log.Printf("query-api: proof-write route refused: operation=%s org_id=%q is not on the proof-org allowlist", operation, claims.OrgID)
+				log.Printf("query-api: proof-write route refused: operation=%s org_digest=%s is not on the proof-org allowlist", operation, orgLogDigest(claims.OrgID))
 				http.Error(w, "this org is not enabled for proof-write", http.StatusForbidden)
 				return
 			}
@@ -410,4 +412,11 @@ func bearerToken(header string) (string, bool) {
 // correlation id but correlate nothing.
 func envelopeRequestID(r *http.Request) string {
 	return r.Header.Get("X-Request-Id")
+}
+
+// orgLogDigest is a short stable tag for an org id, so a refusal log line
+// can be matched across lines without carrying the id itself.
+func orgLogDigest(orgID string) string {
+	sum := sha256.Sum256([]byte(orgID))
+	return hex.EncodeToString(sum[:6])
 }

@@ -72,6 +72,22 @@ func boundedIntEnv(
 	return value, nil
 }
 
+func boundedInt32Env(
+	lookup secrets.LookupEnv,
+	key string,
+	fallback, minimum, maximum int32,
+) (int32, error) {
+	raw, ok := lookup(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil || parsed < int64(minimum) || parsed > int64(maximum) {
+		return 0, fmt.Errorf("%s must be between %d and %d", key, minimum, maximum)
+	}
+	return int32(parsed), nil
+}
+
 // presenceOrDefault mirrors os.getenv(key, default): the default applies only
 // when the variable is absent. A present empty or blank value is returned
 // verbatim, as the Python api reads JWT_ISSUER and JWT_AUDIENCE; the api

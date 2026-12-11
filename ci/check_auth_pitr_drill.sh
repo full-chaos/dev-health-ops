@@ -24,8 +24,8 @@ want_password='AUTH PASSWORD on the restored copy: old password accepted=0 of 1,
 want_attempt_names='["auth-old","auth-new"]'
 want_hash_null=1
 
-# leak_shapes: a JWT (a header that starts with an encoded { or whitespace, any claims segment of 3 or more characters, also one padded with spaces after the dot), a postgres DSN that carries a password, and a password= keyword or query value in any case and with any prefix (PGPASSWORD=, db_password=); any non-space first value character counts (fail closed), also ; and &.
-leak_shapes='(eyJ|eyAi|ewo|IHsi|ICB7|CXs|Cns|DQp7)[A-Za-z0-9_-]*\.[[:space:]]*[A-Za-z0-9_-]{3,}\.|postgres(ql)?://[^[:space:]/@]+:[^[:space:]@]+@|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd][[:space:]]*=[[:space:]]*[^[:space:]]'
+# leak_shapes: a JWT (at a token boundary, a header that starts with an encoded { or whitespace, any claims segment of 3 or more characters, also one padded with spaces after the dot), a postgres DSN that carries a password, and a password= keyword or query value in any case and with any prefix (PGPASSWORD=, db_password=); any non-space first value character counts (fail closed), also ; and &.
+leak_shapes='(^|[^A-Za-z0-9_-])(eyJ|eyAi|ewo|IHsi|ICB7|CXs|Cns|DQp7)[A-Za-z0-9_-]*\.[[:space:]]*[A-Za-z0-9_-]{3,}\.|postgres(ql)?://[^[:space:]/@]+:[^[:space:]@]+@|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd][[:space:]]*=[[:space:]]*[^[:space:]]'
 
 # end_record closes every private NUL list: a reader that did not reach it stopped early (a read error looks like EOF to read).
 # A path record always starts with its directory and "/", so this record is never a path.

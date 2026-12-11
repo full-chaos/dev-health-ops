@@ -20,6 +20,7 @@
 # and TestTheShippedRaceLegsCoverEveryRacePackageOnce (CHAOS-13833, 16 legs): their local -race times, 81.80, 66.40 and 84.60 s, rounded up.
 # internal/cigates/testshard TestNoTestShardHoldsPartsOfTwoApartPackages, TestTheApartRuleKeepsListedPartsOffEachOthersShards and
 # TestTheTestPlanWithoutApartRowsPutsApartPackagesOnOneShard (CHAOS-14334): their local -race times, 4.97, 0.07 and 4.21 s, rounded up.
+# internal/cigates/scripts TestPrEffectiveBaseScript and TestReachStoreReceiptParser (CHAOS-15338): their local -race times, 1.80 and 0.13 s, rounded up.
 # Sorted (LC_ALL=C) by package, then test.
 internal/api/policy	TestACellThatIsOffAsksNothingAndKeepsTheLegacyAnswer	1
 internal/api/policy	TestAClassRowCannotNameTheAcceptAheadReasonButAStarRowCovers	1
@@ -508,8 +509,10 @@ internal/cigates/scripts	TestPostureIntegrationStubRunRemovesAReadOnlyModuleCach
 internal/cigates/scripts	TestPostureIntegrationStubRunRemovesAllDirsPastAnUnreadableSubdir	1
 internal/cigates/scripts	TestPostureIntegrationStubRunTriesEveryDirWhenRemovalFails	1
 internal/cigates/scripts	TestPostureIntegrationWithoutTheShimBehavesAsBefore	1
+internal/cigates/scripts	TestPrEffectiveBaseScript	2
 internal/cigates/scripts	TestPyStripAndFieldsMatchStr	1
 internal/cigates/scripts	TestReachStoreFetchScript	6
+internal/cigates/scripts	TestReachStoreReceiptParser	1
 internal/cigates/scripts	TestReadVulnExceptions	1
 internal/cigates/scripts	TestRelevanceStepDispatchOfTheOraclesWorkflow	1
 internal/cigates/scripts	TestRunStartStampGuardCatchesAMutatedStamp	1

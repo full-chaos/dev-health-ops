@@ -2,36 +2,80 @@ package providersync
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
+	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
-// plainBoolPageEnds are the production struct fields in internal/providersync
-// that decode a page-end signal (hasNextPage / isLast) into a plain bool. A
-// plain bool reads an absent field as "no more pages", which is an end nobody
-// proved. Every one listed feeds NO ownership snapshot (work-item and
-// pull-request fetches, where a missing page end is a limit of the data, not
-// a fact closed by a snapshot). A path that feeds a snapshot decodes into a
-// pointer (a stated end) or a typed end (linearReferencePageEnd).
-var plainBoolPageEnds = map[string]struct {
-	count  int
-	reason string
-}{
-	"linear_work_items_route.go":        {1, "Linear work-item connections: no ownership snapshot reads them"},
-	"github_work_items_social_fetch.go": {1, "GitHub pull-request social fetch: no ownership snapshot"},
-	"github_pr_reviews_fetch.go":        {1, "GitHub review fetch: no ownership snapshot"},
-	"jira_atlassian_route.go":           {1, "Jira work-item route: no ownership snapshot"},
+const (
+	plainBoolKind = "plain bool page end"
+	pageInfoDir   = "internal/providersync/"
+)
+
+// pageInfoRule counts the page-end fields decoded into a plain bool and the PageInfo field type of every payload struct, in
+// the top directory of internal/providersync.
+var pageInfoRule = astcensus.Rule{
+	Dirs:     []string{"internal/providersync"},
+	Skip:     func(rel string) bool { return strings.Contains(strings.TrimPrefix(rel, pageInfoDir), "/") },
+	MinFiles: 100,
+	Match:    matchPageEnd,
 }
 
-// snapshotPageInfoFields are the PageInfo fields of the Linear catalog payloads
-// that feed ownership and membership snapshots. Each must be a linearReferencePageEnd.
+func matchPageEnd(_ *ast.File, stack []ast.Node) []string {
+	var kinds []string
+	switch typed := stack[len(stack)-1].(type) {
+	case *ast.TypeSpec:
+		structType, ok := typed.Type.(*ast.StructType)
+		if !ok {
+			return nil
+		}
+		for _, field := range structType.Fields.List {
+			for _, name := range field.Names {
+				if name.Name == "PageInfo" {
+					kinds = append(kinds, "PageInfo of "+typed.Name.Name+" is "+exprText(field.Type))
+				}
+			}
+		}
+	case *ast.Field:
+		ident, ok := typed.Type.(*ast.Ident)
+		if !ok || ident.Name != "bool" {
+			return nil
+		}
+		for _, name := range typed.Names {
+			if name.Name == "HasNextPage" || name.Name == "IsLast" {
+				kinds = append(kinds, plainBoolKind)
+			}
+		}
+	}
+	return kinds
+}
+
+// plainBoolPageEnds are the production struct fields in internal/providersync that decode a page-end signal (hasNextPage /
+// isLast) into a plain bool. A plain bool reads an absent field as "no more pages", which is an end nobody proved. Every one
+// listed feeds NO ownership snapshot (work-item and pull-request fetches, where a missing page end is a limit of the data,
+// not a fact closed by a snapshot). A path that feeds a snapshot decodes into a pointer (a stated end) or a typed end
+// (linearReferencePageEnd).
+var plainBoolPageEnds = map[string]astcensus.Row{
+	astcensus.Key(pageInfoDir+"linear_work_items_route.go", "<decl>", plainBoolKind): {
+		Count: 1, Why: "Linear work-item connections: no ownership snapshot reads them",
+	},
+	astcensus.Key(pageInfoDir+"github_work_items_social_fetch.go", "<decl>", plainBoolKind): {
+		Count: 1, Why: "GitHub pull-request social fetch: no ownership snapshot",
+	},
+	astcensus.Key(pageInfoDir+"github_pr_reviews_fetch.go", "<decl>", plainBoolKind): {
+		Count: 1, Why: "GitHub review fetch: no ownership snapshot",
+	},
+	astcensus.Key(pageInfoDir+"jira_atlassian_route.go", "collectJiraGraphQLWorklogs", plainBoolKind): {
+		Count: 1, Why: "Jira work-item route: no ownership snapshot",
+	},
+}
+
+// snapshotPageInfoFields are the PageInfo fields of the Linear catalog payloads that feed ownership and membership
+// snapshots. Each must be a linearReferencePageEnd.
 var snapshotPageInfoFields = []struct{ file, typeName string }{
 	{"linear_reference_catalog.go", "linearReferenceProjectTeamsPayload"},
 	{"linear_reference_catalog.go", "linearReferenceCatalogTeamMembersPayload"},
@@ -43,86 +87,47 @@ func TestPageInfoDecodeCensus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "internal", "providersync")
-	plain := map[string]int{}
-	pageInfoTypes := map[string]string{}
-	files := 0
-	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if path != dir {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		files++
-		base := filepath.Base(path)
-		ast.Inspect(file, func(node ast.Node) bool {
-			switch typed := node.(type) {
-			case *ast.TypeSpec:
-				if structType, ok := typed.Type.(*ast.StructType); ok {
-					for _, field := range structType.Fields.List {
-						for _, name := range field.Names {
-							if name.Name == "PageInfo" {
-								pageInfoTypes[base+"|"+typed.Name.Name] = exprText(field.Type)
-							}
-						}
-					}
-				}
-			case *ast.Field:
-				for _, name := range typed.Names {
-					if name.Name != "HasNextPage" && name.Name != "IsLast" {
-						continue
-					}
-					if ident, ok := typed.Type.(*ast.Ident); ok && ident.Name == "bool" {
-						plain[base]++
-					}
-				}
-			}
-			return true
-		})
-		return nil
-	})
+	found, files, err := astcensus.Scan(root, pageInfoRule)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files < 100 {
-		t.Fatalf("the scan read %d files: it measured nothing", files)
+	if files < pageInfoRule.MinFiles {
+		t.Fatalf("the scan read %d files, want at least %d: it measured nothing", files, pageInfoRule.MinFiles)
 	}
-	var names []string
-	for name := range plain {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		allowed, ok := plainBoolPageEnds[name]
-		if !ok || allowed.count != plain[name] || strings.TrimSpace(allowed.reason) == "" {
-			t.Errorf("%s decodes a page end into a plain bool %d time(s) and is not named in plainBoolPageEnds: an absent field reads as "+
-				"\"no more pages\". Use a pointer or linearReferencePageEnd on a path that feeds a snapshot, or name the file with its reason.", name, plain[name])
+	plain := map[string]int{}
+	for key, n := range found {
+		if !strings.Contains(key, "|PageInfo of ") {
+			plain[key] = n
 		}
 	}
-	for name := range plainBoolPageEnds {
-		if plain[name] == 0 {
-			t.Errorf("plainBoolPageEnds names %s but it holds no plain bool page end: a stale allowance hides a future one", name)
-		}
+	for _, problem := range astcensus.Problems(plain, plainBoolPageEnds) {
+		t.Error(problem)
 	}
 	for _, field := range snapshotPageInfoFields {
-		got, found := pageInfoTypes[field.file+"|"+field.typeName]
-		if !found {
-			t.Errorf("%s.%s has no PageInfo field: the census table is stale", field.file, field.typeName)
-			continue
+		key := astcensus.Key(pageInfoDir+field.file, "<decl>", "PageInfo of "+field.typeName+" is linearReferencePageEnd")
+		if found[key] != 1 {
+			t.Errorf("%s: want one PageInfo field of type linearReferencePageEnd (a stated end), found %d: the type is stale or not a stated end", key, found[key])
 		}
-		if got != "linearReferencePageEnd" {
-			t.Errorf("%s.PageInfo has type %s, want linearReferencePageEnd (a stated end)", field.typeName, got)
-		}
+	}
+}
+
+func TestPageInfoCensusNamesAPlantedSite(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "internal", "providersync"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "package providersync\n\ntype P struct{ HasNextPage bool }\n"
+	if err := os.WriteFile(filepath.Join(root, "internal", "providersync", "planted.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := pageInfoRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := astcensus.Key(pageInfoDir+"planted.go", "<decl>", plainBoolKind)
+	if len(problems) != 1 || !strings.Contains(problems[0], key) {
+		t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
 	}
 }

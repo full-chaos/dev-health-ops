@@ -143,6 +143,7 @@ func TestIntegrationShardsSelectionStepBehaviour(t *testing.T) {
 				"integration_pr_scope.sh": string(scope),
 				"go_relevant_diff.sh":     "printf '" + r.list + "'\n",
 				"check_go.sh":             "exit 1\n",
+				"pr_effective_base.sh":    "echo 0000\n",
 			}
 			bin := filepath.Join(dir, "stubbin")
 			path := os.Getenv("PATH")

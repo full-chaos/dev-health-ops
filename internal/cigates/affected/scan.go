@@ -580,6 +580,7 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 	assertStore := fs.String("reach-assert", "", "reach store file or directory: fail, one line per site, when a reacher the call graph of the head finds is outside the selection plan-verdict --reach-store makes from it (needs --reach-store-sha and --golist)")
 	storeSHA := fs.String("reach-store-sha", "", "with --reach-assert: the commit the store was computed for")
 	golistP := fs.String("golist", "", "with --reach-assert: go list -test -json output of the head")
+	golistIntegrationP := fs.String("golist-integration", "", "with --reach-assert: go list -tags=integration -test -json output of the head; a reacher that these links put in the selection is inside it too (the reach rows come from the integration build)")
 	mergeBase := fs.String("merge-base", "", "with --reach-assert: the merge base the plan refuses the store against (default HEAD)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -684,7 +685,7 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 	}
 	g := checkReads(*root, t, reads)
 	if *assertStore != "" {
-		defects, err := assertReach(*root, *assertStore, *storeSHA, *mergeBase, *golistP, reads, compute, stdout)
+		defects, err := assertReach(*root, *assertStore, *storeSHA, *mergeBase, *golistP, *golistIntegrationP, reads, compute, stdout)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -747,8 +748,10 @@ func writeStoreOut(root, dir string, reads []Read, compute func() (map[string]bo
 // for each code-scope site must be inside the selection plan-verdict makes from the store (selectReach): the stored
 // reachers or a program that links a package of Δ, or, for a site that selects its closure, a program that links the
 // site's package. It computes nothing when the store is not used (the plan selects every closure) or when no Go, module
-// or compiled file differs between the store tree and the head.
-func assertReach(root, storePath, sha, mergeBase, golistPath string, reads []Read, compute func() (map[string]bool, error), stdout io.Writer) ([]string, error) {
+// or compiled file differs between the store tree and the head. The reach rows come from the integration build, so a program
+// can reach a site only through a tagged file: with golistIntegration the links of that build count too (CHAOS-15336), and a
+// reacher is inside when the untagged OR the integration links put it in the selection.
+func assertReach(root, storePath, sha, mergeBase, golistPath, golistIntegration string, reads []Read, compute func() (map[string]bool, error), stdout io.Writer) ([]string, error) {
 	golist, err := readGoList(golistPath)
 	if err != nil {
 		return nil, err
@@ -781,6 +784,21 @@ func assertReach(root, storePath, sha, mergeBase, golistPath string, reads []Rea
 	}
 	sel := selectReach(in.store, "", in.delta, reads)
 	imp, links := goListLinks(root, golist)
+	if golistIntegration != "" {
+		tagged, err := readGoList(golistIntegration)
+		if err != nil {
+			return nil, err
+		}
+		_, more := goListLinks(root, tagged)
+		for r, ps := range more {
+			if links[r] == nil {
+				links[r] = map[string]bool{}
+			}
+			for p := range ps {
+				links[r][p] = true
+			}
+		}
+	}
 	reachers := map[string]map[string]bool{}
 	for row := range rows {
 		f := strings.SplitN(row, "\t", 3)

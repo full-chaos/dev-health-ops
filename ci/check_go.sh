@@ -2324,20 +2324,38 @@ check_race_weights_rows() {
 # and PLAN_READS_MERGE_BASE, from ci/reach_store_fetch.sh) it fails when a reacher of the head is outside the selection
 # the plan made from that store (--reach-assert). Every other run is the plain guard.
 check_plan_reads() {
-  local extra=() golist="" rc=0
+  local extra=() golist="" golist_integration="" rc=0
   if [ -n "${PLAN_READS_STORE_OUT:-}" ] && [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
     extra=(--reach-store-out "${PLAN_READS_STORE_OUT}")
   elif [ -n "${PLAN_READS_STORE:-}" ] && [ -n "${PLAN_READS_STORE_SHA:-}" ] && [ -n "${PLAN_READS_MERGE_BASE:-}" ] \
     && [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
     golist="$(mktemp "${TMPDIR:-/tmp}/dev-health-plan-reads-golist.XXXXXX")" || die "check_plan_reads: no temp file for go list -test -json"
+    golist_integration="$(mktemp "${TMPDIR:-/tmp}/dev-health-plan-reads-golist-integration.XXXXXX")" \
+      || { rm -f "${golist}"; die "check_plan_reads: no temp file for go list -tags=integration -test -json"; }
+    # CHAOS-15338: a relative TMPDIR names a directory of this shell's working directory; the go lists below run after the
+    # cd to ROOT, so the paths are made absolute first.
+    case "${golist}" in
+      /*) ;;
+      *) golist="${PWD}/${golist}" ;;
+    esac
+    case "${golist_integration}" in
+      /*) ;;
+      *) golist_integration="${PWD}/${golist_integration}" ;;
+    esac
     if ! (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -mod=readonly -test -json ./... >"${golist}"); then
-      rm -f "${golist}"
+      rm -f "${golist}" "${golist_integration}"
       die "check_plan_reads: go list -mod=readonly -test -json ./... failed"
     fi
-    extra=(--reach-assert "${PLAN_READS_STORE}" --reach-store-sha "${PLAN_READS_STORE_SHA}" --merge-base "${PLAN_READS_MERGE_BASE}" --golist "${golist}")
+    # CHAOS-15336: the reach rows come from the integration build; the assert counts the links of that build too.
+    if ! (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -mod=readonly -tags=integration -test -json ./... >"${golist_integration}"); then
+      rm -f "${golist}" "${golist_integration}"
+      die "check_plan_reads: go list -mod=readonly -tags=integration -test -json ./... failed"
+    fi
+    extra=(--reach-assert "${PLAN_READS_STORE}" --reach-store-sha "${PLAN_READS_STORE_SHA}" --merge-base "${PLAN_READS_MERGE_BASE}"
+      --golist "${golist}" --golist-integration "${golist_integration}")
   fi
   (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off GOMEMLIMIT="${GOMEMLIMIT:-10GiB}" go run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "${ROOT}" ${extra[@]+"${extra[@]}"}) || rc=$?
-  [ -z "${golist}" ] || rm -f "${golist}"
+  [ -z "${golist}" ] || rm -f "${golist}" "${golist_integration}"
   return "${rc}"
 }
 

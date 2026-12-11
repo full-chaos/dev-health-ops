@@ -769,6 +769,9 @@ func openReachStore(root, storePath, sha, mergeBase string, built map[string]boo
 	if mergeBase == "" {
 		return refuse("no merge base given")
 	}
+	if why := firstParentRefusal(root, sha, mergeBase); why != "" {
+		return refuse(why)
+	}
 	sb, err := gitDiffNames(root, sha, mergeBase)
 	if err != nil {
 		return refuse("cannot diff the store tree and the merge base: " + err.Error())
@@ -821,6 +824,32 @@ func gitDiffNames(root, from, to string) ([]string, error) {
 }
 
 // gitRevParse is the commit rev names in the checkout at root, "" when it names none.
+// firstParentRefusal is why the store of commit sha cannot stand for merge base mb (CHAOS-15336), "" when it can: sha must
+// be mb or a commit of mb's first-parent chain; a newer commit or a side-branch commit merged into main is another tree's
+// reach. The walk is bounded: git rev-list --first-parent sha..mb lists only the first-parent commits that sha does not
+// hold (an ancestor sha is checked first), and the last of them must have sha as its first parent.
+func firstParentRefusal(root, sha, mb string) string {
+	s, m := gitRevParse(root, sha), gitRevParse(root, mb)
+	if s == "" || m == "" {
+		return "cannot resolve the store commit " + short12(sha) + " or the merge base " + short12(mb)
+	}
+	if s == m {
+		return ""
+	}
+	if err := exec.Command("git", "-C", root, "merge-base", "--is-ancestor", s, m).Run(); err != nil {
+		return "the store commit " + short12(s) + " is not an ancestor of the merge base " + short12(m)
+	}
+	out, err := exec.Command("git", "-C", root, "rev-list", "--first-parent", s+".."+m).Output()
+	if err != nil {
+		return "cannot walk the first-parent chain from " + short12(m) + " to " + short12(s)
+	}
+	walked := strings.Fields(string(out))
+	if len(walked) == 0 || gitRevParse(root, walked[len(walked)-1]+"^1") != s {
+		return "the store commit " + short12(s) + " is not on the first-parent chain of the merge base " + short12(m)
+	}
+	return ""
+}
+
 func gitRevParse(root, rev string) string {
 	out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", rev+"^{commit}").Output()
 	if err != nil {

@@ -300,8 +300,8 @@ func TestGoRelevantDiffScript(t *testing.T) {
 
 const prHeadExpr = "${{ github.event.pull_request.head.sha }}"
 
-// prHeadWiringDefects: every step that runs ci/go_relevant_diff.sh with the pull_request base sha must hand over the PR
-// head. Without PR_HEAD_SHA the script cannot tell GitHub's test merge from any other merge and keeps the event's base
+// prHeadWiringDefects: every step that runs ci/go_relevant_diff.sh or ci/pr_effective_base.sh (CHAOS-15338: the same base
+// rule) with the pull_request base sha must hand over the PR head. Without PR_HEAD_SHA the script cannot tell GitHub's test merge from any other merge and keeps the event's base
 // sha, which can be behind the merge's first parent. n counts the steps found, so a parse that finds none is no pass.
 func prHeadWiringDefects(workflows map[string]string) (n int, d []string) {
 	for _, name := range []string{".github/workflows/go-quality.yml", ".github/workflows/go.yml", ".github/workflows/venue-oracles.yml"} {
@@ -320,7 +320,8 @@ func prHeadWiringDefects(workflows map[string]string) (n int, d []string) {
 		}
 		for job, j := range doc.Jobs {
 			for _, st := range j.Steps {
-				if !strings.Contains(st.Run, "ci/go_relevant_diff.sh") || !strings.Contains(st.Env["BASE_SHA"], "github.event.pull_request.base.sha") {
+				if !strings.Contains(st.Run, "ci/go_relevant_diff.sh") && !strings.Contains(st.Run, "ci/pr_effective_base.sh") ||
+					!strings.Contains(st.Env["BASE_SHA"], "github.event.pull_request.base.sha") {
 					continue
 				}
 				n++
@@ -339,8 +340,8 @@ func TestGoRelevantDiffPullRequestCallersPassThePRHead(t *testing.T) {
 		workflows[name] = readText(t, scriptPath(t, name))
 	}
 	n, d := prHeadWiringDefects(workflows)
-	if n != 3 {
-		t.Fatalf("found %d pull_request steps that run ci/go_relevant_diff.sh, want 3 (go.yml integration plan and golden drift, go-quality.yml plan)", n)
+	if n != 4 {
+		t.Fatalf("found %d pull_request steps that run ci/go_relevant_diff.sh or ci/pr_effective_base.sh, want 4 (go.yml integration plan and golden drift, go-quality.yml plan and plan-reads fetch)", n)
 	}
 	if len(d) > 0 {
 		t.Fatalf("%s", strings.Join(d, "; "))

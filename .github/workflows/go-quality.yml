@@ -204,7 +204,9 @@ jobs:
             if [ "${EVENT_NAME}" = pull_request ]; then
               md=(--md-bounded)
             fi
-            if ! mb="$(git merge-base "${BASE_SHA}" HEAD)" \
+            # CHAOS-15338: one pull request base (ci/pr_effective_base.sh, the base of the changed list) for the planner build,
+            # the store lookup and --merge-base.
+            if ! mb="$(bash ci/pr_effective_base.sh)" \
               || ! git worktree add --detach "${RUNNER_TEMP}/planbase" "${mb}" \
               || ! go -C "${RUNNER_TEMP}/planbase" build -trimpath -mod=readonly -o "${RUNNER_TEMP}/cigate-base" ./cmd/cigate; then
               full "could not build the planner at the merge base"
@@ -218,7 +220,7 @@ jobs:
                 fetch_rc=0
                 fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")" || fetch_rc=$?
                 case "${fetch_rc}" in
-                  0) read -r tag sha _ <<<"${fetched}"; [ "${tag}" = reach-store ] || sha="" ;;
+                  0) sha="$(bash ci/reach_store_receipt.sh "${fetched}")" || sha="" ;;
                   3) ;;
                   *) echo "::warning title=REACH STORE FETCH FAILED::the plan selects the closure of every code-scope site" ;;
                 esac
@@ -413,14 +415,15 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -uo pipefail
           echo "PLAN_READS_STORE_OUT=${RUNNER_TEMP}/plan-reads-reach" >> "${GITHUB_ENV}"
           if [ "${EVENT_NAME}" != pull_request ]; then
             exit 0
           fi
-          if ! mb="$(git merge-base "${BASE_SHA}" HEAD)"; then
-            echo "::warning title=REACH STORE NOT FETCHED::no merge base of the base and the head: plan-reads asserts nothing"
+          if ! mb="$(bash ci/pr_effective_base.sh)"; then
+            echo "::warning title=REACH STORE NOT FETCHED::no pull request base (ci/pr_effective_base.sh): plan-reads asserts nothing"
             exit 0
           fi
           fetch_rc=0
@@ -430,9 +433,8 @@ jobs:
             3) exit 0 ;;
             *) echo "::warning title=REACH STORE FETCH FAILED::plan-reads asserts nothing"; exit 0 ;;
           esac
-          read -r tag sha _ <<<"${fetched}"
-          if [ "${tag}" != reach-store ] || [ -z "${sha}" ]; then
-            echo "::warning title=REACH STORE FETCH FAILED::unexpected output: plan-reads asserts nothing"
+          if ! sha="$(bash ci/reach_store_receipt.sh "${fetched}")"; then
+            echo "::warning title=REACH STORE FETCH FAILED::a malformed receipt: plan-reads asserts nothing"
             exit 0
           fi
           {

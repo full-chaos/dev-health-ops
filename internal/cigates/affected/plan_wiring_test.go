@@ -285,7 +285,8 @@ func TestPlanReadsLegAssertsOrWritesTheReachStore(t *testing.T) {
 		`extra=(--reach-store-out "${PLAN_READS_STORE_OUT}")`,
 		`elif [ -n "${PLAN_READS_STORE:-}" ] && [ -n "${PLAN_READS_STORE_SHA:-}" ] && [ -n "${PLAN_READS_MERGE_BASE:-}" ]`,
 		`&& [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then`,
-		`extra=(--reach-assert "${PLAN_READS_STORE}" --reach-store-sha "${PLAN_READS_STORE_SHA}" --merge-base "${PLAN_READS_MERGE_BASE}" --golist "${golist}")`,
+		`extra=(--reach-assert "${PLAN_READS_STORE}" --reach-store-sha "${PLAN_READS_STORE_SHA}" --merge-base "${PLAN_READS_MERGE_BASE}"`,
+		`--golist "${golist}" --golist-integration "${golist_integration}")`,
 		`go run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "${ROOT}" ${extra[@]+"${extra[@]}"})`,
 	} {
 		if !strings.Contains(body, want) {
@@ -312,7 +313,7 @@ func TestPlanStepsBuildThePlannerFromTheMergeBase(t *testing.T) {
 				t.Fatalf("%s runs no plan-verdict", c.job)
 			}
 			for _, want := range []string{
-				`mb="$(git merge-base "${BASE_SHA}" HEAD)"`,
+				`mb="$(bash ci/pr_effective_base.sh)"`,
 				`git worktree add --detach "${RUNNER_TEMP}/planbase" "${mb}"`,
 				`go -C "${RUNNER_TEMP}/planbase" build -trimpath -mod=readonly -o "${RUNNER_TEMP}/cigate-base" ./cmd/cigate`,
 				`"${RUNNER_TEMP}/cigate-base" plan-verdict`,

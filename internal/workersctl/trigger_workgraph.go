@@ -179,7 +179,7 @@ func dispatchWorkgraphTrigger(ctx context.Context, runtime *operatorRuntime, arg
 	// "<occurrence-key>" generations, so a manual build COEXISTS with
 	// (never suppresses) either automatic producer's own request for the
 	// same org/window, mirroring `metrics remaining trigger-backstop`'s
-	// design (main.go's dispatchMetricsRemainingTriggerBackstop doc
+	// design (verbs_metrics_remaining.go's dispatchMetricsRemainingTriggerBackstop doc
 	// comment): both may run, and the native compute is idempotent by
 	// construction (it recomputes edges from source data), so a manual
 	// trigger racing an automatic one is a cost (duplicate work), never a

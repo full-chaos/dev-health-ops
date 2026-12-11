@@ -30,7 +30,7 @@ func TestFinalizeRedriveOpensClickHouseOnlyWhenItCanWriteAMarker(t *testing.T) {
 // only inside an `if` whose condition calls finalizeRedriveWritesMarker.
 func TestFinalizeRedriveVerbGuardsItsClickHouseOpenWithTheHelper(t *testing.T) {
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "main.go", nil, 0)
+	file, err := parser.ParseFile(fset, "verbs_metrics_daily.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

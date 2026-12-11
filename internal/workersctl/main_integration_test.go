@@ -19,7 +19,7 @@ import (
 )
 
 // newJobRouteController's three pools are not interchangeable in production
-// (see its doc comment in main.go): coordinatorPool is coordinator-exclusive
+// (see its doc comment in verbs_routes.go): coordinatorPool is coordinator-exclusive
 // for worker_job_routes/worker_job_outbox/worker_job_runs, domainPool is the
 // least-privilege role that can still read sync_run_units, and queuePool only
 // ever touches the River schema. A test that reused one superuser pool for

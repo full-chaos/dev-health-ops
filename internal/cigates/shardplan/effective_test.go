@@ -159,3 +159,25 @@ func TestUnweightedSlowWarnOnlyStillFailsAStartedTestThatNeverEnded(t *testing.T
 		t.Errorf("exit %d, stderr %q, want exit 1 and unfinished-test", r.Code, r.Stderr)
 	}
 }
+
+// CHAOS-15209 r1 P1-1: a key the committed table also holds is never artifact-origin, so -lax-tests cannot forgive a stale
+// committed row whose test the artifact measured.
+func TestWeightsEffectiveNeverMarksAKeyTheCommittedTableAlsoHolds(t *testing.T) {
+	t.Parallel()
+	out := effective(t, shardplan.EffectiveConfig{
+		Artifact:         artifactTables("", "s\tTestA\t9\t0\t9.00\ns\tTestGone\t3\t0\t3.00\n", "r\tTestR\t6\t0\t6.00\nr\tTestRGone\t2\t0\t2.00\n"),
+		Splits:           tbl("splits.tsv", "s\t2\n"),
+		Rsplits:          tbl("rsplits.tsv", "r\t2\n"),
+		TestSplitWeights: tbl("t.tsv", "s\tTestA\t5\ns\tTestGone\t3\n"),
+		RaceSplitWeights: tbl("r.tsv", "r\tTestR\t5\nr\tTestRGone\t2\n"),
+	})
+	for name := range map[string]bool{shardplan.EffectiveTestArtifactTests: true, shardplan.EffectiveRaceArtifactTests: true} {
+		if got := dataRows(out[name]); len(got) != 0 {
+			t.Errorf("%s rows %q, want none: every key is also a committed row", name, got)
+		}
+	}
+	r := shardplan.Cut(cutConfig(out[shardplan.EffectiveTestSplitWeights], out[shardplan.EffectiveTestArtifactTests]), "TestA\nTestB\n")
+	if r.Code != 2 || !strings.Contains(r.Stderr, "no longer reports") {
+		t.Errorf("cut with the effective table and its artifact-origin rows: exit %d, stderr %q; the committed stale row of TestGone must refuse", r.Code, r.Stderr)
+	}
+}

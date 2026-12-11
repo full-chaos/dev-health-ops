@@ -4,32 +4,74 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os/exec"
+	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 const importPath = "github.com/full-chaos/dev-health-ops/internal/queryapi/pepgate"
 
-// constructorSites are the only production files that may build a scope, by constructor. An enforced scope
-// (Organization, Allowlist) comes from the PDP decision alone; a Legacy scope from the gate's not-enforced answer,
-// legacyClaims (the exempt credential classes), withLegacyScope (the GraphQL ingresses) and the superuser org rebind,
-// which moves a Legacy scope to the rebound org. The census checks both ways: a call outside the list fails, and an
-// entry no call matches fails.
-var constructorSites = map[string][]string{
-	"Organization": {"internal/queryapi/pdp/pdp.go"},
-	"Allowlist":    {"internal/queryapi/pdp/operation.go", "internal/queryapi/pdp/pdp.go"},
-	"Legacy": {
-		"internal/queryapi/graph/operation_org_guard.go",
-		"internal/queryapi/pdp/operation.go",
-		"internal/queryapi/pdp/pdp.go",
-		"internal/queryapi/server/ingress_scope.go",
-		"internal/queryapi/server/rest_access.go",
+// scopeRule counts the production calls of any pepgate function (Organization, Allowlist and Legacy are the listed
+// ones) outside the pepgate package.
+var scopeRule = astcensus.Rule{
+	Dirs:     []string{"internal", "cmd"},
+	Skip:     func(rel string) bool { return strings.HasPrefix(rel, "internal/queryapi/pepgate/") },
+	MinFiles: 2600,
+	Match:    matchScopeCall,
+}
+
+func matchScopeCall(f *ast.File, stack []ast.Node) []string {
+	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	if local := astcensus.ImportName(f, importPath); local == "" || pkg.Name != local {
+		return nil
+	}
+	return []string{"call pepgate." + sel.Sel.Name}
+}
+
+// scopeSites is the closed list of production call sites that build a scope, one row per enclosing function and
+// constructor with its call count. An enforced scope (Organization, Allowlist) comes from the PDP decision alone; a
+// Legacy scope from the gate's not-enforced answer, legacyClaims (the exempt credential classes), withLegacyScope (the
+// GraphQL ingresses) and the superuser org rebind. A new site, or a second call in a listed function, fails here.
+var scopeSites = map[string]astcensus.Row{
+	astcensus.Key("internal/queryapi/graph/operation_org_guard.go", "OperationOrgGuard.InterceptOperation", "call pepgate.Legacy"): {
+		Count: 1, Why: "moves the legacy scope to the org a superuser names",
+	},
+	astcensus.Key("internal/queryapi/pdp/operation.go", "Gate.AuthorizeOperation", "call pepgate.Legacy"): {
+		Count: 2, Why: "a GraphQL operation the gate does not decide (the legacy closure) and the roots of a decided operation that are not enforced",
+	},
+	astcensus.Key("internal/queryapi/pdp/operation.go", "mergeScopes", "call pepgate.Allowlist"): {
+		Count: 1, Why: "an enforced scope comes from the PDP decision alone",
+	},
+	astcensus.Key("internal/queryapi/pdp/pdp.go", "Gate.Authorize", "call pepgate.Legacy"): {
+		Count: 3, Why: "a route not enforced (nil gate, cell off) and an enforced row asked with no organization (only a superuser passes, product rule 1)",
+	},
+	astcensus.Key("internal/queryapi/pdp/pdp.go", "Gate.scopeOf", "call pepgate.Allowlist"): {
+		Count: 1, Why: "an enforced scope comes from the PDP decision alone",
+	},
+	astcensus.Key("internal/queryapi/pdp/pdp.go", "Gate.scopeOf", "call pepgate.Organization"): {
+		Count: 3, Why: "an enforced scope comes from the PDP decision alone",
+	},
+	astcensus.Key("internal/queryapi/server/ingress_scope.go", "withLegacyScope", "call pepgate.Legacy"): {
+		Count: 1, Why: "every accepted caller of a GraphQL ingress",
+	},
+	astcensus.Key("internal/queryapi/server/rest_access.go", "legacyClaims", "call pepgate.Legacy"): {
+		Count: 1, Why: "an accepted caller the PDP does not decide (HS256 and edge tokens)",
 	},
 }
 
@@ -39,72 +81,54 @@ func TestOnlyTheListedFilesBuildAScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	trackRepoHere(t)
-	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--", "*.go").Output()
+	astcensus.Check(t, root, scopeRule, scopeSites)
+}
+
+func TestLegacyCensusNamesAPlantedSite(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "package x\n\nimport \"" + importPath + "\"\n\nfunc Planted() { pepgate.Organization() }\n"
+	if err := os.WriteFile(filepath.Join(root, "internal", "x", "x.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := scopeRule
+	rule.Dirs = []string{"internal/x"}
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
 	if err != nil {
-		t.Fatalf("git ls-files: %v", err)
+		t.Fatal(err)
 	}
-	found := map[string]map[string]bool{}
-	fset := token.NewFileSet()
-	for _, rel := range strings.Split(string(out), "\x00") {
-		if rel == "" || strings.HasSuffix(rel, "_test.go") || strings.HasPrefix(rel, "internal/queryapi/pepgate/") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, filepath.Join(root, rel), nil, parser.SkipObjectResolution)
-		if err != nil {
-			continue
-		}
-		local := ""
-		for _, spec := range file.Imports {
-			if path, _ := strconv.Unquote(spec.Path.Value); path == importPath {
-				local = "pepgate"
-				if spec.Name != nil {
-					local = spec.Name.Name
-				}
-			}
-		}
-		if local == "" {
-			continue
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == local {
-				if found[sel.Sel.Name] == nil {
-					found[sel.Sel.Name] = map[string]bool{}
-				}
-				found[sel.Sel.Name][rel] = true
-			}
-			return true
-		})
-	}
-	for constructor, files := range found {
-		for file := range files {
-			if !contains(constructorSites[constructor], file) {
-				t.Errorf("%s calls pepgate.%s: only %v may", file, constructor, constructorSites[constructor])
-			}
-		}
-	}
-	var stale []string
-	for constructor, files := range constructorSites {
-		for _, file := range files {
-			if !found[constructor][file] {
-				stale = append(stale, constructor+" "+file)
-			}
-		}
-	}
-	sort.Strings(stale)
-	if len(stale) != 0 {
-		t.Errorf("stale constructor sites (no call matches): %v", stale)
+	key := astcensus.Key("internal/x/x.go", "Planted", "call pepgate.Organization")
+	if len(problems) != 1 || !strings.Contains(problems[0], key) {
+		t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
 	}
 }
 
 // The package is a leaf: it imports the standard library only, so every layer can carry a Scope.
+func TestScopeCensusNamesAnUnknownConstructor(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "package x\n\nimport \"" + importPath + "\"\n\nfunc Planted() { pepgate.Other() }\n"
+	if err := os.WriteFile(filepath.Join(root, "internal", "x", "x.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := scopeRule
+	rule.Dirs = []string{"internal/x"}
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := astcensus.Key("internal/x/x.go", "Planted", "call pepgate.Other")
+	if len(problems) != 1 || !strings.Contains(problems[0], key) {
+		t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
+	}
+}
+
 func TestPackageImportsTheStandardLibraryOnly(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -126,13 +150,4 @@ func TestPackageImportsTheStandardLibraryOnly(t *testing.T) {
 			}
 		}
 	}
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }

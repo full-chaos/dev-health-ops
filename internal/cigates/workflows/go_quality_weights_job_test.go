@@ -16,6 +16,10 @@ var pinnedDownload = regexp.MustCompile(`^actions/download-artifact@[0-9a-f]{40}
 const (
 	weightsTimingsRun = "${{ needs.go-quality-plan.outputs.queue_run || github.run_id }}"
 	weightsFetch      = `fetched="$(bash ci/shard_weights_fetch.sh "$(git rev-parse HEAD^)" "${RUNNER_TEMP}/prev-weights")" || fetch_rc=$?`
+	weightsPrevArm    = `0) prev="${fetched}"; prev_args=(-prev "${RUNNER_TEMP}/prev-weights") ;;`
+	weightsMissArm    = `3) echo "::notice title=NO EARLIER SHARD WEIGHTS::`
+	weightsErrorArm   = `*) echo "::warning title=SHARD WEIGHTS FETCH FAILED::shard_weights_fetch.sh exited ${fetch_rc}; nothing is written, the previous shard weights stay the newest"; exit 0 ;;`
+	weightsRootList   = `go list -mod=readonly -find -f '{{.ImportPath}}' ./... > "${RUNNER_TEMP}/root-packages.txt"`
 )
 
 func weightsJobViolations(t *testing.T, root string) []string {
@@ -92,8 +96,18 @@ func weightsJobViolations(t *testing.T, root string) []string {
 	if !strings.Contains(run, weightsFetch) {
 		add("the merge step does not fetch the previous table of the nearest earlier main push (%s)", weightsFetch)
 	}
-	if !strings.Contains(run, `-prev "${RUNNER_TEMP}/prev-weights"`) || !strings.Contains(run, `-legs "${RUNNER_TEMP}/leg-timings"`) {
-		add("the merge must read the previous table and the downloaded leg timings")
+	// CHAOS-15209 review r1: the previous table is read only when the fetch returned it (rc 0); a miss (rc 3) starts a
+	// new table; any other rc is an error and writes nothing, so no upload restarts the history.
+	for _, line := range []string{weightsPrevArm, weightsMissArm, weightsErrorArm} {
+		if !strings.Contains(run, line) {
+			add("the fetch status case must hold %q", line)
+		}
+	}
+	if strings.Count(run, `-prev "${RUNNER_TEMP}/prev-weights"`) != 1 || !strings.Contains(run, `"${prev_args[@]}"`) || !strings.Contains(run, `-legs "${RUNNER_TEMP}/leg-timings"`) {
+		add("the merge must read the previous table only through prev_args (rc 0) and the downloaded leg timings")
+	}
+	if !strings.Contains(run, weightsRootList) || !strings.Contains(run, `-packages "${RUNNER_TEMP}/root-packages.txt"`) {
+		add("the merge must keep only the root module's packages (%s, -packages)", weightsRootList)
 	}
 	if !strings.Contains(run, `echo "written=true" >> "${GITHUB_OUTPUT}"`) || !strings.Contains(asString(upload["if"]), "steps.merge.outputs.written == 'true'") {
 		add("the upload must run only after the merge wrote a table (steps.merge.outputs.written)")
@@ -130,6 +144,9 @@ func TestTheWeightsJobPlantedDefectsAreCaught(t *testing.T) {
 		{"a gate", mutation{gq, "    timeout-minutes: 15\n    continue-on-error: true\n    permissions:\n      contents: read\n      actions: read\n    steps:", "    timeout-minutes: 15\n    permissions:\n      contents: read\n      actions: read\n    steps:"}, "must be continue-on-error"},
 		{"this run only, never the queue run", mutation{gq, "          merge-multiple: true\n          run-id: ${{ needs.go-quality-plan.outputs.queue_run || github.run_id }}", "          merge-multiple: true\n          run-id: ${{ github.run_id }}"}, "must read go-test-timings-*"},
 		{"no previous table", mutation{gq, weightsFetch, `fetched="" || fetch_rc=$?`}, "does not fetch the previous table"},
+		{"a fetch error goes on", mutation{gq, "the previous shard weights stay the newest\"; exit 0 ;;", "the previous shard weights stay the newest\" ;;"}, "the fetch status case must hold"},
+		{"the previous table on every rc", mutation{gq, `"${prev_args[@]}"`, `-prev "${RUNNER_TEMP}/prev-weights"`}, "only through prev_args"},
+		{"no root package list", mutation{gq, `-packages "${RUNNER_TEMP}/root-packages.txt" `, ""}, "keep only the root module's packages"},
 		{"an upload after a failed merge", mutation{gq, "        if: steps.merge.outputs.written == 'true'\n", ""}, "only after the merge wrote a table"},
 		{"another retention", mutation{gq, "          name: shard-weights\n          path: ${{ runner.temp }}/shard-weights\n          retention-days: 30", "          name: shard-weights\n          path: ${{ runner.temp }}/shard-weights\n          retention-days: 14"}, "want 30 days"},
 		{"another artifact name", mutation{gq, "          name: shard-weights\n", "          name: shard-weights-v2\n"}, "must be the artifact shard-weights"},

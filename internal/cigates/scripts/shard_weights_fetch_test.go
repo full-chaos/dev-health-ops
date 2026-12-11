@@ -174,10 +174,12 @@ func weightsFetchScenarios() []scenario {
 		weightsCase("depth_bounds_the_ancestors", weightsOpts{depth: "2", runs: func(h []string) []reachRun {
 			return []reachRun{{20, h[2], true}}
 		}}, 3, nil, "shard-weights: miss ("),
-		weightsCase("an_api_failure_is_a_miss_exit_3", weightsOpts{apiFail: true}, 3, nil, "could not be read"),
-		weightsCase("an_out_dir_that_cannot_take_the_weights_is_a_miss_exit_3", weightsOpts{outClash: true, runs: func(h []string) []reachRun {
+		// CHAOS-15209 review r1: an error is not a miss. A failed list call, or a copy that may leave part of a table in
+		// OUT_DIR, exits 4, so the caller neither reads OUT_DIR nor uploads a table that restarts the history.
+		weightsCase("an_api_failure_is_an_error_exit_4", weightsOpts{apiFail: true}, 4, nil, "shard-weights: error (the run list of"),
+		weightsCase("an_out_dir_that_cannot_take_the_weights_is_an_error_exit_4", weightsOpts{outClash: true, runs: func(h []string) []reachRun {
 			return []reachRun{{30, h[3], true}}
-		}}, 3, nil, "could not be copied"),
+		}}, 4, nil, "shard-weights: error (the weights of run 30 could not be copied"),
 		weightsCase("missing_token_is_refused", weightsOpts{dropToken: true}, 2, nil, "GH_TOKEN is not set"),
 		weightsCase("missing_repository_is_refused", weightsOpts{dropRepo: true}, 2, nil, "GITHUB_REPOSITORY is not set"),
 		weightsCase("a_zero_depth_is_refused", weightsOpts{depth: "00"}, 2, nil, "SHARD_WEIGHTS_DEPTH must be a positive integer"),
@@ -209,7 +211,9 @@ func TestShardWeightsFetchScript(t *testing.T) {
 		p("only successful runs are listed", `event=push&head_sha`, `event=push&status=success&head_sha`, "nearest_ancestor_with_a_run_wins", "want"),
 		p("the download asks for another artifact", `-n shard-weights -D`, `-n reach-store -D`, "nearest_ancestor_with_a_run_wins", "want"),
 		p("a failed copy is a hit", `if ! mkdir -p "${out_dir}" 2>/dev/null || ! cp -R "${tmp}/." "${out_dir}/" 2>/dev/null; then`,
-			`mkdir -p "${out_dir}" || true; cp -R "${tmp}/." "${out_dir}/" 2>/dev/null || true; if false; then`, "an_out_dir_that_cannot_take_the_weights_is_a_miss_exit_3", "want"),
-		p("an api failure is a red exit", `2>/dev/null)" || miss "the run list of ${sha} could not be read"`, `)"`, "an_api_failure_is_a_miss_exit_3", "want"),
+			`mkdir -p "${out_dir}" || true; cp -R "${tmp}/." "${out_dir}/" 2>/dev/null || true; if false; then`, "an_out_dir_that_cannot_take_the_weights_is_an_error_exit_4", "want"),
+		p("an api failure is a red exit", `2>/dev/null)" || fail "the run list of ${sha} could not be read"`, `)"`, "an_api_failure_is_an_error_exit_4", "want"),
+		p("an api failure is a miss", `2>/dev/null)" || fail "the run list of ${sha} could not be read"`, `2>/dev/null)" || miss "the run list of ${sha} could not be read"`, "an_api_failure_is_an_error_exit_4", "want"),
+		p("an error exits 3", "  exit 4\n}", "  exit 3\n}", "an_out_dir_that_cannot_take_the_weights_is_an_error_exit_4", "want"),
 	})
 }

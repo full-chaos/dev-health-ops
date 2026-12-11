@@ -19,11 +19,12 @@ type WeightsLeg struct {
 // WeightsConfig holds the inputs of one merge: the root module path, the split tables (only a test of a split package
 // gets a test row), the previous artifact's tables by file name (a missing one is empty) and the legs of one run.
 type WeightsConfig struct {
-	Mod     string
-	Splits  Table
-	Rsplits Table
-	Prev    map[string]string
-	Legs    []WeightsLeg
+	Mod      string
+	Splits   Table
+	Rsplits  Table
+	Packages Table
+	Prev     map[string]string
+	Legs     []WeightsLeg
 }
 
 const (

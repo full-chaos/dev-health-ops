@@ -32,7 +32,7 @@ type proxiedAuthRoute struct {
 }
 
 // proxiedAuthRoutes is a copy of go-api's route table (internal/apiservice
-// authproxy.go sessionProxyRoutes, routeProxyRoutes and oauthPairProxyRoutes); the drift test below
+// authproxy.go sessionProxyRoutes, routeProxyRoutes, oauthPairProxyRoutes and oauthProxyRoutes); the drift test below
 // fails when the two differ. The session issue route (authapi.PatternIssueSession)
 // is not listed: go-api calls it with a service credential and never forwards it.
 var proxiedAuthRoutes = []proxiedAuthRoute{
@@ -56,12 +56,18 @@ var proxiedAuthRoutes = []proxiedAuthRoute{
 	{"GET /api/v1/auth/saml/{provider_id}/metadata", "AuthSAML", 0},
 	{"POST /api/v1/auth/saml/{provider_id}/initiate", "AuthSAML", 0},
 	{"POST /api/v1/auth/saml/{provider_id}/acs", "AuthSAML", 0},
+	{"GET /oauth/authorize", "AuthOAuth", 0},
+	{"POST /oauth/authorize", "AuthOAuth", 0},
 }
 
 var goAPITableLine = regexp.MustCompile(`(?m)^\t"([A-Z]+ /[^"]+)":\s+(Auth[A-Za-z]+),$`)
 
+// goAPIForwardingTable is one declaration of go-api's forwarding tables. ownerAuthenticatedRoutes, which repeats
+// forwarded keys, and every other map of authproxy.go are not read.
+var goAPIForwardingTable = regexp.MustCompile(`(?ms)^var (sessionProxyRoutes|routeProxyRoutes|oauthPairProxyRoutes|oauthProxyRoutes) = map\[string\]AuthAggregate\{\n(.*?)^\}`)
+
 // goAPIAggregateLadderKey names each go-api aggregate by its ladder key in the chart; an aggregate the chart
-// refuses to turn on (OIDC, SAML) has none.
+// refuses to turn on (OIDC, SAML) or never renders (OAuth: no AUTH_PROXY_OAUTH) has none.
 var goAPIAggregateLadderKey = map[string]string{
 	"AuthSessions": "sessions", "AuthLocalLogin": "localLogin", "AuthCredentials": "credentials", "AuthSocial": "social",
 }
@@ -94,10 +100,15 @@ func chartLadderPhases(t *testing.T) map[string]int {
 // driftProblems compares go-api's route table source with the copy.
 func driftProblems(source []byte, copied []proxiedAuthRoute, ladder map[string]int) []string {
 	table := map[string]string{}
-	for _, m := range goAPITableLine.FindAllSubmatch(source, -1) {
-		table[string(m[1])] = string(m[2])
-	}
 	var problems []string
+	for _, declaration := range goAPIForwardingTable.FindAllSubmatch(source, -1) {
+		for _, m := range goAPITableLine.FindAllSubmatch(declaration[2], -1) {
+			if _, twice := table[string(m[1])]; twice {
+				problems = append(problems, fmt.Sprintf("%s is in two of go-api's forwarding tables", m[1]))
+			}
+			table[string(m[1])] = string(m[2])
+		}
+	}
 	if len(table) == 0 {
 		return []string{"no route found in go-api's route table: the table layout changed, update this test"}
 	}
@@ -131,6 +142,58 @@ func TestProxiedRouteCopyMatchesGoAPIRouteTable(t *testing.T) {
 	}
 	for _, problem := range driftProblems(source, proxiedAuthRoutes, chartLadderPhases(t)) {
 		t.Error(problem)
+	}
+	if got := len(goAPIForwardingTable.FindAllSubmatch(source, -1)); got != 4 {
+		t.Errorf("%d of go-api's 4 forwarding tables found: the table layout changed, update this test", got)
+	}
+}
+
+// withoutForwardingLine is source with key's line removed from the declaration of table only.
+func withoutForwardingLine(t *testing.T, source []byte, table, key string) []byte {
+	t.Helper()
+	text := string(source)
+	start := strings.Index(text, "\nvar "+table+" = map[string]AuthAggregate{\n")
+	if start < 0 {
+		t.Fatalf("%s is not declared", table)
+	}
+	end := start + strings.Index(text[start:], "\n}\n")
+	line := regexp.MustCompile(`\n\t"` + regexp.QuoteMeta(key) + `":\s+Auth[A-Za-z]+,`).FindStringIndex(text[start:end])
+	if line == nil {
+		t.Fatalf("%s is not in %s", key, table)
+	}
+	return []byte(text[:start+line[0]] + text[start+line[1]:])
+}
+
+// A forwarding entry deleted from go-api's tables is drift, also when the same key stays in ownerAuthenticatedRoutes.
+func TestDriftSeesAForwardingEntryMaskedByTheOwnerMap(t *testing.T) {
+	source, err := os.ReadFile("../../apiservice/authproxy.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for table, keys := range map[string][]string{
+		"oauthProxyRoutes":   {"POST /oauth/authorize"},
+		"sessionProxyRoutes": {"POST /api/v1/auth/change-password", "POST /api/v1/auth/switch-org"},
+	} {
+		for _, key := range keys {
+			if len(driftProblems(withoutForwardingLine(t, source, table, key), proxiedAuthRoutes, chartLadderPhases(t))) == 0 {
+				t.Errorf("%s deleted from %s is not drift", key, table)
+			}
+		}
+	}
+}
+
+// One key in two of go-api's forwarding tables is drift.
+func TestDriftRefusesAKeyInTwoForwardingTables(t *testing.T) {
+	source := []byte("var sessionProxyRoutes = map[string]AuthAggregate{\n\t\"POST /api/v1/auth/refresh\": AuthSessions,\n}\n\n" +
+		"var routeProxyRoutes = map[string]AuthAggregate{\n\t\"POST /api/v1/auth/refresh\": AuthSessions,\n}\n")
+	var copied []proxiedAuthRoute
+	for _, r := range proxiedAuthRoutes {
+		if r.key == "POST /api/v1/auth/refresh" {
+			copied = append(copied, r)
+		}
+	}
+	if len(driftProblems(source, copied, chartLadderPhases(t))) == 0 {
+		t.Error("POST /api/v1/auth/refresh in two forwarding tables is not drift")
 	}
 }
 

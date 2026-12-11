@@ -121,13 +121,8 @@ func TestLiveE2EGoAPIEnvIsProdsFlagSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FAIL: go-api refuses the proxy flags: %v", err)
 	}
-	for agg, want := range map[apiservice.AuthAggregate]bool{
-		apiservice.AuthSessions: true, apiservice.AuthLocalLogin: true, apiservice.AuthSocial: true,
-		apiservice.AuthCredentials: true, apiservice.AuthOIDC: false, apiservice.AuthSAML: false,
-	} {
-		if cfg.Enabled(agg) != want {
-			t.Errorf("FAIL: go-api %s enabled=%v, prod %v", agg, cfg.Enabled(agg), want)
-		}
+	for _, problem := range goAPIProxyFlagProblems(cfg) {
+		t.Error(problem)
 	}
 	if cfg.OrgProvisioningOn() {
 		t.Error("FAIL: AUTH_PROXY_ORG_PROVISIONING is on; prod has it off")
@@ -148,6 +143,40 @@ func TestLiveE2EGoAPIEnvIsProdsFlagSet(t *testing.T) {
 	}
 	if env["AUTH_WORKLOAD_BOOTSTRAP_FILE"] == "" || env["AUTH_WORKLOAD_ISSUER"] != env["AUTH_ACCESS_TOKEN_ISSUER"] {
 		t.Errorf("FAIL: the workload inputs are incomplete or the workload issuer differs from the access token issuer")
+	}
+}
+
+// goAPIProxyFlagProblems names each go-api aggregate whose state differs from prod's.
+func goAPIProxyFlagProblems(cfg apiservice.AuthProxyConfig) []string {
+	prod := map[apiservice.AuthAggregate]bool{
+		apiservice.AuthSessions: true, apiservice.AuthLocalLogin: true, apiservice.AuthSocial: true,
+		apiservice.AuthCredentials: true, apiservice.AuthOIDC: false, apiservice.AuthSAML: false, apiservice.AuthOAuth: false,
+	}
+	var problems []string
+	for _, agg := range apiservice.AuthAggregates {
+		want, named := prod[agg]
+		if !named {
+			problems = append(problems, fmt.Sprintf("FAIL: go-api %s has no prod state here: name it", agg))
+			continue
+		}
+		if cfg.Enabled(agg) != want {
+			problems = append(problems, fmt.Sprintf("FAIL: go-api %s enabled=%v, prod %v", agg, cfg.Enabled(agg), want))
+		}
+	}
+	return problems
+}
+
+// AUTH_PROXY_OAUTH is dark in prod: a planted on value in go-api's live e2e environment is a difference the check names.
+func TestLiveE2EGoAPIFlagCheckRefusesAPlantedOAuthFlag(t *testing.T) {
+	env := liveStackEnv(t, "go-api")
+	env[apiservice.AuthProxyFlagEnv(apiservice.AuthOAuth)] = "true"
+	cfg, err := apiservice.ParseAuthProxyConfig(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	if err != nil {
+		t.Fatalf("FAIL: go-api refuses the planted environment: %v", err)
+	}
+	problems := goAPIProxyFlagProblems(cfg)
+	if !strings.Contains(strings.Join(problems, "\n"), string(apiservice.AuthOAuth)+" enabled=true") {
+		t.Errorf("FAIL: AUTH_PROXY_OAUTH=true in go-api's live e2e environment is not refused: %v", problems)
 	}
 }
 

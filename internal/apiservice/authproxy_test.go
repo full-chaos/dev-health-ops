@@ -63,6 +63,11 @@ var (
 		"GET /api/v1/auth/oauth/{provider_id}/authorize":  AuthOIDC,
 		"POST /api/v1/auth/oauth/{provider_id}/callback":  AuthOIDC,
 	}
+	// wantOAuthProxyRoutes is auth-service's OAuth authorize pair (CHAOS-12255): nothing else of its OAuth server.
+	wantOAuthProxyRoutes = map[string]AuthAggregate{
+		"GET /oauth/authorize":  AuthOAuth,
+		"POST /oauth/authorize": AuthOAuth,
+	}
 )
 
 func lookupFrom(env map[string]string) func(string) (string, bool) {
@@ -92,7 +97,7 @@ func mustProxyConfig(t *testing.T, env map[string]string) AuthProxyConfig {
 func TestAuthProxyFlagNamesAreTheDocumentedOnes(t *testing.T) {
 	want := map[AuthAggregate]string{
 		AuthSessions: "AUTH_PROXY_SESSIONS", AuthLocalLogin: "AUTH_PROXY_LOCAL_LOGIN", AuthCredentials: "AUTH_PROXY_CREDENTIALS",
-		AuthSocial: "AUTH_PROXY_SOCIAL", AuthOIDC: "AUTH_PROXY_OIDC", AuthSAML: "AUTH_PROXY_SAML",
+		AuthSocial: "AUTH_PROXY_SOCIAL", AuthOIDC: "AUTH_PROXY_OIDC", AuthSAML: "AUTH_PROXY_SAML", AuthOAuth: "AUTH_PROXY_OAUTH",
 	}
 	if len(AuthAggregates) != len(want) {
 		t.Fatalf("%d aggregates, want %d", len(AuthAggregates), len(want))
@@ -111,7 +116,7 @@ func TestAuthProxyFlagNamesAreTheDocumentedOnes(t *testing.T) {
 func TestAuthProxyEveryFlagDefaultsOff(t *testing.T) {
 	for name, env := range map[string]map[string]string{
 		"unset":           {},
-		"empty":           {AuthProxyFlagEnv(AuthSessions): "", AuthProxyFlagEnv(AuthSAML): " "},
+		"empty":           {AuthProxyFlagEnv(AuthSessions): "", AuthProxyFlagEnv(AuthSAML): " ", AuthProxyFlagEnv(AuthOAuth): "\t"},
 		"url only":        {EnvAuthProxyURL: "http://auth-service:8095"},
 		"explicit false":  {EnvAuthProxyURL: "http://auth-service:8095", AuthProxyFlagEnv(AuthSessions): "false"},
 		"process default": nil,
@@ -191,6 +196,14 @@ func TestAuthProxyRouteMapIsTheD1Map(t *testing.T) {
 		method, _, _ := strings.Cut(key, " ")
 		if wrapped, ok := oauthPairAggregate(method, oauthPairPattern); !ok || wrapped != aggregate {
 			t.Errorf("%s: the mounted pair %s %s carries no %s wrapper", key, method, oauthPairPattern, aggregate)
+		}
+	}
+	if len(oauthProxyRoutes) != len(wantOAuthProxyRoutes) {
+		t.Fatalf("OAuth map size %d, want %d", len(oauthProxyRoutes), len(wantOAuthProxyRoutes))
+	}
+	for key, aggregate := range wantOAuthProxyRoutes {
+		if oauthProxyRoutes[key] != aggregate {
+			t.Errorf("OAuth route %s -> %q, want %q", key, oauthProxyRoutes[key], aggregate)
 		}
 	}
 	mounted := map[string]bool{}
@@ -506,18 +519,21 @@ func TestAuthProxyLeavesUnmappedAuthRoutesInGoAPI(t *testing.T) {
 
 // The workload-token exchange is internal to auth-service: every proxied
 // pattern is a public /api/v1/auth route, none is the exchange, and a request
-// for the exchange path at go-api never reaches auth-service.
+// for the exchange path at go-api never reaches auth-service. The one named
+// exception to the prefix is auth-service's OAuth authorize pair, forwarded at
+// its own path.
 func TestAuthProxyNeverForwardsTheWorkloadExchange(t *testing.T) {
-	for _, routes := range []map[string]AuthAggregate{sessionProxyRoutes, routeProxyRoutes} {
+	outsidePrefix := map[string]bool{"GET /oauth/authorize": true, "POST /oauth/authorize": true}
+	for _, routes := range []map[string]AuthAggregate{sessionProxyRoutes, routeProxyRoutes, oauthProxyRoutes} {
 		for key := range routes {
 			_, pattern, _ := strings.Cut(key, " ")
-			if !strings.HasPrefix(pattern, "/api/v1/auth/") || pattern == workloadexchange.Pattern {
+			if (!strings.HasPrefix(pattern, "/api/v1/auth/") && !outsidePrefix[key]) || pattern == workloadexchange.Pattern {
 				t.Errorf("proxied pattern %s is outside /api/v1/auth/ or is the exchange", pattern)
 			}
 		}
 	}
 	stub := newStubUpstream(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	handler := proxyFixture(t, mustProxyConfig(t, allOn(stub.URL)))
+	handler := newOAuthFixture(t, mustProxyConfig(t, allOn(stub.URL)), quietLogger(), nil).handler
 	for _, target := range []string{workloadexchange.Pattern, "/api/v1/auth/../.." + workloadexchange.Pattern, "/api/v1/auth" + workloadexchange.Pattern} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, proxyCall{method: http.MethodPost, target: target, body: "grant_type=x"}.request(t))
@@ -907,6 +923,11 @@ func TestConfigureLogsTheAuthProxyRouting(t *testing.T) {
 			env:  ownedUsersFlags(map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", AuthProxyFlagEnv(AuthSAML): "true"}),
 			host: "auth-service.internal:8095",
 			on:   ownedUsersOn(map[string]bool{string(AuthSAML): true}),
+		},
+		"and oauth": {
+			env:  ownedUsersFlags(map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", AuthProxyFlagEnv(AuthOAuth): "true"}),
+			host: "auth-service.internal:8095",
+			on:   ownedUsersOn(map[string]bool{string(AuthOAuth): true}),
 		},
 		"service account keys explicit false": {
 			env:  ownedUsersFlags(map[string]string{EnvAuthProxyURL: "http://auth-service.internal:8095/", EnvAuthProxyServiceAccountKeys: "false"}),

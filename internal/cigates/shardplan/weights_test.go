@@ -1,0 +1,138 @@
+package shardplan_test
+
+import (
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
+)
+
+// CHAOS-15209: the shard-weights artifact a push to main writes from the timings of its passed legs. Every package and
+// test name here is synthetic.
+
+func mergeWeights(t *testing.T, c shardplan.WeightsConfig) map[string]string {
+	t.Helper()
+	out, r := shardplan.WeightsMerge(c)
+	if r.Code != 0 {
+		t.Fatalf("WeightsMerge: exit %d, stderr %q", r.Code, r.Stderr)
+	}
+	return out
+}
+
+// dataRows is a table's rows without its comment line.
+func dataRows(table string) []string {
+	var out []string
+	for _, line := range strings.Split(strings.TrimSuffix(table, "\n"), "\n") {
+		if line != "" && !strings.HasPrefix(line, "#") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func passedLeg(name, rows string) shardplan.WeightsLeg {
+	return shardplan.WeightsLeg{Name: name, Outcome: "success", Rows: rows}
+}
+
+// A test row weighs the median of its last five values, a race row the largest of them rounded up; a sixth value pushes
+// the oldest out, so one slow run moves a test row by one rank only.
+func TestWeightsMergeTakesTheMedianOfTheLastFiveTestValuesAndTheMaxOfTheRaceValues(t *testing.T) {
+	t.Parallel()
+	out := mergeWeights(t, shardplan.WeightsConfig{
+		Mod: mod,
+		Prev: map[string]string{
+			shardplan.TestPackagesTable: "# old\na\t42\t0\t10.00,41.00,42.00,300.00,43.00\n",
+			shardplan.RacePackagesTable: "a\t13\t0\t10.00,12.50\n",
+		},
+		Legs: []shardplan.WeightsLeg{
+			passedLeg("test-1-of-2", mod+"/a\t\tpass\t40.996\n"),
+			passedLeg("race-1-of-2", mod+"/a\t\tpass\t11.2\n"),
+		},
+	})
+	if got, want := dataRows(out[shardplan.TestPackagesTable]), []string{"a\t42\t0\t41.00,42.00,300.00,43.00,41.00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("test-packages rows %q, want %q (median of the last 5 values)", got, want)
+	}
+	if got, want := dataRows(out[shardplan.RacePackagesTable]), []string{"a\t13\t0\t10.00,12.50,11.20"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("race-packages rows %q, want %q (largest value, rounded up)", got, want)
+	}
+	for _, name := range shardplan.WeightsTables {
+		if !strings.HasPrefix(out[name], "# shard-weights v1 "+name+" ") {
+			t.Errorf("%s does not start with its header line: %q", name, out[name])
+		}
+	}
+}
+
+// A row this run did not measure keeps its values and ages by one; past the age bound it is dropped (its package is gone).
+func TestWeightsMergeCarriesAnUnmeasuredKeyForwardAndDropsItPastTheMaxAge(t *testing.T) {
+	t.Parallel()
+	out := mergeWeights(t, shardplan.WeightsConfig{
+		Mod: mod,
+		Prev: map[string]string{shardplan.TestPackagesTable: "b\t7\t3\t7.00\nc\t9\t" + strconv.Itoa(shardplan.WeightsMaxAge) + "\t9.00\nbad row\n"},
+		Legs: []shardplan.WeightsLeg{passedLeg("test-1-of-1", mod+"/a\t\tpass\t5\n")},
+	})
+	if got, want := dataRows(out[shardplan.TestPackagesTable]), []string{"a\t5\t0\t5.00", "b\t7\t4\t7.00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("test-packages rows %q, want %q", got, want)
+	}
+}
+
+// Only a leg whose step passed is a measurement: a red, cancelled or timed-out leg (or one with no outcome file) adds
+// nothing, and a run with no passed leg writes no table.
+func TestWeightsMergeDropsTheTimingsOfALegThatDidNotPass(t *testing.T) {
+	t.Parallel()
+	c := shardplan.WeightsConfig{Mod: mod, Legs: []shardplan.WeightsLeg{
+		passedLeg("test-1-of-3", mod+"/a\t\tpass\t10\n"),
+		{Name: "test-2-of-3", Outcome: "failure", Rows: mod + "/b\t\tpass\t50\n"},
+		{Name: "test-3-of-3", Rows: mod + "/c\t\tpass\t60\n"},
+	}}
+	out, r := shardplan.WeightsMerge(c)
+	if r.Code != 0 {
+		t.Fatalf("exit %d: %s", r.Code, r.Stderr)
+	}
+	if got, want := dataRows(out[shardplan.TestPackagesTable]), []string{"a\t10\t0\t10.00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("test-packages rows %q, want only the passed leg's %q", got, want)
+	}
+	if !strings.Contains(r.Stderr, "2 dropped (test-2-of-3 failure, test-3-of-3 none)") {
+		t.Errorf("stderr %q does not name the dropped legs", r.Stderr)
+	}
+	c.Legs = c.Legs[1:]
+	if out, r := shardplan.WeightsMerge(c); r.Code != 2 || out != nil || !strings.Contains(r.Stderr, "no leg passed") {
+		t.Errorf("no passed leg: exit %d, tables %v, stderr %q; want exit 2 and no table", r.Code, out, r.Stderr)
+	}
+}
+
+// The package events of one package add up (the parts of a split package, the chunks of a long name list); only the
+// top-level tests of a split package get a test row; a package of another module and a subtest get none; an unreadable
+// timing row is counted, never guessed.
+func TestWeightsMergeSumsThePackageEventsAndKeepsTheTopLevelTestsOfSplitPackages(t *testing.T) {
+	t.Parallel()
+	out, r := shardplan.WeightsMerge(shardplan.WeightsConfig{
+		Mod:     mod,
+		Splits:  tbl("splits.tsv", "s\t2\n"),
+		Rsplits: tbl("rsplits.tsv", "r\t2\n"),
+		Legs: []shardplan.WeightsLeg{
+			passedLeg("test-1-of-2", mod+"/s\t\tpass\t20\n"+mod+"/s\tTestA\tpass\t12\n"+mod+"/s\tTestA/sub\tpass\t30\n"+mod+"/b\tTestB\tpass\t5\n"+mod+"/b\t\tskip\t0\n"),
+			passedLeg("test-2-of-2", mod+"/s\t\tpass\t15\n"+mod+"\t\tpass\t2\nexample.com/other\t\tpass\t99\nnot a row\n"+mod+"/s\t\tpass\tslow\n"),
+			passedLeg("race-1-of-1", mod+"/r\tTestR\tfail\t8.5\n"+mod+"/r\t\tfail\t9\n"),
+			passedLeg("static", mod+"/x\t\tpass\t1\n"),
+		},
+	})
+	if r.Code != 0 {
+		t.Fatalf("exit %d: %s", r.Code, r.Stderr)
+	}
+	want := map[string][]string{
+		shardplan.TestPackagesTable: {".\t2\t0\t2.00", "s\t35\t0\t35.00"},
+		shardplan.TestTestsTable:    {"s\tTestA\t12\t0\t12.00"},
+		shardplan.RacePackagesTable: {"r\t9\t0\t9.00"},
+		shardplan.RaceTestsTable:    {"r\tTestR\t9\t0\t8.50"},
+	}
+	for name, rows := range want {
+		if got := dataRows(out[name]); !reflect.DeepEqual(got, rows) {
+			t.Errorf("%s rows %q, want %q", name, got, rows)
+		}
+	}
+	if !strings.Contains(r.Stderr, "3 leg(s) read") || !strings.Contains(r.Stderr, "2 timing row(s)") {
+		t.Errorf("stderr %q: want 3 legs read and 2 unreadable timing rows", r.Stderr)
+	}
+}

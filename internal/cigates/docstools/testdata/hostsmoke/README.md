@@ -1,9 +1,17 @@
 # Recorded Python/Go parity cases, host-smoke (CHAOS-10434)
 
 One directory per case. The Python side was recorded once, locally, with Python 3.14.7 and `scripts/check_docs_cloudflare_host.py`
-as at ops `256f1ea0a` (merge base), by `../refusals/record_host_smoke.py.frozen` (kept as text, never run in CI; the script it
-drives is frozen beside it). The recorder starts one raw-bytes TLS server per case (a self-made certificate, trusted
-through `SSL_CERT_FILE`), runs the script against it and stores what it did.
+as at ops `256f1ea0a` (merge base), by `../refusals/record_host_smoke.py.frozen` (kept as text, never run in CI). The recorder starts one raw-bytes TLS
+server per case (a self-made certificate, trusted through `SSL_CERT_FILE`), runs the script against it and stores what it did.
+
+To record again (by hand, outside CI): the script the recorder drives is no longer in the tree. Its pinned source is the
+frozen copy at ops `4f5341ffd7bdf58e38d5bb8aece5e1d3c03ecb09`:
+
+1. `git show 4f5341ffd7bdf58e38d5bb8aece5e1d3c03ecb09:internal/cigates/docstools/testdata/refusals/check_docs_cloudflare_host.py.frozen > "$SCRIPT"`;
+   `OUTDIR` is an empty scratch directory.
+2. Check that the script exists before any case is recorded: `test -s "$SCRIPT" || exit 1`. The recorder does not check
+   it, and with no script every case would store Python's "can't open file" error as its recording.
+3. `python3.14 ../refusals/record_host_smoke.py.frozen "$SCRIPT" "$OUTDIR"`; copy only the case directories kept here.
 
 | file | meaning |
 | --- | --- |
@@ -17,7 +25,8 @@ through `SSL_CERT_FILE`), runs the script against it and stores what it did.
 | `hang` | the server never answers `/use/`; Python waited 20 s; replayed in-process by `TestHostSmokeRequestTimeout` |
 | `go/` | the Go answer where it differs from Python (rc, stdout, stderr, requests); the case differs from Python on purpose |
 
-The cases were cut from 146 to 31, one per outcome class (exit code and first stderr/stdout line kind). `TestHostSmokeCasesRunLiveThroughTheCLI` replays every case (row count pinned) through the built cigate binary. For rc 2 the
+The cases were cut from 146 to 69: one case per decision point of `hostsmoke.go` and `hostsmoke_dial.go` (a branch, or a
+case-fold, trim or last-wins rule) that no in-process test reaches. `TestHostSmokeCasesRunLiveThroughTheCLI` replays every case (row count pinned) through the built cigate binary. For rc 2 the
 usage text differs by design (argparse vs the Go verb); the message after `error: ` must equal.
 
 Not recorded, by decision: the retry loop (6 attempts, 10 s apart) stays in the workflow; the proxy behaviour is

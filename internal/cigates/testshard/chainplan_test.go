@@ -200,6 +200,54 @@ func TestTheChainAwarePlanPutsTheChainedPartsApart(t *testing.T) {
 	}
 }
 
+// chainRuleFixtures: one fixture per rule of the chain-aware test plan, each with a wall limit the real plan keeps.
+var chainRuleFixtures = []struct {
+	rule string
+	f    chainFixture
+}{
+	{
+		rule: "a part weighs the test rows cut to it",
+		f: chainFixture{count: 2, serial: "none", weights: map[string]int{"s": 200, "t": 200}, splits: map[string]int{"s": 2, "t": 2},
+			tests: map[string]map[string]int{"s": {"TestA": 190, "TestB": 10}, "t": {"TestC": 190, "TestD": 10}}, pkgs: []string{"s", "t"}, limit: 250},
+	},
+	{
+		rule: "a part takes its share of what the rows leave of the package weight",
+		f: chainFixture{count: 2, serial: "g", weights: map[string]int{"g": 200, "s": 400}, splits: map[string]int{"s": 2},
+			tests: map[string]map[string]int{"s": {"TestA": 150, "TestB": 1}}, pkgs: []string{"g", "s"}, limit: 360},
+	},
+	{
+		rule: "the chain pass counts the serial load",
+		f: chainFixture{count: 2, serial: "g", weights: map[string]int{"g": 200, "s": 200}, splits: map[string]int{"s": 2},
+			pkgs: []string{"g", "s"}, limit: 250},
+	},
+	{
+		rule: "the rest goes under the highest modelled wall",
+		f: chainFixture{count: 2, serial: "g", weights: map[string]int{"g": 280, "s": 291, "r1": 100, "r2": 40}, splits: map[string]int{"s": 2},
+			tests: map[string]map[string]int{"s": {"TestA": 290, "TestB": 1}}, pkgs: []string{"g", "r1", "r2", "s"}, limit: 310},
+	},
+}
+
+// Each rule of the chain-aware plan keeps its fixture under the wall model. The control: the rest-under-the-wall plan with its
+// 40 s package moved onto the serial shard (where the plan puts it without the wall rule) must fail the same model.
+func TestTheChainPlanKeepsEachChainRuleUnderItsLimit(t *testing.T) {
+	t.Parallel()
+	for _, c := range chainRuleFixtures {
+		for _, d := range chainPlanDefects(fixturePlan(t, c.f, true), c.f.limit) {
+			t.Errorf("%s: %s", c.rule, d)
+		}
+	}
+	last := chainRuleFixtures[len(chainRuleFixtures)-1]
+	planted := fixturePlan(t, last.f, true)
+	if len(planted) != 2 || planted[0].rest < 40 {
+		t.Fatalf("%s: the plan %+v no longer holds the 40 s rest package on shard 1: update this control", last.rule, planted)
+	}
+	planted[0].rest -= 40
+	planted[1].rest += 40
+	if d := chainPlanDefects(planted, last.f.limit); len(d) == 0 {
+		t.Errorf("%s: the plan with the rest moved under the serial package passed the wall model: the cell cannot fail", last.rule)
+	}
+}
+
 // solo packages run after the shard's other packages, which the chain model does not cover: chain=1 refuses a solo file.
 func TestTheChainAwarePlanRefusesASoloFile(t *testing.T) {
 	t.Parallel()

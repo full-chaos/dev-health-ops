@@ -90,7 +90,7 @@ real ones"). Treat PARITY? rows as "check this first", not "this is broken".
 45 non-test call sites total. **43 are INFRA**: pagination cursors
 (GitHub/GitLab/Jira/PagerDuty API page numbers), HTTP headers,
 cron-expression fields (`internal/scheduler/sync/cron.go`), CLI/env config
-(`internal/platform/config/config.go`), job-contract registry version keys
+(`internal/platform/config/config_env.go`, `config_queues.go`), job-contract registry version keys
 (`internal/jobcontract/registry.go`), or budget/backfill counters
 (`internal/syncdispatchruntime/*`, `internal/scheduler/sync/*`) -- by
 inspection, no Python `int()` counterpart to port against. Not tabled

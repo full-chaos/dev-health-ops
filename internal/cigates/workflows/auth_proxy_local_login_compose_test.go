@@ -126,11 +126,15 @@ func mergedServiceEnv(base envComposeFile, over *envComposeFile) map[string]map[
 }
 
 // proxyFlagOn reads an AUTH_PROXY_* flag as internal/apiservice proxySwitch does: unset, a pass-through or blank is off,
-// strconv.ParseBool decides otherwise, and a value it cannot parse is on.
+// strconv.ParseBool decides otherwise, and a value it cannot parse is on. A compose interpolation left after
+// expandDefaults (${V}, $V, ${V:+x}) fails closed: AUTH_PROXY_LOCAL_LOGIN reads off, every other flag reads on.
 func proxyFlagOn(svc map[string]*string, key string) bool {
 	v := svc[key]
 	if v == nil || strings.TrimSpace(*v) == "" {
 		return false
+	}
+	if strings.Contains(*v, "$") {
+		return key != "AUTH_PROXY_LOCAL_LOGIN"
 	}
 	on, err := strconv.ParseBool(strings.TrimSpace(*v))
 	return err != nil || on

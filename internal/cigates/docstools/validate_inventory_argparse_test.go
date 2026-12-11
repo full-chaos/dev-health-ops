@@ -9,7 +9,7 @@ import (
 const ivUsageText = "usage: cigate docs validate-inventory-review [--generated-json GENERATED_JSON] [--inventory-dir INVENTORY_DIR] [--ia-dir IA_DIR]\n" +
 	"cigate docs validate-inventory-review: error: "
 
-const ivArgvRows = 33
+const ivArgvRows = 34
 
 // The argument parsing of validate-inventory-review (dcParseFlags, CHAOS-15213 slice C3): one row per outcome class: the
 // defaults, a value, "--name=value", a missing value, a value that is empty or starts with "-" (including "-h" and "--"
@@ -34,7 +34,8 @@ func TestValidateInventoryArgumentParsing(t *testing.T) {
 		{argv: []string{"--bogus"}, rc: 2, errMsg: "unrecognized arguments: --bogus\n"},
 		{argv: []string{"--g", "x"}, rc: 2, errMsg: "unrecognized arguments: --g\n"},
 		{argv: []string{"--i"}, rc: 2, errMsg: "unrecognized arguments: --i\n"},
-		{argv: []string{"--ia="}, rc: 2, errMsg: "argument --ia: expected one argument\n"},
+		{argv: []string{"--ia="}, rc: 2, errMsg: "unrecognized arguments: --ia=\n"},
+		{argv: []string{"--ia-dir="}, rc: 2, errMsg: "argument --ia-dir: expected one argument\n"},
 		{argv: []string{"--generated-json"}, rc: 2, errMsg: "argument --generated-json: expected one argument\n"},
 		{argv: []string{"--inventory-dir"}, rc: 2, errMsg: "argument --inventory-dir: expected one argument\n"},
 		{argv: []string{"--ia-dir"}, rc: 2, errMsg: "argument --ia-dir: expected one argument\n"},

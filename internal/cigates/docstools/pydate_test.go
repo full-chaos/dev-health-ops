@@ -13,7 +13,7 @@ func TestDateReaderTakesOnlyYYYYMMDD(t *testing.T) {
 		}
 	}
 	for _, in := range []string{"20260716", "2026-W29-4", "2026W294", "2026-07-16xx", "2026-7-16", "２０２６-07-16", "", "2026-07-1", " 2026-07-16"} {
-		if _, err := pdFromISOFormat(in); err == nil || !strings.HasPrefix(err.Error(), "Invalid isoformat string: ") {
+		if _, err := pdFromISOFormat(in); err == nil || !strings.HasPrefix(err.Error(), "ValueError: Invalid isoformat string: ") {
 			t.Errorf("%q: got %v, want an invalid-format refusal", in, err)
 		}
 	}

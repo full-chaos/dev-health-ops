@@ -5,7 +5,7 @@ import "time"
 // pdFromISOFormat reads a date written YYYY-MM-DD with ASCII digits. Any other text is "Invalid isoformat string"; an
 // impossible date is refused with the reason of ylCheckDate.
 func pdFromISOFormat(s string) (time.Time, error) {
-	invalid := puValueError{"Invalid isoformat string: " + a1Repr(s)}
+	invalid := a1Exception{"ValueError", "Invalid isoformat string: " + a1Repr(s)}
 	if len(s) != 10 || s[4] != '-' || s[7] != '-' {
 		return time.Time{}, invalid
 	}
@@ -26,7 +26,7 @@ func pdFromISOFormat(s string) (time.Time, error) {
 		return time.Time{}, invalid
 	}
 	if err := ylCheckDate(year, month, day); err != nil {
-		return time.Time{}, puValueError{err.(ylError).msg}
+		return time.Time{}, a1Exception{"ValueError", err.(a1Exception).msg}
 	}
 	return time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC), nil
 }

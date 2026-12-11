@@ -278,7 +278,7 @@ Each row is in the refusal table `cmd/cigate/docs_checks_refusals_test.go` (96 r
 
 - Arguments: no abbreviation of an option, no `-h`/`--help` (exit 0 in Python, exit 2 here), no `--`, no value that starts with `-` (a
   negative number, `"-a b"`, `--site-dir=-x`), no empty value (`Path("")` is `.` in Python). Exit code 2 and a usage line; the text differs from argparse's.
-- A bracketed netloc (`//[::1]/x`): Python validates the host as an IP address and accepts a valid one; Go refuses every bracketed netloc
+- A bracketed netloc (`//[::1]/x`): validated as an IP address by the one URL splitter of every docs check (CHAOS-15213 slice C1); a valid one passes as a link to another site, an unclosed or invalid one is refused with the Python text. Before the merge of the two splitters the link and search checks refused every bracketed netloc (STRICTER).
   (an unclosed or stray bracket is Python's own `Invalid IPv6 URL`).
 - JSON: a lone surrogate escape (`"\ud800"`) is refused (the Python str keeps it); nesting deeper than 500 is refused (Python raises
   `RecursionError` near 990); the error text of a malformed file is Go's, not `JSONDecodeError`'s, with the same exit code. NaN, Infinity and -Infinity are accepted as Python does.

@@ -1,13 +1,10 @@
 package docstools
 
 import (
-	"errors"
-	"io"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -17,12 +14,7 @@ import (
 // Python 3.14 behaviour the link verbs (check-docs-links, check-external-links) rely on, prefix pu: urllib.parse.urlsplit
 // and unquote, the hostname and port of a SplitResult, str.lower(), the str \w class of re, os.path.realpath (what
 // Path.resolve() calls) and PurePath.suffix. Each one copies the stdlib source of that version, refusals included: a
-// ValueError of Python is a puValueError here.
-
-// puValueError is a ValueError that Python raised, so the script stopped with a traceback.
-type puValueError struct{ msg string }
-
-func (e puValueError) Error() string { return e.msg }
+// ValueError of Python is an a1Exception of kind "ValueError" here.
 
 // puWord is Python's str \w as a Go regexp class: str.isalnum() or "_" (letters and numbers of any script).
 const puWord = `\p{L}\p{N}_`
@@ -99,7 +91,7 @@ func puURLSplit(url string) (puSplitResult, error) {
 		s.netloc, url = rest[:end], rest[end:]
 		open, closed := strings.Contains(s.netloc, "["), strings.Contains(s.netloc, "]")
 		if open != closed {
-			return s, puValueError{"Invalid IPv6 URL"}
+			return s, a1Exception{"ValueError", "Invalid IPv6 URL"}
 		}
 		if open {
 			if err := puCheckBracketedNetloc(s.netloc); err != nil {
@@ -123,11 +115,11 @@ func puCheckBracketedNetloc(netloc string) error {
 	var host string
 	if has {
 		if before != "" {
-			return puValueError{"Invalid IPv6 URL"}
+			return a1Exception{"ValueError", "Invalid IPv6 URL"}
 		}
 		h, port, _ := strings.Cut(bracketed, "]")
 		if port != "" && !strings.HasPrefix(port, ":") {
-			return puValueError{"Invalid IPv6 URL"}
+			return a1Exception{"ValueError", "Invalid IPv6 URL"}
 		}
 		host = h
 	} else {
@@ -135,15 +127,15 @@ func puCheckBracketedNetloc(netloc string) error {
 	}
 	if strings.HasPrefix(host, "v") || strings.HasPrefix(host, "V") {
 		if !puIPvFuture.MatchString(host) {
-			return puValueError{"IPvFuture address is invalid"}
+			return a1Exception{"ValueError", "IPvFuture address is invalid"}
 		}
 		return nil
 	}
 	if puIPv4(host) {
-		return puValueError{"An IPv4 address cannot be in brackets"}
+		return a1Exception{"ValueError", "An IPv4 address cannot be in brackets"}
 	}
 	if !puIPv6(host) {
-		return puValueError{a1Repr(host) + " does not appear to be an IPv4 or IPv6 address"}
+		return a1Exception{"ValueError", a1Repr(host) + " does not appear to be an IPv4 or IPv6 address"}
 	}
 	return nil
 }
@@ -256,7 +248,7 @@ func puCheckNetloc(netloc string) error {
 		return nil
 	}
 	if strings.ContainsAny(n2, "/?#@:") {
-		return puValueError{"netloc '" + netloc + "' contains invalid characters under NFKC normalization"}
+		return a1Exception{"ValueError", "netloc '" + netloc + "' contains invalid characters under NFKC normalization"}
 	}
 	return nil
 }
@@ -293,14 +285,14 @@ func puPort(netloc string) (port int, set bool, err error) {
 		return 0, false, nil
 	}
 	if strings.Trim(p, "0123456789") != "" {
-		return 0, false, puValueError{"Port could not be cast to integer value as " + a1Repr(p)}
+		return 0, false, a1Exception{"ValueError", "Port could not be cast to integer value as " + a1Repr(p)}
 	}
 	n, convErr := strconv.Atoi(strings.TrimLeft(p, "0"))
 	if strings.TrimLeft(p, "0") == "" {
 		n, convErr = 0, nil
 	}
 	if convErr != nil || n > 65535 {
-		return 0, false, puValueError{"Port out of range 0-65535"}
+		return 0, false, a1Exception{"ValueError", "Port out of range 0-65535"}
 	}
 	return n, true, nil
 }
@@ -371,112 +363,6 @@ func puDecodeReplace(b []byte) string {
 	return out.String()
 }
 
-// puRealpath is os.path.realpath(p) (strict=False), what Path.resolve() returns: symbolic links resolved component by
-// component, a missing or unreadable component kept as written, a link loop left unresolved. A NUL in the path is
-// the ValueError os.lstat raises.
-func puRealpath(filename string) (string, error) {
-	if strings.IndexByte(filename, 0) >= 0 {
-		return "", puValueError{"lstat: embedded null character in path"}
-	}
-	type item struct {
-		name   string
-		marker bool
-	}
-	var rest []item
-	push := func(p string) {
-		parts := strings.Split(p, "/")
-		for i := len(parts) - 1; i >= 0; i-- {
-			rest = append(rest, item{name: parts[i]})
-		}
-	}
-	push(filename)
-	count := len(strings.Split(filename, "/"))
-	path := "/"
-	if !strings.HasPrefix(filename, "/") {
-		cwd, err := syscall.Getwd()
-		if err != nil {
-			return "", err
-		}
-		path = cwd
-	}
-	seen := map[string]*string{}
-	for count > 0 {
-		it := rest[len(rest)-1]
-		rest = rest[:len(rest)-1]
-		if it.marker {
-			p := path
-			seen[it.name] = &p
-			continue
-		}
-		count--
-		name := it.name
-		if name == "" || name == "." {
-			continue
-		}
-		if name == ".." {
-			path = path[:strings.LastIndex(path, "/")]
-			if path == "" {
-				path = "/"
-			}
-			continue
-		}
-		newpath := path + "/" + name
-		if path == "/" {
-			newpath = path + name
-		}
-		st, err := os.Lstat(newpath)
-		if err != nil || st.Mode()&os.ModeSymlink == 0 {
-			path = newpath
-			continue
-		}
-		if done, ok := seen[newpath]; ok {
-			if done != nil {
-				path = *done
-			} else {
-				path = newpath
-			}
-			continue
-		}
-		target, err := os.Readlink(newpath)
-		if err != nil {
-			path = newpath
-			continue
-		}
-		if strings.HasPrefix(target, "/") {
-			path = "/"
-		}
-		seen[newpath] = nil
-		rest = append(rest, item{name: newpath, marker: true})
-		parts := strings.Split(target, "/")
-		for i := len(parts) - 1; i >= 0; i-- {
-			rest = append(rest, item{name: parts[i]})
-		}
-		count += len(parts)
-	}
-	return path, nil
-}
-
-// puSuffix is PurePath.suffix of the last component: "" for ".md" or "x.".
-func puSuffix(path string) string {
-	name := path[strings.LastIndex(path, "/")+1:]
-	i := strings.LastIndex(name, ".")
-	if i <= 0 || i == len(name)-1 {
-		return ""
-	}
-	return name[i:]
-}
-
-// puJoin is Path(base) / rel: an absolute rel replaces base.
-func puJoin(base, rel string) string {
-	if strings.HasPrefix(rel, "/") {
-		return rel
-	}
-	if rel == "" {
-		return base
-	}
-	return strings.TrimSuffix(base, "/") + "/" + rel
-}
-
 // puWithin is PurePath(p).relative_to(root) succeeding for two normalised absolute paths.
 func puWithin(p, root string) bool {
 	return p == root || root == "/" || strings.HasPrefix(p, root+"/")
@@ -496,23 +382,4 @@ func puIsDir(p string) bool {
 func puExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
-}
-
-// puTracebackError prints the one exception line for err: a ValueError of Python, a UnicodeDecodeError, or the
-// OSError of a failed read.
-func puTracebackError(stderr io.Writer, err error) int {
-	var ve puValueError
-	var de a1DecodeError
-	switch {
-	case errors.As(err, &ve):
-		return a1Traceback(stderr, "ValueError", ve.msg)
-	case errors.As(err, &de):
-		return a1Traceback(stderr, "UnicodeDecodeError", de.Error())
-	}
-	var ye ylError
-	if errors.As(err, &ye) {
-		return a1Traceback(stderr, ye.kind, ye.msg)
-	}
-	kind, msg := a1OSError(err)
-	return a1Traceback(stderr, kind, msg)
 }

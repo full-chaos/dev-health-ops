@@ -55,7 +55,7 @@ func TestYAMLLoaderPinnedRows(t *testing.T) {
 	for _, r := range plantedYAMLRows {
 		v, err := ylLoad(r.in)
 		if r.refused != "" {
-			e, ok := err.(ylError)
+			e, ok := err.(a1Exception)
 			if !ok || e.kind != r.refused {
 				t.Errorf("%q: got %v, want a %s refusal", r.in, err, r.refused)
 			}

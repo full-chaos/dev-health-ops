@@ -447,11 +447,11 @@ func dcA11yVerb(args []string, stdout, stderr io.Writer) int {
 	pages := dcRglob(siteDir, ".html")
 	for _, rel := range pages {
 		if !utf8.ValidString(rel) { // STRICTER
-			return dcFail(stderr, dcValueError{"ValueError", "a file name that is not UTF-8 is refused (STRICTER): " + a1Repr(strings.ToValidUTF8(rel, "�"))})
+			return dcFail(stderr, a1Exception{"ValueError", "a file name that is not UTF-8 is refused (STRICTER): " + a1Repr(strings.ToValidUTF8(rel, "�"))})
 		}
 		htmlPath := dcJoin(siteDir, rel)
 		if fi, serr := os.Stat(htmlPath); serr == nil && !fi.Mode().IsRegular() && !fi.IsDir() {
-			return dcFail(stderr, dcValueError{"OSError", "a special file named *.html is refused (STRICTER): " + a1Repr(htmlPath)})
+			return dcFail(stderr, a1Exception{"OSError", "a special file named *.html is refused (STRICTER): " + a1Repr(htmlPath)})
 		}
 		name := rel
 		if i := strings.LastIndexByte(rel, '/'); i >= 0 {

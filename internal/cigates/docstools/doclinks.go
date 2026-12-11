@@ -172,7 +172,7 @@ func (c dlChecker) check(source, raw string) (string, error) {
 	}
 	dest := source
 	if targetPath != "" {
-		if dest, err = puRealpath(puJoin(filepath.Dir(source), targetPath)); err != nil {
+		if dest, err = dcRealpath(dcJoin(filepath.Dir(source), targetPath)); err != nil {
 			return "", err
 		}
 	}
@@ -183,7 +183,7 @@ func (c dlChecker) check(source, raw string) (string, error) {
 	if !puExists(dest) {
 		return fmt.Sprintf("%s -> %s: missing file", rel, raw), nil
 	}
-	if puSuffix(dest) != ".md" || anchor == "" {
+	if dcPathSuffix(dest) != ".md" || anchor == "" {
 		return "", nil
 	}
 	anchors, ok := c.cache[dest]
@@ -252,13 +252,13 @@ func docLinksVerb(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "cigate docs check-docs-links: takes no arguments, got %s\n", strings.Join(args, " "))
 		return 2
 	}
-	root, err := puRealpath(".")
+	root, err := dcRealpath(".")
 	if err != nil {
-		return puTracebackError(stderr, err)
+		return dcFail(stderr, err)
 	}
 	errs, err := dlCheckDocs(root+"/docs", root)
 	if err != nil {
-		return puTracebackError(stderr, err)
+		return dcFail(stderr, err)
 	}
 	if len(errs) > 0 {
 		for _, e := range errs {

@@ -137,7 +137,7 @@ func (p *dcJSONParser) fail(msg string) error {
 			col++
 		}
 	}
-	return dcValueError{"JSONDecodeError", fmt.Sprintf("%s: line %d column %d (char %d)", msg, line, col, utf8.RuneCountInString(p.s[:min(p.pos, len(p.s))]))}
+	return a1Exception{"JSONDecodeError", fmt.Sprintf("%s: line %d column %d (char %d)", msg, line, col, utf8.RuneCountInString(p.s[:min(p.pos, len(p.s))]))}
 }
 
 func (p *dcJSONParser) skipWS() {
@@ -228,7 +228,7 @@ func (p *dcJSONParser) number() (*dcJValue, error) {
 		return &dcJValue{kind: dcJFloat, f: f}, nil
 	}
 	if digits := len(strings.TrimPrefix(text, "-")); digits > 4300 {
-		return nil, dcValueError{"ValueError", fmt.Sprintf("Exceeds the limit (4300 digits) for integer string conversion: value has %d digits; use sys.set_int_max_str_digits() to increase the limit", digits)}
+		return nil, a1Exception{"ValueError", fmt.Sprintf("Exceeds the limit (4300 digits) for integer string conversion: value has %d digits; use sys.set_int_max_str_digits() to increase the limit", digits)}
 	}
 	n := new(big.Int)
 	n.SetString(text, 10)
@@ -287,7 +287,7 @@ func (p *dcJSONParser) str() (string, error) {
 					}
 				}
 				if r >= 0xd800 && r <= 0xdfff {
-					return "", dcValueError{"ValueError", "a lone surrogate escape in a JSON string is refused (STRICTER)"}
+					return "", a1Exception{"ValueError", "a lone surrogate escape in a JSON string is refused (STRICTER)"}
 				}
 				b.WriteRune(r)
 			default:
@@ -316,7 +316,7 @@ func (p *dcJSONParser) hex4() (rune, bool) {
 func (p *dcJSONParser) enter() error {
 	p.depth++
 	if p.depth > dcJSONMaxDepth {
-		return dcValueError{"ValueError", fmt.Sprintf("JSON nesting deeper than %d is refused (STRICTER: Python raises RecursionError near 990)", dcJSONMaxDepth)}
+		return a1Exception{"ValueError", fmt.Sprintf("JSON nesting deeper than %d is refused (STRICTER: Python raises RecursionError near 990)", dcJSONMaxDepth)}
 	}
 	return nil
 }

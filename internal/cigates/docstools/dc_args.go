@@ -68,16 +68,13 @@ func dcParseFlags(verb string, args []string, flags []dcFlag, stderr io.Writer) 
 
 // dcFail prints the one stderr line for an uncaught Python exception and returns exit code 1.
 func dcFail(stderr io.Writer, err error) int {
-	var ve dcValueError
-	var de a1DecodeError
 	var ex a1Exception
+	var de a1DecodeError
 	switch {
-	case errors.As(err, &ve):
-		return a1Traceback(stderr, ve.kind, ve.msg)
-	case errors.As(err, &de):
-		return a1Traceback(stderr, "UnicodeDecodeError", de.Error())
 	case errors.As(err, &ex):
 		return a1Traceback(stderr, ex.kind, ex.msg)
+	case errors.As(err, &de):
+		return a1Traceback(stderr, "UnicodeDecodeError", de.Error())
 	}
 	kind, msg := a1OSError(err)
 	return a1Traceback(stderr, kind, msg)

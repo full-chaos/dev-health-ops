@@ -26,7 +26,7 @@ type dcRow struct {
 	out   string
 }
 
-const dcRefusalRows = 94
+const dcRefusalRows = 91
 
 func dcPage(body string) string { return "<html><body>" + body + "</body></html>\n" }
 
@@ -78,7 +78,6 @@ func dcRefusalTable() []dcRow {
 		{name: "links target page not UTF-8", ref: "L25 anchors_for read_text: UnicodeDecodeError", files: map[string]string{"site/index.html": dcPage(`<a href="b.html#x">b</a>`), "site/b.html": "<i id=\"\xff\">"}, args: dcLinksArgs("--site-dir", "site"), rc: 1, err: "UnicodeDecodeError"},
 		{name: "links invalid IPv6 netloc", ref: "L35 urlsplit raises ValueError: Invalid IPv6 URL (should_skip)", files: page(`<a href="//[x/y">1</a>`), args: dcLinksArgs("--site-dir", "site"), rc: 1, err: "Invalid IPv6 URL"},
 		{name: "links stray closing bracket", ref: "L35 urlsplit raises ValueError: Invalid IPv6 URL", files: page(`<a href="//x]/y">1</a>`), args: dcLinksArgs("--site-dir", "site"), rc: 1, err: "Invalid IPv6 URL"},
-		{name: "links valid bracketed netloc", ref: "L35 STRICTER: Python validated the host as an IP address and skipped the link", files: page(`<a href="//[::1]/x">1</a>`), args: dcLinksArgs("--site-dir", "site"), rc: 1, err: "STRICTER"},
 		{name: "links netloc NFKC slash", ref: "L35 urlsplit _checknetloc: NFKC netloc gains /", files: page("<a href=\"//ex／ample/x\">1</a>"), args: dcLinksArgs("--site-dir", "site"), rc: 1, err: "NFKC"},
 		{name: "links netloc NFKC colon", ref: "L35 urlsplit _checknetloc: NFKC netloc gains :", files: page("<a href=\"//ex：ample/x\">1</a>"), args: dcLinksArgs("--site-dir", "site"), rc: 1, err: "NFKC"},
 		{name: "links netloc NFKC at", ref: "L35 urlsplit _checknetloc: NFKC netloc gains @", files: page("<a href=\"//u＠h/x\">1</a>"), args: dcLinksArgs("--site-dir", "site"), rc: 1, err: "NFKC"},
@@ -122,7 +121,6 @@ func dcRefusalTable() []dcRow {
 		{name: "search document text is an object", ref: "S115 STRICTER: Python took str() of a truthy object", files: dcSearchFiles(`{"docs": [{"location": "a/", "text": {"k": 1}}]}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "text must be a string"},
 		{name: "search document location with invalid IPv6", ref: "S41 urlsplit ValueError in _normalize_url (rank phase, uncaught)", files: dcSearchFiles(`{"docs": [{"location": "//[x/y", "title": "t"}]}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "Invalid IPv6 URL"},
 		{name: "search document location with NFKC netloc", ref: "S41 urlsplit _checknetloc ValueError (rank phase, uncaught)", files: dcSearchFiles("{\"docs\": [{\"location\": \"//ex／ample\", \"title\": \"t\"}]}", dcOKQuery), args: dcSearchArgs, rc: 1, err: "NFKC"},
-		{name: "search document location with valid brackets", ref: "S41 STRICTER: Python validated the bracketed host as an IP address", files: dcSearchFiles(`{"docs": [{"location": "//[::1]/x", "title": "t"}]}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "STRICTER"},
 		{name: "search queries file missing", ref: "S123,171 read_text: FileNotFoundError (an OSError) -> ERROR, return 1", files: map[string]string{"site/search/search_index.json": dcIndexJSON}, args: dcSearchArgs, rc: 1, err: "ERROR: [Errno 2] No such file or directory: 'q.json'"},
 		{name: "search queries file is a directory", ref: "S123,171 read_text: IsADirectoryError -> ERROR, return 1", files: map[string]string{"site/search/search_index.json": dcIndexJSON, "q.json/x": "1"}, args: dcSearchArgs, rc: 1, err: "ERROR: [Errno 21] Is a directory"},
 		{name: "search queries file not UTF-8", ref: "S123,171 read_text: UnicodeDecodeError (a ValueError) -> ERROR, return 1", files: dcSearchFiles(dcIndexJSON, "{\"queries\": \"\xff\"}"), args: dcSearchArgs, rc: 1, err: "ERROR:"},
@@ -138,7 +136,6 @@ func dcRefusalTable() []dcRow {
 		dcCase("search expected is a fragment", "S41-42,136 raise ValueError: invalid search case (no path)", `{"queries": [{"query": "alpha", "expected": "#top"}]}`, "invalid search case"),
 		dcCase("search expected with invalid IPv6", "S41 urlsplit ValueError in _normalize_url inside the try -> ERROR, return 1", `{"queries": [{"query": "alpha", "expected": "//[x/y"}]}`, "ERROR: Invalid IPv6 URL"),
 		dcCase("search expected with NFKC netloc", "S41 urlsplit _checknetloc ValueError -> ERROR, return 1", "{\"queries\": [{\"query\": \"alpha\", \"expected\": \"//ex／ample\"}]}", "NFKC"),
-		dcCase("search expected with valid brackets", "S41 STRICTER: Python validated the bracketed host as an IP address", `{"queries": [{"query": "alpha", "expected": "//[::1]/x"}]}`, "STRICTER"),
 		dcCase("search query is a number", "S131 STRICTER: Python took str() of a truthy number", `{"queries": [{"query": 7, "expected": "/a/"}]}`, "query must be a string"),
 		dcCase("search expected is a number", "S132 STRICTER: Python took str() of a truthy number", `{"queries": [{"query": "alpha", "expected": 7}]}`, "expected must be a string"),
 		{name: "search max_rank integer over the digit limit", ref: "S123,134,171 json.loads: ValueError Exceeds the limit (4300 digits) -> ERROR, return 1", files: dcSearchFiles(dcIndexJSON, `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": `+strings.Repeat("9", 4301)+`}]}`), args: dcSearchArgs, rc: 1, err: "4300"},

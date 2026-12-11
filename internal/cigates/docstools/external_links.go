@@ -63,15 +63,15 @@ func elLoadAllowlist(path string) (map[string]elEntry, error) {
 		return entries, nil
 	}
 	if raw.kind != ylList {
-		return nil, puValueError{path + " must be a YAML list of entries"}
+		return nil, a1Exception{"ValueError", path + " must be a YAML list of entries"}
 	}
 	for _, item := range raw.items {
 		if item.kind != ylMap {
-			return nil, puValueError{fmt.Sprintf("%s entries must be mappings, got %s", path, item.repr())}
+			return nil, a1Exception{"ValueError", fmt.Sprintf("%s entries must be mappings, got %s", path, item.repr())}
 		}
 		u, owner, reason, expires := item.get("url"), item.get("owner"), item.get("reason"), item.get("expires")
 		if !ylIsStr(u) || !ylIsStr(owner) || !ylIsStr(reason) || !ylIsStr(expires) {
-			return nil, puValueError{fmt.Sprintf("%s entry missing required string fields: %s", path, item.repr())}
+			return nil, a1Exception{"ValueError", fmt.Sprintf("%s entry missing required string fields: %s", path, item.repr())}
 		}
 		day, err := pdFromISOFormat(expires.s)
 		if err != nil {
@@ -127,11 +127,11 @@ func elSameSite(siteDir, raw, siteURL string) (msg string, handled bool, err err
 	if o == nil || so == nil || *o != *so {
 		return "", false, nil
 	}
-	dest, err := puRealpath(puJoin(siteDir, strings.TrimLeft(puUnquote(parsed.path), "/")))
+	dest, err := dcRealpath(dcJoin(siteDir, strings.TrimLeft(puUnquote(parsed.path), "/")))
 	if err != nil {
 		return "", false, err
 	}
-	root, err := puRealpath(siteDir)
+	root, err := dcRealpath(siteDir)
 	if err != nil {
 		return "", false, err
 	}
@@ -296,7 +296,7 @@ func elTarget(method, raw string) (req elRequest, noHost bool, fatal error) {
 	}
 	colon := strings.IndexByte(full, ':')
 	if colon <= 0 || strings.Contains(full[:colon], "/") {
-		return req, false, puValueError{"unknown url type: " + a1Repr(full)}
+		return req, false, a1Exception{"ValueError", "unknown url type: " + a1Repr(full)}
 	}
 	req.scheme = strings.ToLower(full[:colon])
 	rest := full[colon+1:]
@@ -326,7 +326,7 @@ func elTarget(method, raw string) (req elRequest, noHost bool, fatal error) {
 		if n, ok := elPyInt(p); ok {
 			req.port = n
 		} else if p != "" {
-			return req, false, ylError{"http.client.InvalidURL", "nonnumeric port: '" + p + "'"}
+			return req, false, a1Exception{"http.client.InvalidURL", "nonnumeric port: '" + p + "'"}
 		}
 		req.host = hostport[:i]
 	}
@@ -334,14 +334,14 @@ func elTarget(method, raw string) (req elRequest, noHost bool, fatal error) {
 		req.host = req.host[1 : len(req.host)-1]
 	}
 	if m := elDisallowed.FindString(req.host); m != "" {
-		return req, false, ylError{"http.client.InvalidURL", fmt.Sprintf("URL can't contain control characters. %s (found at least %s)", a1Repr(req.host), a1Repr(m))}
+		return req, false, a1Exception{"http.client.InvalidURL", fmt.Sprintf("URL can't contain control characters. %s (found at least %s)", a1Repr(req.host), a1Repr(m))}
 	}
 	if selector == "" {
 		selector = "/"
 	}
 	req.selector = selector
 	if m := elDisallowed.FindString(selector); m != "" {
-		return req, false, ylError{"http.client.InvalidURL", fmt.Sprintf("URL can't contain control characters. %s (found at least %s)", a1Repr(selector), a1Repr(m))}
+		return req, false, a1Exception{"http.client.InvalidURL", fmt.Sprintf("URL can't contain control characters. %s (found at least %s)", a1Repr(selector), a1Repr(m))}
 	}
 	if err := elEncodeError("ascii", method+" "+selector+" HTTP/1.1", 0x7F, "128"); err != nil {
 		return req, false, err
@@ -374,7 +374,7 @@ func elEncodeError(codec, s string, max rune, limit string) error {
 		if j > i {
 			what = fmt.Sprintf("characters in position %d-%d", i, j)
 		}
-		return ylError{"UnicodeEncodeError", fmt.Sprintf("'%s' codec can't encode %s: ordinal not in range(%s)", codec, what, limit)}
+		return a1Exception{"UnicodeEncodeError", fmt.Sprintf("'%s' codec can't encode %s: ordinal not in range(%s)", codec, what, limit)}
 	}
 	return nil
 }
@@ -473,9 +473,9 @@ func elOpen(rt http.RoundTripper, timeout time.Duration, method, raw string) (in
 			}
 		}
 		next, allowed, err := elRedirectTarget(current, location[0])
-		var ve puValueError
+		var ve a1Exception
 		switch {
-		case errors.As(err, &ve):
+		case errors.As(err, &ve) && ve.kind == "ValueError":
 			return 0, nil, err
 		case err != nil:
 			return 0, err, nil
@@ -563,9 +563,9 @@ func externalLinksRun(args []string, stdout, stderr io.Writer, today time.Time, 
 	if done {
 		return rc
 	}
-	root, err := puRealpath(".")
+	root, err := dcRealpath(".")
 	if err != nil {
-		return puTracebackError(stderr, err)
+		return dcFail(stderr, err)
 	}
 	site := apPathStr(vals["--built-site"])
 	allowlist := root + "/docs-data/external-link-allowlist.yml"
@@ -582,7 +582,7 @@ func externalLinksRun(args []string, stdout, stderr io.Writer, today time.Time, 
 	}
 	errs, err := elCheck(site, allowlist, fetch, today, 3, siteURL)
 	if err != nil {
-		return puTracebackError(stderr, err)
+		return dcFail(stderr, err)
 	}
 	if len(errs) > 0 {
 		for _, e := range errs {

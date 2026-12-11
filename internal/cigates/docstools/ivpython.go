@@ -17,14 +17,10 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
 
-// ivExc is an uncaught Python exception: the verb prints "Kind: msg" (the last part of the traceback) and exits 1.
-type ivExc struct{ kind, msg string }
-
-func (e ivExc) Error() string { return e.kind + ": " + e.msg }
-
+// a1Exception is an uncaught Python exception: the verb prints "Kind: msg" (the last part of the traceback) and exits 1.
 // ivStricter is a refusal where Python went on (documented in testdata/README.md).
-func ivStricter(msg string) ivExc {
-	return ivExc{"cigate", "refused (stricter than the Python checker): " + msg}
+func ivStricter(msg string) a1Exception {
+	return a1Exception{"cigate", "refused (stricter than the Python checker): " + msg}
 }
 
 // ---- argparse (3.14.7): -h/--help plus options with nargs=None, allow_abbrev ----
@@ -309,8 +305,8 @@ func ivSplitName(p string) (dir, name string) {
 	return "", s
 }
 
-func ivEmptyName(p string) ivExc {
-	return ivExc{"ValueError", "PosixPath(" + pythonparity.StrRepr(ivPath(p)) + ") has an empty name"}
+func ivEmptyName(p string) a1Exception {
+	return a1Exception{"ValueError", "PosixPath(" + pythonparity.StrRepr(ivPath(p)) + ") has an empty name"}
 }
 
 // ivWithSuffix is str(Path(p).with_suffix(suffix)) on Python 3.14: the suffix is os.path.splitext's (a trailing "."
@@ -338,15 +334,15 @@ func ivWithName(p, name string) (string, error) {
 // ---- I/O errors ----
 
 // ivOSError is the exception an open/read/write failure raises.
-func ivOSError(err error) ivExc {
+func ivOSError(err error) a1Exception {
 	var pe *fs.PathError
 	if !errors.As(err, &pe) {
-		return ivExc{"OSError", err.Error()}
+		return a1Exception{"OSError", err.Error()}
 	}
 	at := ": " + pythonparity.StrRepr(pe.Path)
 	var errno syscall.Errno
 	if !errors.As(err, &errno) {
-		return ivExc{"OSError", err.Error()}
+		return a1Exception{"OSError", err.Error()}
 	}
 	kinds := map[syscall.Errno]string{
 		syscall.ENOENT: "FileNotFoundError", syscall.EISDIR: "IsADirectoryError", syscall.EACCES: "PermissionError",
@@ -360,7 +356,7 @@ func ivOSError(err error) ivExc {
 	if msg != "" {
 		msg = strings.ToUpper(msg[:1]) + msg[1:]
 	}
-	return ivExc{kind, fmt.Sprintf("[Errno %d] %s%s", int(errno), msg, at)}
+	return a1Exception{kind, fmt.Sprintf("[Errno %d] %s%s", int(errno), msg, at)}
 }
 
 // ivDecodeUTF8 is bytes.decode("utf-8") (strict): the UnicodeDecodeError CPython raises for the first bad sequence.
@@ -405,14 +401,14 @@ func ivDecodeUTF8(raw []byte) (string, error) {
 		}
 		i += n + 1
 	}
-	return "", ivExc{"UnicodeDecodeError", "'utf-8' codec can't decode"}
+	return "", a1Exception{"UnicodeDecodeError", "'utf-8' codec can't decode"}
 }
 
-func ivUnicodeDecode(raw []byte, start, end int, reason string) ivExc {
+func ivUnicodeDecode(raw []byte, start, end int, reason string) a1Exception {
 	if end-start == 1 {
-		return ivExc{"UnicodeDecodeError", fmt.Sprintf("'utf-8' codec can't decode byte 0x%02x in position %d: %s", raw[start], start, reason)}
+		return a1Exception{"UnicodeDecodeError", fmt.Sprintf("'utf-8' codec can't decode byte 0x%02x in position %d: %s", raw[start], start, reason)}
 	}
-	return ivExc{"UnicodeDecodeError", fmt.Sprintf("'utf-8' codec can't decode bytes in position %d-%d: %s", start, end-1, reason)}
+	return a1Exception{"UnicodeDecodeError", fmt.Sprintf("'utf-8' codec can't decode bytes in position %d-%d: %s", start, end-1, reason)}
 }
 
 // ---- json.loads values ----
@@ -579,13 +575,13 @@ func ivItem(v any, key string) (any, error) {
 		if w, ok := ivGet(x, key); ok {
 			return w, nil
 		}
-		return nil, ivExc{"KeyError", pythonparity.StrRepr(key)}
+		return nil, a1Exception{"KeyError", pythonparity.StrRepr(key)}
 	case []any:
-		return nil, ivExc{"TypeError", "list indices must be integers or slices, not str"}
+		return nil, a1Exception{"TypeError", "list indices must be integers or slices, not str"}
 	case string:
-		return nil, ivExc{"TypeError", "string indices must be integers, not 'str'"}
+		return nil, a1Exception{"TypeError", "string indices must be integers, not 'str'"}
 	}
-	return nil, ivExc{"TypeError", fmt.Sprintf("'%s' object is not subscriptable", ivTypeName(v))}
+	return nil, a1Exception{"TypeError", fmt.Sprintf("'%s' object is not subscriptable", ivTypeName(v))}
 }
 
 // ivLen is len(v).
@@ -598,7 +594,7 @@ func ivLen(v any) (*big.Int, error) {
 	case string:
 		return big.NewInt(int64(utf8.RuneCountInString(x))), nil
 	}
-	return nil, ivExc{"TypeError", fmt.Sprintf("object of type '%s' has no len()", ivTypeName(v))}
+	return nil, a1Exception{"TypeError", fmt.Sprintf("object of type '%s' has no len()", ivTypeName(v))}
 }
 
 // ivIterate is list(v) for the iterable shapes json.loads makes (a dict iterates its keys, a str its characters).
@@ -619,14 +615,14 @@ func ivIterate(v any) ([]any, error) {
 		}
 		return out, nil
 	}
-	return nil, ivExc{"TypeError", fmt.Sprintf("'%s' object is not iterable", ivTypeName(v))}
+	return nil, a1Exception{"TypeError", fmt.Sprintf("'%s' object is not iterable", ivTypeName(v))}
 }
 
 // ivHashable reports whether v can be a dict key (a Counter key).
 func ivHashable(v any) error {
 	switch v.(type) {
 	case []any, pythonparity.OrderedObject:
-		return ivExc{"TypeError", fmt.Sprintf("unhashable type: '%s'", ivTypeName(v))}
+		return a1Exception{"TypeError", fmt.Sprintf("unhashable type: '%s'", ivTypeName(v))}
 	}
 	return nil
 }

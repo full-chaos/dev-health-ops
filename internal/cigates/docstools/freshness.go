@@ -85,7 +85,7 @@ func ylReprOrNone(v *ylVal) string {
 func frCheck(entries []frEntry, docsRoot string, today time.Time) []string {
 	var errs []string
 	for _, e := range entries {
-		if !puIsFile(puJoin(docsRoot, e.page)) {
+		if !puIsFile(dcJoin(docsRoot, e.page)) {
 			errs = append(errs, e.page+": freshness inventory references a missing page")
 			continue
 		}
@@ -97,7 +97,7 @@ func frCheck(entries []frEntry, docsRoot string, today time.Time) []string {
 				errs = append(errs, e.page+": retired pages must name a replacement page")
 				continue
 			}
-			if !puIsFile(puJoin(docsRoot, *e.replacement)) {
+			if !puIsFile(dcJoin(docsRoot, *e.replacement)) {
 				errs = append(errs, fmt.Sprintf("%s: replacement page %s does not exist", e.page, *e.replacement))
 			}
 		}
@@ -125,9 +125,9 @@ func freshnessRun(args []string, stdout, stderr io.Writer, today time.Time) int 
 	if done {
 		return rc
 	}
-	root, err := puRealpath(".")
+	root, err := dcRealpath(".")
 	if err != nil {
-		return puTracebackError(stderr, err)
+		return dcFail(stderr, err)
 	}
 	inventory, docsRoot := root+"/docs-data/freshness-inventory.yml", root+"/docs"
 	if v, ok := vals["--inventory"]; ok {
@@ -143,7 +143,7 @@ func freshnessRun(args []string, stdout, stderr io.Writer, today time.Time) int 
 		return 1
 	}
 	if err != nil {
-		return puTracebackError(stderr, err)
+		return dcFail(stderr, err)
 	}
 	if errs := frCheck(entries, docsRoot, today); len(errs) > 0 {
 		for _, e := range errs {

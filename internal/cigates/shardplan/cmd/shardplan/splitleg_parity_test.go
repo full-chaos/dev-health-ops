@@ -138,8 +138,16 @@ func newSplitInputs(t *testing.T) splitInputs {
 	}
 	b.WriteString(splitStubs + splitDriver)
 	in := splitInputs{root: root, script: b.String(), manifests: map[string]string{}, tests: map[string]splitTests{}}
+	// Each manifest is read by its own literal path, so the path-filter census sees the exact ci files this cell reads.
+	in.manifests["providersync"] = readFile(t, filepath.Join(root, "ci", "go_providersync_test_shards.tsv"))
+	in.manifests["daily"] = readFile(t, filepath.Join(root, "ci", "go_daily_test_shards.tsv"))
+	in.manifests["workerservice"] = readFile(t, filepath.Join(root, "ci", "go_workerservice_test_shards.tsv"))
+	in.manifests["queryapiserver"] = readFile(t, filepath.Join(root, "ci", "go_queryapi_server_test_shards.tsv"))
+	in.manifests["remaining"] = readFile(t, filepath.Join(root, "ci", "go_remaining_test_shards.tsv"))
 	for _, tg := range splitTargets {
-		in.manifests[tg.name] = readFile(t, filepath.Join(root, "ci", tg.manifest))
+		if _, ok := in.manifests[tg.name]; !ok {
+			t.Fatalf("target %s has no manifest read", tg.name)
+		}
 	}
 	in.weights = readFile(t, filepath.Join(root, "ci", "go_providersync_test_weights.tsv"))
 	var measured []string

@@ -214,7 +214,7 @@ func runRaceSplitPart(t *testing.T, names []string, failCalls string) chunkRun {
 	// The leg resolves its planner once (shardplan_bin); this cell's planner verbs (missing-rows, unweighted-slow) see only the fake
 	// package and its passing events, so a stand-in that accepts them stands for the built program.
 	shardplan := filepath.Join(bin, "shardplan")
-	if err := os.WriteFile(shardplan, []byte("#!/usr/bin/env bash\ncase \"$1\" in missing-rows | unweighted-slow) exit 0 ;; esac\nexit 2\n"), 0o755); err != nil {
+	if err := os.WriteFile(shardplan, []byte("#!/usr/bin/env bash\ncase \"$1\" in missing-rows) cat >/dev/null; exit 0 ;; unweighted-slow) exit 0 ;; esac\nexit 2\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	script := "set -euo pipefail\n" +

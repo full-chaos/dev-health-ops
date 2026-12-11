@@ -699,7 +699,7 @@ func TestMCPParityHoldsDataCountsOnlyNonZeroScalars(t *testing.T) {
 func mcpParityRegisteredDocuments(t *testing.T, root string) []registeredEdgeDocument {
 	t.Helper()
 	trackRepoHere(t)
-	command := exec.Command("go", "run", "./cmd/registrydump", "-file", "internal/queryapi/server/query_route.go")
+	command := exec.Command("go", "run", "./cmd/registrydump", "-dir", "internal/queryapi/server")
 	command.Dir = root
 	out, err := command.Output()
 	if err != nil {

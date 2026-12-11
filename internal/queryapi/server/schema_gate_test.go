@@ -68,7 +68,9 @@ func TestBuildQueryRouteRunsTheSchemaGateAfterThePoolAndBeforeReadiness(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The order lives inside buildQueryRoute (query_route_build.go); the counts span every query_route*.go file.
 	text := string(src)
+	all, files := readQueryRouteSources(t)
 	calls := []string{
 		"postgresstore.NewTracedPool(context.Background(), cfg.RegistryPostgresURI)",
 		"enforceQueryAPISchemaGate(context.Background(), slog.Default(), pgPool)",
@@ -77,8 +79,8 @@ func TestBuildQueryRouteRunsTheSchemaGateAfterThePoolAndBeforeReadiness(t *testi
 	}
 	last := -1
 	for _, call := range calls {
-		if strings.Count(text, call) != 1 {
-			t.Fatalf("query_route_build.go must contain %q exactly once", call)
+		if strings.Count(all, call) != 1 {
+			t.Fatalf("%s must contain %q exactly once", files, call)
 		}
 		at := strings.Index(text, call)
 		if at < last {

@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -66,16 +68,41 @@ func TestQueryAPIPostureReadinessClassesAFailureAndPassesOtherwise(t *testing.T)
 	}
 }
 
+// readQueryRouteSources returns every non-test query_route*.go file of the package, sorted and
+// concatenated, so text moved between the /query wiring files is still seen by the source guards.
+func readQueryRouteSources(t *testing.T) (text, files string) {
+	t.Helper()
+	paths, err := filepath.Glob("query_route*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(paths)
+	var joined strings.Builder
+	var names []string
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined.Write(raw)
+		names = append(names, path)
+	}
+	if len(names) == 0 {
+		t.Fatal("no query_route*.go source file found")
+	}
+	return joined.String(), strings.Join(names, ", ")
+}
+
 // buildQueryRoute needs a live ClickHouse to run, so the wiring of the check
 // into /readyz is pinned at the call site: the readiness func it hands back
 // must be built WITH the posture check, or naming QUERY_API_DATABASE_ROLE
 // would gate nothing.
 func TestBuildQueryRouteWiresThePostureCheckIntoReadiness(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile("query_route_build.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	text, files := readQueryRouteSources(t)
 	// One posture check per process (it proves the role in the background from its
 	// construction), handed to BOTH the combined check and the per-class probes dho
 	// query-api registers.
@@ -84,8 +111,8 @@ func TestBuildQueryRouteWiresThePostureCheckIntoReadiness(t *testing.T) {
 		"readinessCheck(chClient, pgPool, posture)",
 		"Probes:     readinessProbes(chClient, pgPool, posture),",
 	} {
-		if strings.Count(string(src), call) != 1 {
-			t.Fatalf("query_route_build.go must contain %q exactly once", call)
+		if strings.Count(text, call) != 1 {
+			t.Fatalf("%s must contain %q exactly once", files, call)
 		}
 	}
 }

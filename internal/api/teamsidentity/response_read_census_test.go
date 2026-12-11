@@ -2,13 +2,13 @@ package teamsidentity
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
-	"sort"
-	"strconv"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 // A 2xx body read outside providerfoundation's response helpers has no route
@@ -16,68 +16,59 @@ import (
 // response body only to Close it; reads go through readDiscoveryBody.
 var responseNames = map[string]bool{"response": true, "resp": true, "res": true}
 
-func responseBodyTouches(t *testing.T, name string, source []byte) []string {
-	t.Helper()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, name, source, 0)
-	if err != nil {
-		t.Fatal(err)
+const teamsIdentityDir = "internal/api/teamsidentity"
+
+var responseBodyRule = astcensus.Rule{
+	Dirs: []string{teamsIdentityDir},
+	Skip: func(rel string) bool {
+		return strings.Contains(strings.TrimPrefix(rel, teamsIdentityDir+"/"), "/")
+	},
+	MinFiles: 20,
+	Match:    matchResponseBodyTouch,
+}
+
+func matchResponseBodyTouch(_ *ast.File, stack []ast.Node) []string {
+	body, ok := stack[len(stack)-1].(*ast.SelectorExpr)
+	if !ok || body.Sel.Name != "Body" {
+		return nil
 	}
-	isBody := func(expr ast.Expr) (*ast.SelectorExpr, bool) {
-		selector, ok := expr.(*ast.SelectorExpr)
-		if !ok || selector.Sel.Name != "Body" {
-			return nil, false
-		}
-		ident, ok := selector.X.(*ast.Ident)
-		return selector, ok && responseNames[ident.Name]
+	ident, ok := body.X.(*ast.Ident)
+	if !ok || !responseNames[ident.Name] {
+		return nil
 	}
-	closed := map[*ast.SelectorExpr]bool{}
-	ast.Inspect(file, func(node ast.Node) bool {
-		if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "Close" {
-			if body, ok := isBody(selector.X); ok {
-				closed[body] = true
-			}
+	if len(stack) >= 2 {
+		if parent, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && parent.Sel.Name == "Close" && parent.X == body {
+			return nil
 		}
-		return true
-	})
-	var sites []string
-	ast.Inspect(file, func(node ast.Node) bool {
-		if expr, ok := node.(ast.Expr); ok {
-			if body, ok := isBody(expr); ok && !closed[body] {
-				sites = append(sites, name+"@"+strconv.Itoa(fset.Position(body.Pos()).Line))
-			}
-		}
-		return true
-	})
-	return sites
+	}
+	return []string{"touch " + ident.Name + ".Body"}
 }
 
 func TestNoTeamsIdentityResponseBodyReadBypassesTheRouteHelpers(t *testing.T) {
-	entries, err := os.ReadDir(".")
+	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var offenders []string
-	files := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		source, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files++
-		offenders = append(offenders, responseBodyTouches(t, name, source)...)
+	astcensus.Check(t, root, responseBodyRule, nil)
+}
+
+func responseBodyTouchCount(t *testing.T, source string) int {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, filepath.FromSlash(teamsIdentityDir))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if files < 20 {
-		t.Fatalf("scanned %d files; the census must see the whole package", files)
+	if err := os.WriteFile(filepath.Join(dir, "fixture.go"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	sort.Strings(offenders)
-	if len(offenders) > 0 {
-		t.Fatalf("response body touched outside Close:\n%s", strings.Join(offenders, "\n"))
+	rule := responseBodyRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return len(problems)
 }
 
 func TestResponseBodyTouchDetectorFlagsRawReads(t *testing.T) {
@@ -97,7 +88,7 @@ func TestResponseBodyTouchDetectorFlagsRawReads(t *testing.T) {
 		if strings.HasPrefix(source, "reader :=") || strings.HasPrefix(source, "defer ") || strings.HasSuffix(source, ".Close()") {
 			file = "package p\n\nfunc f() {\n\t" + source + "\n}\n"
 		}
-		if got := len(responseBodyTouches(t, "fixture.go", []byte(file))); got != want {
+		if got := responseBodyTouchCount(t, file); got != want {
 			t.Errorf("%s: detector counts %d, want %d", source, got, want)
 		}
 	}

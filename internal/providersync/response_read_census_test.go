@@ -6,23 +6,66 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
-// responseReadAllowedFiles are the providerfoundation files that read a response body
-// on purpose: the helpers themselves, the page decoders, the HTTP client's own error
-// classification, and the credential and OAuth exchanges that carry no route template.
-var responseReadAllowedFiles = map[string]bool{
-	"response_read.go":                   true,
-	"pagination.go":                      true,
-	"http.go":                            true,
-	"clients.go":                         true,
-	"pagerduty_oauth.go":                 true,
-	"pagerduty_oauth_callback.go":        true,
-	"pagerduty_credential_validation.go": true,
+var responseReadDirs = []string{"internal/providersync", "internal/scheduler/sync", "internal/providerfoundation"}
+
+// A 2xx body read or decode outside the response helpers has no route template:
+// its failure prints no route=. Every read goes through providerfoundation.ReadResponseBody
+// (or a decodePage walker) so a failure is a ProviderError that names the route.
+var responseReadRule = astcensus.Rule{
+	Dirs: responseReadDirs,
+	Skip: func(rel string) bool {
+		return !slicesContains(responseReadDirs, path.Dir(rel))
+	},
+	MinFiles: 50,
+	Match:    matchBodyRead,
+}
+
+func slicesContains(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+func matchBodyRead(_ *ast.File, stack []ast.Node) []string {
+	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	pkg, ok := selector.X.(*ast.Ident)
+	if !ok || !((pkg.Name == "io" && selector.Sel.Name == "ReadAll") || (pkg.Name == "json" && selector.Sel.Name == "NewDecoder") || (pkg.Name == "io" && selector.Sel.Name == "Copy")) {
+		return nil
+	}
+	if pkg.Name == "io" && selector.Sel.Name == "Copy" && len(call.Args) > 0 && isIODiscard(call.Args[0]) {
+		return nil // a drain into io.Discard reads no payload
+	}
+	reads := false
+	ast.Inspect(call, func(inner ast.Node) bool {
+		if field, ok := inner.(*ast.SelectorExpr); ok && field.Sel.Name == "Body" {
+			reads = true
+		}
+		return true
+	})
+	if !reads {
+		return nil
+	}
+	return []string{"read " + pkg.Name + "." + selector.Sel.Name + " of a Body"}
 }
 
 func isIODiscard(expr ast.Expr) bool {
@@ -34,77 +77,64 @@ func isIODiscard(expr ast.Expr) bool {
 	return ok && pkg.Name == "io"
 }
 
-func responseBodyReadSites(t *testing.T, name string, source []byte) []string {
-	t.Helper()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, name, source, 0)
+// responseReadSites are the providerfoundation reads of a response body on purpose: the helpers themselves, the page
+// decoders, the HTTP client's own error classification, and the credential and OAuth exchanges that carry no route template.
+var responseReadSites = map[string]astcensus.Row{
+	astcensus.Key("internal/providerfoundation/response_read.go", "ReadResponseBodyWith", "read io.ReadAll of a Body"): {
+		Count: 1, Why: "the response helper itself",
+	},
+	astcensus.Key("internal/providerfoundation/pagination.go", "decodeJSONObject", "read io.ReadAll of a Body"): {
+		Count: 1, Why: "page decoder: reads through the size cap the helpers set",
+	},
+	astcensus.Key("internal/providerfoundation/pagination.go", "decodePageTotal", "read io.ReadAll of a Body"): {
+		Count: 1, Why: "page decoder: reads through the size cap the helpers set",
+	},
+	astcensus.Key("internal/providerfoundation/http.go", "HTTPClient.doRequest", "read io.ReadAll of a Body"): {
+		Count: 1, Why: "the HTTP client's own error classification",
+	},
+	astcensus.Key("internal/providerfoundation/clients.go", "GitHubAppAuth.installationToken", "read json.NewDecoder of a Body"): {
+		Count: 1, Why: "credential exchange (GitHub App installation token) with no route template",
+	},
+	astcensus.Key("internal/providerfoundation/clients.go", "PagerDutyClientCredentialsAuth.accessToken", "read json.NewDecoder of a Body"): {
+		Count: 1, Why: "credential exchange (PagerDuty OAuth client-credentials token) with no route template",
+	},
+	astcensus.Key("internal/providerfoundation/pagerduty_oauth.go", "PagerDutyOAuthHydrator.refreshTokens", "read json.NewDecoder of a Body"): {
+		Count: 1, Why: "OAuth exchange with no route template",
+	},
+	astcensus.Key("internal/providerfoundation/pagerduty_oauth_callback.go", "postPagerDutyTokenForm", "read io.ReadAll of a Body"): {
+		Count: 1, Why: "OAuth exchange with no route template",
+	},
+	astcensus.Key("internal/providerfoundation/pagerduty_credential_validation.go", "pagerDutyDo", "read io.ReadAll of a Body"): {
+		Count: 1, Why: "credential validation read of a connection test, no route template",
+	},
+}
+
+func TestNoProviderResponseBodyReadBypassesTheRouteHelpers(t *testing.T) {
+	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sites []string
-	ast.Inspect(file, func(node ast.Node) bool {
-		call, ok := node.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		selector, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		pkg, ok := selector.X.(*ast.Ident)
-		if !ok || !((pkg.Name == "io" && selector.Sel.Name == "ReadAll") || (pkg.Name == "json" && selector.Sel.Name == "NewDecoder") || (pkg.Name == "io" && selector.Sel.Name == "Copy")) {
-			return true
-		}
-		if pkg.Name == "io" && selector.Sel.Name == "Copy" && len(call.Args) > 0 && isIODiscard(call.Args[0]) {
-			return true // a drain into io.Discard reads no payload
-		}
-		reads := false
-		ast.Inspect(call, func(inner ast.Node) bool {
-			if field, ok := inner.(*ast.SelectorExpr); ok && field.Sel.Name == "Body" {
-				reads = true
-			}
-			return true
-		})
-		if reads {
-			sites = append(sites, fmt.Sprintf("%s.%s@%d", pkg.Name, selector.Sel.Name, fset.Position(call.Pos()).Line))
-		}
-		return true
-	})
-	return sites
+	astcensus.Check(t, root, responseReadRule, responseReadSites)
 }
 
-// A 2xx body read or decode outside the response helpers has no route template:
-// its failure prints no route=. Every read goes through providerfoundation.ReadResponseBody
-// (or a decodePage walker) so a failure is a ProviderError that names the route.
-func TestNoProviderResponseBodyReadBypassesTheRouteHelpers(t *testing.T) {
-	var offenders []string
-	files := 0
-	for _, dir := range []string{".", "../scheduler/sync", "../providerfoundation"} {
-		names, err := filepath.Glob(filepath.Join(dir, "*.go"))
-		if err != nil {
+func responseBodyReadCount(t *testing.T, source string) int {
+	t.Helper()
+	root := t.TempDir()
+	for _, rel := range responseReadDirs {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(rel)), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range names {
-			if strings.HasSuffix(name, "_test.go") || (dir == "../providerfoundation" && responseReadAllowedFiles[filepath.Base(name)]) {
-				continue
-			}
-			source, err := os.ReadFile(name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			files++
-			for _, site := range responseBodyReadSites(t, name, source) {
-				offenders = append(offenders, name+": "+site)
-			}
-		}
 	}
-	if files < 50 {
-		t.Fatalf("scanned %d files; the census must see providersync, scheduler/sync and providerfoundation", files)
+	if err := os.WriteFile(filepath.Join(root, "internal", "providersync", "fixture.go"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	sort.Strings(offenders)
-	if len(offenders) > 0 {
-		t.Fatalf("response body read outside the route helpers:\n%s", strings.Join(offenders, "\n"))
+	rule := responseReadRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return len(problems)
 }
 
 func TestResponseBodyReadDetectorFlagsRawReads(t *testing.T) {
@@ -121,7 +151,7 @@ func TestResponseBodyReadDetectorFlagsRawReads(t *testing.T) {
 		"providerfoundation.ReadResponseBody(response, 10)": 0,
 	} {
 		file := "package p\n\nfunc f() {\n\t_, _ = " + source + "\n}\n"
-		if got := len(responseBodyReadSites(t, "fixture.go", []byte(file))); got != want {
+		if got := responseBodyReadCount(t, file); got != want {
 			t.Errorf("%s: detector counts %d, want %d", source, got, want)
 		}
 	}

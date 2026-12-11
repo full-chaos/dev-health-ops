@@ -16,7 +16,7 @@ import (
 )
 
 // The seeded label sets are PINNED and follow the REGISTERED proxied routes: a new aggregate, outcome, class or proxied pattern must
-// change these literals on purpose. Public listener, every route registered and every flag on: proxy 6 x 3 = 18, routes 16 x 4 = 64, 82
+// change these literals on purpose. Public listener, every route registered and every flag on: proxy 7 x 3 = 21, routes 19 x 4 = 76, 97
 // in all; SSO routes only 26; session routes only 56; no pool 0.
 
 var (
@@ -78,8 +78,10 @@ func TestTheSeededAuthProxySeriesFollowTheRegisteredAggregatesOneAddEach(t *test
 		series int
 		sample string
 	}{
-		{"every route, every flag", true, all, 18, "aggregate=sessions,outcome=forwarded"},
-		{"every route, no flag: only local", false, all, 6, "aggregate=sessions,outcome=local"},
+		{"every route, every flag", true, all, 21, "aggregate=sessions,outcome=forwarded"},
+		{"every route, no flag: only local", false, all, 7, "aggregate=sessions,outcome=local"},
+		{"OAuth routes only, every flag", true, func(a AuthAggregate) bool { return a == AuthOAuth }, 3, "aggregate=oauth,outcome=upstream_error"},
+		{"OAuth routes only, no flag", false, func(a AuthAggregate) bool { return a == AuthOAuth }, 1, "aggregate=oauth,outcome=local"},
 		{"SSO routes only, every flag", true, func(a AuthAggregate) bool { return ssoAggregates[a] }, 6, "aggregate=oidc,outcome=upstream_error"},
 		{"SSO routes only, no flag", false, func(a AuthAggregate) bool { return ssoAggregates[a] }, 2, "aggregate=saml,outcome=local"},
 		{"session routes only, every flag", true, func(a AuthAggregate) bool { return sessionAggregates[a] }, 12, "aggregate=social,outcome=forwarded"},
@@ -137,7 +139,7 @@ func TestOneRequestOnASeededAuthProxySeriesIsAVisiblePlusOne(t *testing.T) {
 	}
 }
 
-func TestTheSeededRouteSeedsAreExactlyThePinnedSeventeenInOrder(t *testing.T) {
+func TestTheSeededRouteSeedsAreExactlyThePinnedNineteenInOrder(t *testing.T) {
 	wantSeeds := []httpapi.RequestSeed{
 		{Method: "POST", Route: "/api/v1/auth/change-password"},
 		{Method: "POST", Route: "/api/v1/auth/forgot-password"},
@@ -156,6 +158,8 @@ func TestTheSeededRouteSeedsAreExactlyThePinnedSeventeenInOrder(t *testing.T) {
 		{Method: "POST", Route: "/api/v1/auth/switch-org"},
 		{Method: "POST", Route: "/api/v1/auth/validate"},
 		{Method: "GET", Route: "/api/v1/auth/verify"},
+		{Method: "GET", Route: "/oauth/authorize"},
+		{Method: "POST", Route: "/oauth/authorize"},
 	}
 	got := authProxyRequestSeeds(proxiedRoutes(func(AuthAggregate) bool { return true }))
 	if len(got) != len(wantSeeds) {
@@ -177,7 +181,8 @@ func TestTheSeededRouteSeriesFollowTheRegisteredProxiedRoutes(t *testing.T) {
 		keep   func(AuthAggregate) bool
 		series int
 	}{
-		{"every proxied route registered: 17 x 4", func(AuthAggregate) bool { return true }, 68},
+		{"every proxied route registered: 19 x 4", func(AuthAggregate) bool { return true }, 76},
+		{"OAuth routes only: 2 x 4", func(a AuthAggregate) bool { return a == AuthOAuth }, 8},
 		{"SSO routes only: 5 x 4", func(a AuthAggregate) bool { return ssoAggregates[a] }, 20},
 		{"session routes only: 12 x 4", func(a AuthAggregate) bool { return sessionAggregates[a] }, 48},
 		{"no proxied route registered", func(AuthAggregate) bool { return false }, 0},
@@ -196,7 +201,7 @@ func TestTheSeededRouteSeriesFollowTheRegisteredProxiedRoutes(t *testing.T) {
 				if value != 0 {
 					t.Errorf("series %s seeded at %d, want 0", key, value)
 				}
-				if !strings.Contains(key, "listener=public") || !strings.Contains(key, "route=/api/v1/auth/") {
+				if !strings.Contains(key, "listener=public") || !(strings.Contains(key, "route=/api/v1/auth/") || strings.Contains(key, "route=/oauth/authorize")) {
 					t.Errorf("series %s is not a public-listener proxied auth route", key)
 				}
 			}

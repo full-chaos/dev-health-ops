@@ -163,8 +163,8 @@ func TestChangePasswordKeepsGoAPIsChainWithTheCredentialsFlagOff(t *testing.T) {
 	env := allOn(stub.URL)
 	env[AuthProxyFlagEnv(AuthCredentials)] = "false"
 	cfg := mustProxyConfig(t, env)
-	if exempt := cfg.ScopeExemptRoutes(); len(exempt) != 1 || !exempt["POST /api/v1/auth/switch-org"] {
-		t.Fatalf("scope-exempt routes %v with the credentials aggregate off, want only the sessions route switch-org", exempt)
+	if exempt := cfg.ScopeExemptRoutes(); len(exempt) != 2 || !exempt["POST /api/v1/auth/switch-org"] || !exempt["POST /oauth/authorize"] {
+		t.Fatalf("scope-exempt routes %v with the credentials aggregate off, want only switch-org and the OAuth decision", exempt)
 	}
 	f := newOwnerFixture(t, cfg)
 	for name, bearer := range map[string]string{"no bearer": "", "session-route bearer": sessionRouteBearer} {
@@ -187,11 +187,16 @@ func TestChangePasswordKeepsGoAPIsChainWithTheCredentialsFlagOff(t *testing.T) {
 func TestScopeExemptRoutesAreExactAndFlagBound(t *testing.T) {
 	cfg := mustProxyConfig(t, allOn("http://127.0.0.1:1"))
 	exempt := cfg.ScopeExemptRoutes()
-	if len(exempt) != 2 || !exempt["POST /api/v1/auth/change-password"] || !exempt["POST /api/v1/auth/switch-org"] {
-		t.Fatalf("scope-exempt routes %v, want only POST /api/v1/auth/change-password and POST /api/v1/auth/switch-org", exempt)
+	if len(exempt) != 3 || !exempt["POST /api/v1/auth/change-password"] || !exempt["POST /api/v1/auth/switch-org"] || !exempt["POST /oauth/authorize"] {
+		t.Fatalf("scope-exempt routes %v, want only POST /api/v1/auth/change-password, POST /api/v1/auth/switch-org and POST /oauth/authorize", exempt)
 	}
 	if exempt := mustProxyConfig(t, map[string]string{EnvAuthProxyURL: "http://127.0.0.1:1"}).ScopeExemptRoutes(); len(exempt) != 0 {
 		t.Fatalf("scope-exempt routes %v with the sessions aggregate off", exempt)
+	}
+	oauthOff := allOn("http://127.0.0.1:1")
+	oauthOff[AuthProxyFlagEnv(AuthOAuth)] = "false"
+	if exempt := mustProxyConfig(t, oauthOff).ScopeExemptRoutes(); len(exempt) != 2 || exempt["POST /oauth/authorize"] {
+		t.Fatalf("scope-exempt routes %v with the oauth aggregate off, want no POST /oauth/authorize", exempt)
 	}
 	marked := false
 	probe := markScopeExempt(exempt)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -206,6 +211,11 @@ func TestScopeExemptRoutesAreExactAndFlagBound(t *testing.T) {
 		"POST /api/v1/auth/change-password/":  false,
 		"POST /api/v1/auth/change%2Dpassword": true,
 		"POST /api/v1/auth/me":                false,
+		"POST /oauth/authorize":               true,
+		"GET /oauth/authorize":                false,
+		"POST /oauth/authorize/":              false,
+		"POST /oauth/token":                   false,
+		"POST /api/v1/auth/oauth/authorize":   false,
 	} {
 		method, path, _ := strings.Cut(target, " ")
 		probe.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, path, nil))

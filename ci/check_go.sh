@@ -1429,9 +1429,8 @@ check_test_shard_unweighted_guard() {
   check_test_shard_args "${shard}" "${count}"
   { [ -f "${log}" ] && [ -r "${log}" ]; } || die "test-shard-unweighted-guard needs the shard's go test log as a readable file, got '${log}'"
   plan="$(check_test_shard_plan "${shard}" "${count}")"
-  local out rc=0 label="${GO_TEST_WEIGHTS#"${ROOT}/"}"
-  [ -z "${SHARD_WEIGHTS_READ}" ] || label="the shard-weights artifact over ci/go_test_weights.tsv"
-  out="$(awk -v weights="${GO_TEST_WEIGHTS}" -v thresh="${DEV_HEALTH_GO_TEST_UNWEIGHTED_SLOW_SECONDS:-30}" -v failthresh="${DEV_HEALTH_GO_TEST_UNWEIGHTED_FAIL_SECONDS:-45}" -v label="${label}" -v partial="${partial:+1}" -v warnonly="${SHARD_WEIGHTS_READ}" \
+  local out rc=0
+  out="$(awk -v weights="${GO_TEST_WEIGHTS}" -v thresh="${DEV_HEALTH_GO_TEST_UNWEIGHTED_SLOW_SECONDS:-30}" -v failthresh="${DEV_HEALTH_GO_TEST_UNWEIGHTED_FAIL_SECONDS:-45}" -v label="${GO_TEST_WEIGHTS#"${ROOT}/"}${SHARD_WEIGHTS_READ:+ (the shard-weights artifact over it)}" -v partial="${partial:+1}" -v warnonly="${SHARD_WEIGHTS_READ:-}" \
     -f "${GO_TEST_UNWEIGHTED_SLOW_AWK:-${ROOT}/ci/go_test_unweighted_slow.awk}" <(printf '%s\n' "${plan}") "${log}" 2>&1)" || rc=$?
   local wline
   while IFS= read -r wline; do
@@ -2206,7 +2205,7 @@ check_race_shard() {
         go_test_run_chunks "${pkg}" "${chunks}" go_test_leg "${racelog}" "${partjson}" -race -timeout "${DEV_HEALTH_GO_RACE_TEST_TIMEOUT:-10m}"
       ) || { cat -- "${partjson}" >>"${legjson}"; rm -f -- "${racelog}" "${partjson}"; return 1; }
       split_label="${GO_RACE_SPLIT_WEIGHTS#"${ROOT}/"}"
-      [ -z "${SHARD_WEIGHTS_READ}" ] || split_label="the shard-weights artifact over ci/go_race_split_weights.tsv"
+      [ -z "${SHARD_WEIGHTS_READ:-}" ] || split_label="the shard-weights artifact over ci/go_race_split_weights.tsv"
       "${planner}" unweighted-slow -weights <(awk -F'\t' -v k="${key}" '!/^#/ && $1 == k { print $2 "\t" $3 }' "${GO_RACE_SPLIT_WEIGHTS}") \
         -thresh "${DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS:-30}" -failthresh "${DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS:-45}" -summary "${GITHUB_STEP_SUMMARY:-}" -rowprefix "${key}"$'\t' -rowunit s -label "${split_label} (${key})" \
         ${SHARD_WEIGHTS_READ:+-warn-only 1} \

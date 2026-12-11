@@ -143,7 +143,7 @@ func buildInvestmentExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (ha
 		return nil, nil, false, err
 	}
 
-	// newUnrestrictedReadClickHouseOptions (query_route.go): this route's
+	// newUnrestrictedReadClickHouseOptions (query_route_build.go): this route's
 	// read client hit the SAME CHAOS-4647 64 MiB default this bare-literal
 	// Options{DSN: ...} used to reproduce -- prod, code 307 at 64.46 MiB,
 	// "iterate work unit investment rows: ClickHouse row iteration
@@ -181,7 +181,7 @@ func buildInvestmentExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (ha
 	// NOT thread /query's pgPool object across these two independently
 	// built routes, to avoid a larger main.go wiring change; a future
 	// pass could share one pool object between them if that duplication
-	// matters in practice). pgxpool.New is lazy (matches query_route.go's
+	// matters in practice). pgxpool.New is lazy (matches query_route_build.go's
 	// own documented behavior) -- this does not dial Postgres at startup.
 	orgSettingsPool, err := postgresstore.NewTracedPool(context.Background(), registryPostgresURI)
 	if err != nil {
@@ -226,7 +226,7 @@ func buildInvestmentExplainRoute(getenv getenvFunc, edgeUsers edgeUserStore) (ha
 	routeMux.Register(investmentExplainOperation, investmentExplainHandler(reader, cacheWriter, orgSettings, orgSettingsPool))
 
 	// Auth runs BEFORE Dispatch, same order /query's newQueryHandler uses
-	// (query_route.go:1180-1194: resolve operation, THEN auth, THEN
+	// (query_route_dispatch.go newDocumentDispatchHandler: resolve operation, THEN auth, THEN
 	// Dispatch) -- claims travel to the registered handler via the
 	// request context, matching that same call's
 	// r.WithContext(authctx.WithClaims(...)) before Dispatch, not as a
@@ -413,7 +413,7 @@ func newInvestmentExplainWorkHandler(
 			return
 		}
 
-		// Same technique /query's own newQueryHandler uses (query_route.go,
+		// Same technique /query's own newQueryHandler uses (query_route_dispatch.go,
 		// codex review 2026-08-28): LimitReader(..., limit+1) lets a body
 		// of EXACTLY the limit succeed while still detecting one byte
 		// over it, without buffering the oversized remainder. Reading

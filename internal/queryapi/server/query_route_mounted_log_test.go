@@ -16,7 +16,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // mountedRouteLogMessage / sortedOperationNames: pure-function contract.
-// These exercise the actual functions newQueryHandler calls (query_route.go),
+// These exercise the actual functions newQueryHandler calls (query_route_graphql.go),
 // not a reimplementation, against representative maps -- proving the
 // mechanism itself never drops, duplicates, or invents an operation name
 // regardless of what map it is handed.

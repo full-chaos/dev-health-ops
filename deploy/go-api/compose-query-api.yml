@@ -62,7 +62,7 @@ services:
       # as every other alembic-created table).
       GO_API_REGISTRY_POSTGRES_URI: postgresql://${POSTGRES_USER:-devhealth}:${POSTGRES_PASSWORD:-devhealth}@pgbouncer:6432/${POSTGRES_DB:-devhealth}
     # CHAOS-4654: query-api had no declared container memory budget --
-    # queryRouteMaxResultRows (500,000, query_route.go) is a WORKLOAD
+    # queryRouteMaxResultRows (500,000, query_route_build.go) is a WORKLOAD
     # derivation that this ticket's own comment says is "still
     # PROVISIONAL" until a real budget exists to re-derive it from. Stated,
     # not measured (same honesty as ops/compose.yml's metrics-api mem_limit
@@ -81,7 +81,7 @@ services:
     # a small-batch-endpoint number -- the CHAOS-4647 root defect this
     # ticket explicitly warns against repeating. Re-derive once real
     # request-size telemetry exists (successor to CHAOS-4654, per
-    # query_route.go's own comment on queryRouteMaxResultRows).
+    # query_route_build.go's own comment on queryRouteMaxResultRows).
     mem_limit: 2g
     ports:
       - "${QUERY_API_PORT:-8091}:8090"

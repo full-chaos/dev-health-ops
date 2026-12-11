@@ -12,7 +12,7 @@ import (
 )
 
 // TestReadyz_PostgresUnreachableSinceStartup_Returns503 is CHAOS-4512's
-// literal defect, reproduced end to end: pgxpool.New (query_route.go's
+// literal defect, reproduced end to end: pgxpool.New (query_route_build.go's
 // buildQueryRoute) never dials -- it is lazy by construction -- so a
 // GO_API_REGISTRY_POSTGRES_URI that points at nothing listening has
 // NEVER failed buildQueryRoute, and never fails startup. Before this

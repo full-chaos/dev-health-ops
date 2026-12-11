@@ -88,7 +88,7 @@ func main() {
 	// THIS, never hand-type or copy a value from somewhere else. It calls
 	// the exact same digest.Schema(schemav1.SDL) a running query-api
 	// process computes internally for its own schema digest
-	// (query_route.go's buildQueryRoute; CHAOS-5013 removed the
+	// (query_route_build.go's buildQueryRoute; CHAOS-5013 removed the
 	// operator-supplied GO_API_SCHEMA_DIGEST env var and the startup
 	// verification against it -- the process no longer takes this value
 	// from anywhere, it always computes it), so a value this prints can

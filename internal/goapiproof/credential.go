@@ -114,7 +114,7 @@ func StaticCredential(header, kind, value string) *Credential {
 }
 
 // ensureBearerScheme guarantees a credential value carries the scheme
-// query-api's own header parser requires (query_route.go's bearerToken:
+// query-api's own header parser requires (query_route_dispatch.go's bearerToken:
 // split on whitespace, require exactly two fields, the first
 // case-insensitively "Bearer") and the Python edge's extract_token_from_
 // header mirrors. A bare token with no scheme parses as the wrong number

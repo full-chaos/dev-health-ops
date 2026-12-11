@@ -40,7 +40,7 @@ see `makeFetchURL`/`makeFetchBody` in
 this script extracts the `query` value from whichever transport the real
 client actually used. **Separately reported, out of this PR's scope:**
 query-api's `/query` route currently accepts POST only
-(`query_route.go`'s method check) and returns 405 for a spec-valid GET;
+(`query_route_dispatch.go`'s method check) and returns 405 for a spec-valid GET;
 whatever proxies real traffic to query-api must normalize this, or GET
 requests under the URL-length threshold never reach the digest check at
 all.

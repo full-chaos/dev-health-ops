@@ -98,7 +98,7 @@ func buildQuadrantRoute(getenv getenvFunc, edgeUsers edgeUserStore) (handler htt
 	routeMux.Register(quadrantOperation, newQuadrantWorkHandler(readClient))
 
 	// Auth runs BEFORE Dispatch, same order every other route in this
-	// binary uses (query_route.go, investment_explain_route.go): resolve
+	// binary uses (query_route_dispatch.go, investment_explain_route.go): resolve
 	// operation, then auth, then Dispatch -- claims travel to the
 	// registered handler via the request context.
 	entryHandler := func(w http.ResponseWriter, r *http.Request) {

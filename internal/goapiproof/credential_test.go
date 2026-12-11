@@ -191,7 +191,7 @@ func TestAMissingCredentialRefusesRatherThanSendingNone(t *testing.T) {
 // no "Bearer " scheme. go-api-rest-prove's own -candidate-bearer-exec/
 // -baseline-bearer-exec credentials sent exactly that bare value as
 // Authorization, and every server this tool talks to parses the header
-// the way query_route.go's bearerToken does: split on whitespace, require
+// the way query_route_dispatch.go's bearerToken does: split on whitespace, require
 // EXACTLY two fields, the first case-insensitively "Bearer". A schemeless
 // value is one field, so it was refused before either verifier ever ran
 // -- at the very first live request the tool made, /buildinfo -- which

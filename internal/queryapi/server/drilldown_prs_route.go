@@ -166,7 +166,7 @@ func drilldownTimeFilterMap(rangeDays int, startDate, endDate *time.Time) map[st
 // status is already on the wire by the time Encode runs, so a failure
 // here cannot change what the client sees -- but it is NOT silently
 // dropped: it is logged with the same request-scoped fields
-// query_route.go's digest-miss log line uses (org_id, the caller-supplied
+// query_route_dispatch.go's digest-miss log line uses (org_id, the caller-supplied
 // X-Request-Id), so an operator can correlate a truncated or aborted
 // response back to the request that produced it instead of it vanishing.
 func writeDrilldownPRsResponse(w http.ResponseWriter, r *http.Request, orgID string, resp *drilldown.PRsResponse) {

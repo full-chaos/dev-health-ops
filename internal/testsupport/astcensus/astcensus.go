@@ -17,8 +17,8 @@ import (
 )
 
 // Rule says which Go files a census reads and what it counts in them. Dirs are repo-relative and walked recursively
-// (testdata dirs and _test.go files are skipped), Skip drops a repo-relative file, MinFiles is the vacuity floor, and
-// Match returns the kinds found at stack[len(stack)-1].
+// (_test.go files are skipped, and testdata dirs unless KeepTestdata), Skip drops a repo-relative file, MinFiles is the
+// vacuity floor, Match returns the kinds found at stack[len(stack)-1], and SkipDir prunes a repo-relative dir.
 type Rule struct {
 	Dirs     []string
 	Skip     func(rel string) bool
@@ -49,8 +49,17 @@ func Scan(root string, r Rule) (found map[string]int, files int, err error) {
 				return werr
 			}
 			if d.IsDir() {
-				if d.Name() == "testdata" {
+				if d.Name() == "testdata" && !r.KeepTestdata {
 					return filepath.SkipDir
+				}
+				if r.SkipDir != nil {
+					relDir, rerr := filepath.Rel(root, full)
+					if rerr != nil {
+						return rerr
+					}
+					if r.SkipDir(filepath.ToSlash(relDir)) {
+						return filepath.SkipDir
+					}
 				}
 				return nil
 			}

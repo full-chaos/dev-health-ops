@@ -119,6 +119,28 @@ func TestOriginCensusNamesAPlantedSite(t *testing.T) {
 	}
 }
 
+func TestOriginCensusNamesARawStringCookiejarImport(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "x")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "package x\n\nimport _ `net/http/cookiejar`\n"
+	if err := os.WriteFile(filepath.Join(dir, "jar.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := originRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := astcensus.Key("internal/x/jar.go", "<decl>", "import net/http/cookiejar")
+	if len(problems) != 1 || !strings.Contains(problems[0], key) {
+		t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
+	}
+}
+
 func TestEveryOriginRuleClientReachesTheSharedRule(t *testing.T) {
 	rows, err := os.ReadFile("redirect_sites.tsv")
 	if err != nil {

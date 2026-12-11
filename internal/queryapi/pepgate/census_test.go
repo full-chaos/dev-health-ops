@@ -112,6 +112,28 @@ func TestLegacyCensusNamesAPlantedSite(t *testing.T) {
 }
 
 // The package is a leaf: it imports the standard library only, so every layer can carry a Scope.
+func TestScopeCensusNamesAnUnknownConstructor(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "package x\n\nimport \"" + importPath + "\"\n\nfunc Planted() { pepgate.Other() }\n"
+	if err := os.WriteFile(filepath.Join(root, "internal", "x", "x.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := scopeRule
+	rule.Dirs = []string{"internal/x"}
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := astcensus.Key("internal/x/x.go", "Planted", "call pepgate.Other")
+	if len(problems) != 1 || !strings.Contains(problems[0], key) {
+		t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
+	}
+}
+
 func TestPackageImportsTheStandardLibraryOnly(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {

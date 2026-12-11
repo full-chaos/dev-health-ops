@@ -13,6 +13,8 @@ import (
 // that has one. It runs in a throwaway git repo (reachRepo) with a stub gh (GH_BIN): no network, no token. Every sha,
 // repository and run id here is synthetic.
 
+// weightsOpts shapes one scenario. CHAOS-15209 review r2: broken names runs whose artifact is listed and unexpired but
+// fails to download; artFail makes every artifact list call fail.
 type weightsOpts struct {
 	runs      func(shas []string) []reachRun // oldest first; the start sha is the last one
 	apiFail   bool
@@ -22,11 +24,15 @@ type weightsOpts struct {
 	ignoreSha bool // the API ignores the head_sha filter and answers with every run
 	outClash  bool // OUT_DIR already holds a directory named like the file the download of run 30 writes
 	args      []string
+	broken    []int
+	artFail   bool
 }
 
 // weightsStub is the stand-in gh. api answers a run list of the head_sha it names (every run when STUB_IGNORE_SHA is set)
-// and refuses (exit 9) another endpoint, repository, query field or a field given twice; run download writes the
-// weights of a downloadable run and refuses another artifact name.
+// and refuses (exit 9) another endpoint, repository, query field or a field given twice. It answers a run's artifact list
+// (query name=shard-weights and the exact unexpired-artifact filter only) with one artifact id for a downloadable or a
+// broken run and nothing for any other run; run download writes the weights of a downloadable run, fails for every
+// other run and refuses another artifact name.
 const weightsStub = `#!/usr/bin/env bash
 set -eu
 case "$1" in
@@ -35,6 +41,19 @@ case "$1" in
     printf '%s\n' "$2" >> @CALLS@
     path="${2%%\?*}"
     query="${2#*\?}"
+    case "${path}" in
+      repos/example-org/example-repo/actions/runs/*/artifacts)
+        if [ -n "${STUB_ARTIFACTS_FAIL:-}" ]; then exit 1; fi
+        run="${path#repos/example-org/example-repo/actions/runs/}"
+        run="${run%/artifacts}"
+        if [ "${query}" != name=shard-weights ] || [ "$3" != --jq ] || [ "$4" != '.artifacts[] | select(.expired == false) | .id' ]; then
+          echo "stub: artifacts ${query} $3 $4" >&2
+          exit 9
+        fi
+        if grep -qx "${run}" @OK@ || grep -qx "${run}" @BROKEN@; then printf '7%s\n' "${run}"; fi
+        exit 0
+        ;;
+    esac
     if [ "${path}" != repos/example-org/example-repo/actions/workflows/go-quality.yml/runs ]; then echo "stub: endpoint ${path}" >&2; exit 9; fi
     branch='' event='' sha='' per='' seen=' '
     IFS='&' read -r -a fields <<<"${query}"
@@ -83,16 +102,21 @@ func runWeightsFetch(script, work string, o weightsOpts) (cmdResult, []string, e
 			fmt.Fprintf(&okIDs, "%d\n", r.id)
 		}
 	}
+	var brokenIDs strings.Builder
+	for _, id := range o.broken {
+		fmt.Fprintf(&brokenIDs, "%d\n", id)
+	}
 	tsvPath := filepath.Join(work, "runs.tsv")
 	okPath := filepath.Join(work, "ok-ids")
-	for p, c := range map[string]string{tsvPath: tsv.String(), okPath: okIDs.String()} {
+	brokenPath := filepath.Join(work, "broken-ids")
+	for p, c := range map[string]string{tsvPath: tsv.String(), okPath: okIDs.String(), brokenPath: brokenIDs.String()} {
 		if err := os.WriteFile(p, []byte(c), 0o644); err != nil {
 			return cmdResult{}, nil, err
 		}
 	}
 	gh := filepath.Join(work, "fake-gh")
 	quote := func(p string) string { return "'" + p + "'" }
-	body := strings.NewReplacer("@CALLS@", quote(filepath.Join(work, "calls")), "@RUNS@", quote(tsvPath), "@OK@", quote(okPath)).Replace(weightsStub)
+	body := strings.NewReplacer("@CALLS@", quote(filepath.Join(work, "calls")), "@RUNS@", quote(tsvPath), "@OK@", quote(okPath), "@BROKEN@", quote(brokenPath)).Replace(weightsStub)
 	if err := os.WriteFile(gh, []byte(body), 0o755); err != nil {
 		return cmdResult{}, nil, err
 	}
@@ -105,7 +129,7 @@ func runWeightsFetch(script, work string, o weightsOpts) (cmdResult, []string, e
 			return cmdResult{}, nil, err
 		}
 	}
-	drop := []string{"GH_TOKEN", "GITHUB_REPOSITORY", "GH_BIN", "SHARD_WEIGHTS_DEPTH", "STUB_API_FAIL", "STUB_IGNORE_SHA", "TMPDIR"}
+	drop := []string{"GH_TOKEN", "GITHUB_REPOSITORY", "GH_BIN", "SHARD_WEIGHTS_DEPTH", "STUB_API_FAIL", "STUB_IGNORE_SHA", "STUB_ARTIFACTS_FAIL", "TMPDIR"}
 	extra := []string{"GH_BIN=" + gh, "TMPDIR=" + tmpDir}
 	if !o.dropToken {
 		extra = append(extra, "GH_TOKEN=synthetic-token")
@@ -121,6 +145,9 @@ func runWeightsFetch(script, work string, o weightsOpts) (cmdResult, []string, e
 	}
 	if o.ignoreSha {
 		extra = append(extra, "STUB_IGNORE_SHA=1")
+	}
+	if o.artFail {
+		extra = append(extra, "STUB_ARTIFACTS_FAIL=1")
 	}
 	args := o.args
 	if args == nil {
@@ -161,16 +188,24 @@ func weightsFetchScenarios() []scenario {
 		weightsCase("nearest_ancestor_with_a_run_wins", weightsOpts{runs: func(h []string) []reachRun {
 			return []reachRun{{10, h[1], true}, {30, h[3], true}}
 		}}, 0, hit(3, 30), ""),
-		weightsCase("a_failed_download_falls_to_the_next_run_then_the_next_ancestor", weightsOpts{runs: func(h []string) []reachRun {
+		weightsCase("a_run_without_the_artifact_falls_to_the_next_run_then_the_next_ancestor", weightsOpts{runs: func(h []string) []reachRun {
 			return []reachRun{{40, h[4], false}, {41, h[4], false}, {30, h[3], true}}
 		}}, 0, hit(3, 30), ""),
 		weightsCase("a_run_off_the_first_parent_list_is_skipped", weightsOpts{ignoreSha: true, runs: func(h []string) []reachRun {
 			return []reachRun{{99, fmt.Sprintf("%040x", 99), true}, {30, h[3], true}}
 		}}, 0, hit(3, 30), ""),
 		weightsCase("no_candidate_run_is_a_miss_exit_3", weightsOpts{}, 3, nil, "shard-weights: miss (no run of the first-parent ancestors)"),
-		weightsCase("no_downloadable_run_is_a_miss_exit_3", weightsOpts{runs: func(h []string) []reachRun {
+		weightsCase("no_run_with_the_artifact_is_a_miss_exit_3", weightsOpts{runs: func(h []string) []reachRun {
 			return []reachRun{{40, h[4], false}}
-		}}, 3, nil, "shard-weights: miss (the artifact of 1 candidate run(s) could not be downloaded)"),
+		}}, 3, nil, "shard-weights: miss (no shard-weights artifact on 1 candidate run(s))"),
+		// CHAOS-15209 review r2: an artifact that is listed and unexpired but fails to download, or an artifact list call
+		// that fails, is an error (exit 4), not a miss: a miss would start a new table and restart the history.
+		weightsCase("a_listed_artifact_that_fails_to_download_is_an_error_exit_4", weightsOpts{broken: []int{40}, runs: func(h []string) []reachRun {
+			return []reachRun{{40, h[4], false}, {30, h[3], true}}
+		}}, 4, nil, "shard-weights: error (the listed shard-weights artifact of run 40 could not be downloaded)"),
+		weightsCase("an_artifact_list_failure_is_an_error_exit_4", weightsOpts{artFail: true, runs: func(h []string) []reachRun {
+			return []reachRun{{30, h[3], true}}
+		}}, 4, nil, "shard-weights: error (the artifact list of run 30 could not be read)"),
 		weightsCase("depth_bounds_the_ancestors", weightsOpts{depth: "2", runs: func(h []string) []reachRun {
 			return []reachRun{{20, h[2], true}}
 		}}, 3, nil, "shard-weights: miss ("),
@@ -199,10 +234,13 @@ func TestShardWeightsFetchScript(t *testing.T) {
 			"nearest_ancestor_with_a_run_wins", "want"),
 		p("a run off the first-parent list is accepted", `[ "${run_sha}" = "${sha}" ] || continue`, `true`,
 			"a_run_off_the_first_parent_list_is_skipped", "want"),
-		p("a failed download is a miss at once", `    rm -rf "${tmp}" 2>/dev/null || true
-  done <<<"${runs}"`, `    rm -rf "${tmp}" 2>/dev/null || true
-    miss "download failed"
-  done <<<"${runs}"`, "a_failed_download_falls_to_the_next_run_then_the_next_ancestor", "want"),
+		p("a run without the artifact is a miss at once", `[ -n "${listed}" ] || continue`, `[ -n "${listed}" ] || miss "no artifact"`,
+			"a_run_without_the_artifact_falls_to_the_next_run_then_the_next_ancestor", "want"),
+		p("a listed artifact that fails to download moves on", `fail "the listed shard-weights artifact of run ${run_id} could not be downloaded"`, `continue`,
+			"a_listed_artifact_that_fails_to_download_is_an_error_exit_4", "want"),
+		p("the artifact list keeps expired artifacts", `select(.expired == false) | `, ``, "nearest_ancestor_with_a_run_wins", "want"),
+		p("an artifact list failure is skipped", `2>/dev/null)" || fail "the artifact list of run ${run_id} could not be read"`, `2>/dev/null)" || continue`,
+			"an_artifact_list_failure_is_an_error_exit_4", "want"),
 		p("a miss exits 1", "  exit 3\n}", "  exit 1\n}", "no_candidate_run_is_a_miss_exit_3", "want"),
 		p("the depth is ignored", `-n "${depth}"`, `-n 20`, "depth_bounds_the_ancestors", "want"),
 		p("a zero depth is accepted", "  *[1-9]*) depth_ok=1 ;;\n  *) depth_ok=0 ;;", "  *) depth_ok=1 ;;", "a_zero_depth_is_refused", "want"),

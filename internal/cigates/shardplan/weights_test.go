@@ -207,3 +207,33 @@ func TestWeightsMergeDoesNotMeasureAPackageThatADroppedLegRanToo(t *testing.T) {
 		t.Errorf("stderr %q does not count the package a dropped leg ran", r.Stderr)
 	}
 }
+
+// CHAOS-15209 review r2: a dropped leg's rows do not show every package it ran. A red test leg loses the events of its
+// race-excluded split parts, a race leg whose package run fails never starts its parts, and a skipped leg has no rows. So
+// any dropped leg of a kind leaves every package of that kind's split table unmeasured in this run: they age. The other
+// kind, and the packages that are not split, are still measured.
+func TestWeightsMergeMeasuresNoSplitPackageWhenALegOfItsKindIsDropped(t *testing.T) {
+	t.Parallel()
+	out, r := shardplan.WeightsMerge(shardplan.WeightsConfig{
+		Mod:      mod,
+		Splits:   tbl("splits.tsv", "s\t4\n"),
+		Rsplits:  tbl("rsplits.tsv", "q\t2\n"),
+		Packages: rootPackages("a", "q", "s"),
+		Prev:     map[string]string{shardplan.TestPackagesTable: "s\t40\t0\t40.00\n"},
+		Legs: []shardplan.WeightsLeg{
+			passedLeg("test-1-of-3", mod+"/a\t\tpass\t5\n"+mod+"/s\t\tpass\t10\n"),
+			{Name: "test-2-of-3", Outcome: "failure"},
+			passedLeg("test-3-of-3", mod+"/s\t\tpass\t12\n"),
+			passedLeg("race-1-of-1", mod+"/q\t\tpass\t7\n"),
+		},
+	})
+	if r.Code != 0 {
+		t.Fatalf("exit %d: %s", r.Code, r.Stderr)
+	}
+	if got, want := dataRows(out[shardplan.TestPackagesTable]), []string{"a\t5\t0\t5.00", "s\t40\t1\t40.00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("test-packages rows %q, want %q (s carried: a test leg was dropped)", got, want)
+	}
+	if got, want := dataRows(out[shardplan.RacePackagesTable]), []string{"q\t7\t0\t7.00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("race-packages rows %q, want %q (no race leg was dropped)", got, want)
+	}
+}

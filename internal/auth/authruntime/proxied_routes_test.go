@@ -136,6 +136,55 @@ func TestProxiedRouteCopyMatchesGoAPIRouteTable(t *testing.T) {
 	}
 }
 
+// withoutForwardingLine is source with key's line removed from the declaration of table only.
+func withoutForwardingLine(t *testing.T, source []byte, table, key string) []byte {
+	t.Helper()
+	text := string(source)
+	start := strings.Index(text, "\nvar "+table+" = map[string]AuthAggregate{\n")
+	if start < 0 {
+		t.Fatalf("%s is not declared", table)
+	}
+	end := start + strings.Index(text[start:], "\n}\n")
+	line := regexp.MustCompile(`\n\t"`+regexp.QuoteMeta(key)+`":\s+Auth[A-Za-z]+,`).FindStringIndex(text[start:end])
+	if line == nil {
+		t.Fatalf("%s is not in %s", key, table)
+	}
+	return []byte(text[:start+line[0]] + text[start+line[1]:])
+}
+
+// A forwarding entry deleted from go-api's tables is drift, also when the same key stays in ownerAuthenticatedRoutes.
+func TestDriftSeesAForwardingEntryMaskedByTheOwnerMap(t *testing.T) {
+	source, err := os.ReadFile("../../apiservice/authproxy.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for table, keys := range map[string][]string{
+		"oauthProxyRoutes":   {"POST /oauth/authorize"},
+		"sessionProxyRoutes": {"POST /api/v1/auth/change-password", "POST /api/v1/auth/switch-org"},
+	} {
+		for _, key := range keys {
+			if len(driftProblems(withoutForwardingLine(t, source, table, key), proxiedAuthRoutes, chartLadderPhases(t))) == 0 {
+				t.Errorf("%s deleted from %s is not drift", key, table)
+			}
+		}
+	}
+}
+
+// One key in two of go-api's forwarding tables is drift.
+func TestDriftRefusesAKeyInTwoForwardingTables(t *testing.T) {
+	source := []byte("var sessionProxyRoutes = map[string]AuthAggregate{\n\t\"POST /api/v1/auth/refresh\": AuthSessions,\n}\n\n" +
+		"var routeProxyRoutes = map[string]AuthAggregate{\n\t\"POST /api/v1/auth/refresh\": AuthSessions,\n}\n")
+	var copied []proxiedAuthRoute
+	for _, r := range proxiedAuthRoutes {
+		if r.key == "POST /api/v1/auth/refresh" {
+			copied = append(copied, r)
+		}
+	}
+	if len(driftProblems(source, copied, chartLadderPhases(t))) == 0 {
+		t.Error("POST /api/v1/auth/refresh in two forwarding tables is not drift")
+	}
+}
+
 const driftFixture = "var sessionProxyRoutes = map[string]AuthAggregate{\n" +
 	"\t\"POST /api/v1/auth/refresh\": AuthSessions,\n" +
 	"\t\"%s\": AuthCredentials,\n" +

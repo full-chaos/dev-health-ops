@@ -2,6 +2,7 @@ package testshard_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -108,5 +109,46 @@ func TestAShardWeightsBundleWhoseDigestDiffersFailsTheLeg(t *testing.T) {
 	_, errs, err := checkGo(t, bundleEnv(dir, flipped), "test-shard-plan", "1", "2")
 	if err == nil || !strings.Contains(errs, "digest") {
 		t.Fatalf("exit err %v, stderr %q: a digest that differs must fail the leg and name the digest", err, errs)
+	}
+}
+
+// CHAOS-15209 S3b part B (labelled run 48863858274): shard_weights_init consumes the bundle variables, and the go commands a leg
+// starts (the go test children, which run cells that call ci/check_go.sh themselves) must not inherit them: a cell that saw them
+// planned from the artifact and printed the receipt into the stderr it compares.
+const envRecordingGo = `#!/usr/bin/env bash
+env | LC_ALL=C sort >> "${ENV_LOG}"
+exec "${REAL_GO}" "$@"
+`
+
+func TestTheShardWeightsEnvDoesNotReachTheGoChildrenOfALeg(t *testing.T) {
+	t.Parallel()
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go on PATH")
+	}
+	bin, envLog := t.TempDir(), filepath.Join(t.TempDir(), "go-env.log")
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(envRecordingGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, sha := handoffBundle(t, "x\t5\t0\t5.00\n")
+	env := append(bundleEnv(dir, sha), "ENV_LOG="+envLog, "REAL_GO="+realGo,
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, errs, err := checkGo(t, env, "test-shard-plan", "1", "2")
+	if err != nil {
+		t.Fatalf("test-shard-plan 1 2: %v\n%s", err, errs)
+	}
+	if !strings.Contains(errs, "shard-weights 0123456789abcdef0123456789abcdef01234567 4242") {
+		t.Fatalf("no receipt line in stderr %q: init did not consume the bundle, the cell proves nothing", errs)
+	}
+	log, err := os.ReadFile(envLog)
+	if err != nil || len(log) == 0 {
+		t.Fatalf("the recording go ran no command (%v): the cell proves nothing", err)
+	}
+	for _, name := range []string{"DEV_HEALTH_SHARD_WEIGHTS_DIR", "DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR", "DEV_HEALTH_SHARD_WEIGHTS_SHA256",
+		"DEV_HEALTH_SHARD_WEIGHTS_RECEIPT", "GO_TEST_WEIGHTS", "GO_TEST_SPLIT_WEIGHTS", "GO_RACE_SPLIT_WEIGHTS", "GO_TEST_LAX", "GO_RACE_LAX",
+		"SHARD_WEIGHTS_READ", "TEST_DEFW"} {
+		if strings.Contains("\n"+string(log), "\n"+name+"=") {
+			t.Errorf("a go command of the leg inherited %s", name)
+		}
 	}
 }

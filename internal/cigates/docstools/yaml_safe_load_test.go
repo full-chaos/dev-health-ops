@@ -20,7 +20,6 @@ func TestYAMLLoadMatchesPyYAMLSafeLoad(t *testing.T) {
 		{"- 0o17\n- 0x_1F\n- -0b11\n- +017\n- 190:20:30\n- -1:30.5", "['0o17', 31, -3, 15, 685230, -90.5]"},
 		{"- \"\\u00e9\\t\\x01\\\"q'\"\n- 'it''s'", `['é\t\x01"q\'', "it's"]`},
 		{"{1: a, 1.0: b, true: c, 2026-01-01: d, null: e, ~: f}", "{1: 'c', datetime.date(2026, 1, 1): 'd', None: 'f'}"},
-		{"- ! 12\n- ! \"12\"\n- ! |\n  1.5\n", "[12, 12, 1.5]"},
 		{"x: [a, {b: c}]", "{'x': ['a', {'b': 'c'}]}"},
 		{"", "None"},
 		{"# only a comment\n", "None"},
@@ -35,7 +34,7 @@ func TestYAMLLoadMatchesPyYAMLSafeLoad(t *testing.T) {
 
 // Stricter than yaml.safe_load, on purpose: PyYAML accepts each of these, the Go loader refuses it (RISK-NOTES).
 func TestYAMLLoadRefusesAnchorsMergeKeysAndTags(t *testing.T) {
-	for _, doc := range []string{"- !!str 12", "- &a 1\n- *a", "a: &x {b: 1}\nc:\n  <<: *x", "<<: {a: 1}", "x: !custom 1", "? !!str k\n: 1"} {
+	for _, doc := range []string{"- !!str 12", "- &a 1\n- *a", "a: &x {b: 1}\nc:\n  <<: *x", "<<: {a: 1}", "x: !custom 1", "? !!str k\n: 1", "- ! 12", "- ! \"12\"", "- ! |\n  1.5\n", "x: ! \".inf\\n\"", "a: ! \"true\\n\""} {
 		if got, err := docstools.YAMLReprForTest(doc); err == nil || !strings.HasPrefix(err.Error(), "RefusedYAML: ") {
 			t.Errorf("%q: got %q, %v; want a RefusedYAML error", doc, got, err)
 		}
@@ -46,7 +45,6 @@ func TestYAMLLoadRaisesWherePyYAMLRaises(t *testing.T) {
 	for doc, kind := range map[string]string{
 		"=":                      "yaml.constructor.ConstructorError: ",
 		"x: 0x_":                 "ValueError: invalid literal for int() with base 16: ''",
-		"x: ! \".inf\\n\"":       "ValueError: could not convert string to float: '.inf\\n'",
 		"x: 2026-01-01 23:00:60": "ValueError: second must be in 0..59, not 60",
 		"x: 2026-01-01 23:60:00": "ValueError: minute must be in 0..59, not 60",
 		"x: 0000-01-01":          "ValueError: year must be in 1..9999, not 0",

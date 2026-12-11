@@ -25,7 +25,7 @@ type pubRow struct {
 	out   string
 }
 
-const pubRefusalRows = 60
+const pubRefusalRows = 62
 
 const pubMkdocs = "nav:\n  - index.md\n"
 
@@ -83,6 +83,8 @@ func pubRefusalTable() []pubRow {
 		{name: "mkdocs date with year 0", ref: "P27 safe_load: ValueError year must be in 1..9999", files: pubMk("a: 0000-01-01\n"), rc: 1, err: "ValueError: year must be in 1..9999, not 0"},
 		{name: "mkdocs timestamp with hour 24", ref: "P27 safe_load: ValueError hour must be in 0..23", files: pubMk("a: 2001-12-14T24:00:00\n"), rc: 1, err: "ValueError: hour must be in 0..23, not 24"},
 		{name: "mkdocs timestamp with offset 99:99", ref: "P27 safe_load: ValueError offset must be a timedelta strictly between", files: pubMk("a: 2001-12-14T21:59:43+99:99\n"), rc: 1, err: "ValueError: offset must be a timedelta strictly between -timedelta(hours=24) and timedelta(hours=24), not datetime.timedelta(days=4, seconds="},
+		{name: "mkdocs non-specific tag on a quoted scalar", ref: "P27 STRICTER: Python read the quoted scalar as an implicit type", files: pubMk("a: ! \"true\\n\"\n"), rc: 1, err: "RefusedYAML: an explicit tag"},
+		{name: "front matter non-specific tag on a quoted scalar", ref: "P35 STRICTER: Python read the quoted scalar as an implicit type", files: pubFM("page_id: ! \"7\\n\""), rc: 1, err: "RefusedYAML: an explicit tag"},
 		{name: "front matter YAML error", ref: "P35 safe_load: ScannerError", files: pubFM("a: b: c"), rc: 1, err: "yaml.YAMLError: yaml: mapping values are not allowed in this context"},
 		{name: "front matter python tag", ref: "P35 safe_load: ConstructorError", files: pubFM("page_id: !!python/name:os.system"), rc: 1, err: "RefusedYAML: an explicit tag"},
 		// ---- reading files

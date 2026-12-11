@@ -1061,6 +1061,11 @@ func functionBody(t *testing.T, script, name string) string {
 // whole module (its arguments, one line each; the list prints no package) and delegates every other subcommand to the
 // real go. env replaces the plan-reads and GitHub event variables of the caller.
 func recordedGoRun(work, script string, env []string, verb ...string) ([]string, cmdResult, error) {
+	return recordedGoRunIn(filepath.Dir(filepath.Dir(script)), work, script, env, verb...)
+}
+
+// recordedGoRunIn is recordedGoRun with check_go.sh started from dir.
+func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([]string, cmdResult, error) {
 	realGo, err := exec.LookPath("go")
 	if err != nil {
 		return nil, cmdResult{}, fmt.Errorf("go is required: ci/check_go.sh refuses to run without it")
@@ -1083,7 +1088,7 @@ func recordedGoRun(work, script string, env []string, verb ...string) ([]string,
 		"PLAN_READS_REACH_CACHE", "PLAN_READS_REACH_FRESH", "GITHUB_EVENT_NAME", "GITHUB_REF"}
 	full := inheritedEnv(drop, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE_GO_LOG="+logPath, "TMPDIR="+work)
 	full = append(full, env...)
-	res := cmdSpec{dir: filepath.Dir(filepath.Dir(script)), env: full}.run("bash", append([]string{script}, verb...)...)
+	res := cmdSpec{dir: dir, env: full}.run("bash", append([]string{script}, verb...)...)
 	raw, err := os.ReadFile(logPath)
 	if err != nil {
 		return nil, res, err
@@ -1199,4 +1204,29 @@ func TestPlanReadsAssertsTheFetchedStoreOnPullRequestsOnly(t *testing.T) {
 			}
 		})
 	}
+	// CHAOS-15338: a relative TMPDIR names a directory of the caller's working directory; the go list runs after the cd to
+	// the repository root, so the temp path is made absolute first (the root has no tmp/ directory: a relative path fails).
+	t.Run("pull_request_with_a_relative_tmpdir", func(t *testing.T) {
+		work := t.TempDir()
+		if err := os.Mkdir(filepath.Join(work, "tmp"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(script)), "tmp")); !os.IsNotExist(err) {
+			t.Fatalf("the repository root has a tmp/ (%v): this case measures nothing", err)
+		}
+		env := []string{"TMPDIR=tmp", "DEV_HEALTH_GO_CACHE=" + filepath.Join(work, "gocache")}
+		for _, kv := range append(append([]string{}, store...), pr...) {
+			env = append(env, strings.Replace(kv, "@", filepath.Join(work, "reach-store"), 1))
+		}
+		lines, res, err := recordedGoRunIn(work, work, script, env, "ci-leg", "plan-reads")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.code != 0 || len(lines) != 2 || lines[0] != golistCall || !strings.Contains(lines[1], " --golist /") {
+			t.Fatalf("exit %d, go calls %q: want the go list, then the assert with an absolute --golist path: %s", res.code, lines, failureTail(res))
+		}
+		if left, _ := filepath.Glob(filepath.Join(work, "tmp", "dev-health-plan-reads-golist.*")); len(left) != 0 {
+			t.Errorf("the go list file was left behind: %q", left)
+		}
+	})
 }

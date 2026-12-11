@@ -312,7 +312,7 @@ func TestPlanStepsBuildThePlannerFromTheMergeBase(t *testing.T) {
 				t.Fatalf("%s runs no plan-verdict", c.job)
 			}
 			for _, want := range []string{
-				`mb="$(git merge-base "${BASE_SHA}" HEAD)"`,
+				`mb="$(bash ci/pr_effective_base.sh)"`,
 				`git worktree add --detach "${RUNNER_TEMP}/planbase" "${mb}"`,
 				`go -C "${RUNNER_TEMP}/planbase" build -trimpath -mod=readonly -o "${RUNNER_TEMP}/cigate-base" ./cmd/cigate`,
 				`"${RUNNER_TEMP}/cigate-base" plan-verdict`,

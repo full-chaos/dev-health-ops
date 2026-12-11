@@ -387,8 +387,11 @@ func TestReachStorePlantedDefectsAreCaught(t *testing.T) {
 var fetchStatusRead = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*="\$\(bash ci/reach_store_fetch\.sh [^\n]*\)" \|\| ([A-Za-z_][A-Za-z0-9_]*)=\$\?$`)
 
 // fetchStatusViolations: every run line of every workflow that calls ci/reach_store_fetch.sh reads its status with the
-// `|| rc=$?` form (or runs it as an if condition), never by a bare assignment and "$?"; the three callers (both plan
-// steps and the plan-reads fetch step) are all found.
+// `|| rc=$?` form, never by a bare assignment and "$?", and never inside an if line (CHAOS-15338: `if c; then
+// fetched="$(fetch)"; fi` still ends the step); the three callers (both plan steps and the plan-reads fetch step) are all
+// found. Each caller step takes its base from ci/pr_effective_base.sh (the one pull request base of the changed list,
+// the planner, the store lookup and --merge-base), hands it PR_HEAD_SHA, and parses the receipt with
+// ci/reach_store_receipt.sh (the one strict parser), never by hand.
 func fetchStatusViolations(t *testing.T, root string) []string {
 	t.Helper()
 	var out []string
@@ -403,9 +406,6 @@ func fetchStatusViolations(t *testing.T, root string) []string {
 					}
 					callers++
 					where := fmt.Sprintf("%s:%s step %q", name, job, asString(st["name"]))
-					if strings.HasPrefix(l, "if ") || strings.HasPrefix(l, "elif ") {
-						continue
-					}
 					m := fetchStatusRead.FindStringSubmatch(l)
 					if m == nil {
 						add := l
@@ -418,6 +418,20 @@ func fetchStatusViolations(t *testing.T, root string) []string {
 					if i+1 >= len(lines) || lines[i+1] != `case "${`+m[1]+`}" in` {
 						out = append(out, fmt.Sprintf("%s: the line after the fetch must be case \"${%s}\" in", where, m[1]))
 					}
+				}
+				run := asString(st["run"])
+				if !strings.Contains(run, "ci/reach_store_fetch.sh") {
+					continue
+				}
+				where := fmt.Sprintf("%s:%s step %q", name, job, asString(st["name"]))
+				if !strings.Contains(run, `mb="$(bash ci/pr_effective_base.sh)"`) || strings.Contains(run, "git merge-base") {
+					out = append(out, fmt.Sprintf("%s: the step must take mb from ci/pr_effective_base.sh (one pull request base), not from its own git merge-base", where))
+				}
+				if got := asString(asMap(st["env"])["PR_HEAD_SHA"]); got != "${{ github.event.pull_request.head.sha }}" {
+					out = append(out, fmt.Sprintf("%s: ci/pr_effective_base.sh needs PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }} (got %q)", where, got))
+				}
+				if !strings.Contains(run, `"$(bash ci/reach_store_receipt.sh "${fetched}")"`) || strings.Contains(run, "read -r tag") {
+					out = append(out, fmt.Sprintf("%s: the step must parse the fetch receipt with ci/reach_store_receipt.sh, not by hand", where))
 				}
 			}
 		}
@@ -451,6 +465,26 @@ func TestReachStoreFetchStatusSurvivesBashE(t *testing.T) {
 			m.file = c.file
 			planted := plantTree(t, root, []string{gq, gy}, m)
 			expectViolation(t, fetchStatusViolations(t, planted), "the fetch status must be read with || <var>=$?")
+		})
+	}
+	// CHAOS-15338: the forms the census refuses besides the bare read, planted at every caller of a workflow at once.
+	const fetchCall = `fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")"`
+	for _, c := range []struct {
+		name string
+		m    mutation
+		want string
+	}{
+		{"the go-quality fetches inside an if body", mutation{gq, fetchCall + " || fetch_rc=$?", allMarker + "if true; then " + fetchCall + "; fi"}, "the fetch status must be read with || <var>=$?"},
+		{"the integration fetch inside an if body", mutation{gy, fetchCall + " || fetch_rc=$?", allMarker + "if true; then " + fetchCall + "; fi"}, "the fetch status must be read with || <var>=$?"},
+		{"the go-quality callers take their own merge base", mutation{gq, `mb="$(bash ci/pr_effective_base.sh)"`, allMarker + `mb="$(git merge-base "${BASE_SHA}" HEAD)"`}, "must take mb from ci/pr_effective_base.sh"},
+		{"the integration caller takes its own merge base", mutation{gy, `mb="$(bash ci/pr_effective_base.sh)"`, allMarker + `mb="$(git merge-base "${BASE_SHA}" HEAD)"`}, "must take mb from ci/pr_effective_base.sh"},
+		{"the go-quality callers parse the receipt by hand", mutation{gq, `"$(bash ci/reach_store_receipt.sh "${fetched}")"`, allMarker + `"$(printf '%s' "${fetched}" | cut -d ' ' -f 2)"`}, "must parse the fetch receipt with ci/reach_store_receipt.sh"},
+		{"the integration caller parses the receipt by hand", mutation{gy, `"$(bash ci/reach_store_receipt.sh "${fetched}")"`, allMarker + `"$(printf '%s' "${fetched}" | cut -d ' ' -f 2)"`}, "must parse the fetch receipt with ci/reach_store_receipt.sh"},
+		{"the plan-reads fetch step without PR_HEAD_SHA", mutation{gq, "          GH_TOKEN: ${{ github.token }}\n          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n", "          GH_TOKEN: ${{ github.token }}\n"}, "needs PR_HEAD_SHA"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			planted := plantTree(t, root, []string{gq, gy}, c.m)
+			expectViolation(t, fetchStatusViolations(t, planted), c.want)
 		})
 	}
 }

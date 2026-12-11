@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/auth/clientaddr"
@@ -30,8 +31,8 @@ const (
 )
 
 // newOAuthFixture is the api listener as configureWith builds it (go-api's routes, the scope layers and the scope
-// exemption of cfg) with the proxy's OAuth authorize routes next to Routes; the proxy logs to logger. A non-nil refuse
-// stands in for the guard's impersonating-caller refusal.
+// exemption of cfg); Routes logs to logger. A non-nil refuse stands in for the guard's impersonating-caller refusal: the
+// OAuth authorize routes Routes mounted are replaced by a proxy's built with it.
 func newOAuthFixture(t *testing.T, cfg AuthProxyConfig, logger *slog.Logger, refuse func(http.Handler) http.Handler) *ownerFixture {
 	t.Helper()
 	reads := &atomic.Int64{}
@@ -44,16 +45,21 @@ func newOAuthFixture(t *testing.T, cfg AuthProxyConfig, logger *slog.Logger, ref
 	t.Cleanup(pool.Close)
 	guard := policy.NewGuard(auth, quietLogger())
 	limits := httpapi.NewMemoryCounters(time.Now)
-	routes := Routes(Deps{Pool: pool, Auth: auth, Guard: guard, AuthProxy: cfg, Limits: limits}, quietLogger())
-	proxy := newAuthProxy(cfg, logger).withImpersonatingCallerRefusal(guard)
+	routes := Routes(Deps{Pool: pool, Auth: auth, Guard: guard, AuthProxy: cfg, Limits: limits}, logger)
 	if refuse != nil {
+		var kept []httpapi.Route
+		for _, route := range routes {
+			if route.Pattern != "/oauth/authorize" {
+				kept = append(kept, route)
+			}
+		}
+		proxy := newAuthProxy(cfg, logger)
 		proxy.refuseImpersonating = refuse
+		routes = append(kept, markResponseModels(proxy.oauthRoutes(limits))...)
 	}
-	oauth := proxy.oauthRoutes(limits)
-	proxy.seedSeries(oauth)
 	scope := policy.NewScope(auth, quietLogger())
-	server, err := newServer(config.Config{APIAddress: "127.0.0.1:0", CORSAllowedOrigins: []string{proxyOrigin}}, quietLogger(),
-		append(routes, markResponseModels(oauth)...), nil, cfg.ScopeExemptRoutes(), scope.Layers()...)
+	server, err := newServer(config.Config{APIAddress: "127.0.0.1:0", CORSAllowedOrigins: []string{proxyOrigin}}, quietLogger(), routes,
+		nil, cfg.ScopeExemptRoutes(), scope.Layers()...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,6 +178,95 @@ func TestAuthProxyOAuthRoutesAreNotBuiltWithoutALimiterStoreOrGuard(t *testing.T
 	}
 	if routes := guardedProxy(t, on, quietLogger()).oauthRoutes(httpapi.NewMemoryCounters(time.Now)); len(routes) != 2 {
 		t.Errorf("both present: %d OAuth routes, want the pair", len(routes))
+	}
+}
+
+// With AUTH_PROXY_OAUTH on, Routes mounts the authorize pair, each route once and wrapped once (one request counts once,
+// forwarded, under oauth), and seeds the oauth series and both per-route request series. Off, Routes mounts no /oauth route.
+func TestRoutesMountsTheOAuthAuthorizePairWithItsFlag(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	counter, err := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("oauth-mount").Int64Counter("devhealth_api_auth_proxy_requests_total")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := authProxyRequests
+	authProxyRequests = counter
+	t.Cleanup(func() { authProxyRequests = previous })
+	stub := newStubUpstream(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	routes := proxyFixtureRoutesLogging(t, mustProxyConfig(t, oauthEnv(stub.URL, true)), quietLogger())
+	mounted := map[string]int{}
+	for _, route := range routes {
+		if strings.HasPrefix(route.Pattern, "/oauth") {
+			mounted[route.Method+" "+route.Pattern]++
+		}
+	}
+	if len(mounted) != len(wantOAuthProxyRoutes) {
+		t.Errorf("Routes mounts %v under /oauth, want the authorize pair", mounted)
+	}
+	seeds := map[string]bool{}
+	for _, seed := range authProxyRequestSeeds(routes) {
+		seeds[seed.Method+" "+seed.Route] = true
+	}
+	for key := range wantOAuthProxyRoutes {
+		if mounted[key] != 1 {
+			t.Errorf("Routes mounts %s %d times, want once", key, mounted[key])
+		}
+		if !seeds[key] {
+			t.Errorf("no request series is seeded for %s", key)
+		}
+	}
+	points := counterPoints(t, reader, "devhealth_api_auth_proxy_requests_total")
+	for _, outcome := range []string{outcomeForwarded, outcomeLocal, outcomeUpstreamError} {
+		if value, ok := points["aggregate=oauth,outcome="+outcome]; !ok || value != 0 {
+			t.Errorf("oauth %s series before any request = %d (present %v), want present at 0", outcome, value, ok)
+		}
+	}
+	server, err := NewServer(config.Config{APIAddress: "127.0.0.1:0", CORSAllowedOrigins: []string{proxyOrigin}}, quietLogger(), routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range []*http.Request{oauthGet(oauthQuery), oauthPost(sessionRouteBearer, oauthForm, oauthDecision)} {
+		recorder := httptest.NewRecorder()
+		server.Handler().ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusTeapot {
+			t.Errorf("%s /oauth/authorize = %d %s, want forwarded", request.Method, recorder.Code, recorder.Body.String())
+		}
+	}
+	points = counterPoints(t, reader, "devhealth_api_auth_proxy_requests_total")
+	if forwarded, local := points["aggregate=oauth,outcome=forwarded"], points["aggregate=oauth,outcome=local"]; forwarded != 2 || local != 0 {
+		t.Errorf("two requests counted forwarded %d, local %d under oauth, want 2 and 0 (one wrapper per route)", forwarded, local)
+	}
+	if got := len(stub.requests()); got != 2 {
+		t.Errorf("upstream saw %d requests, want 2", got)
+	}
+	for _, route := range proxyFixtureRoutesLogging(t, mustProxyConfig(t, oauthEnv(stub.URL, false)), quietLogger()) {
+		if strings.HasPrefix(route.Pattern, "/oauth") {
+			t.Errorf("flag off: Routes mounts %s %s", route.Method, route.Pattern)
+		}
+	}
+}
+
+// With AUTH_PROXY_OAUTH on and no guard (no API_DATABASE_URI, so no pool), Routes mounts no /oauth route and logs exactly
+// one ERROR line naming the flag and the missing guard; the rest of the route set is still built.
+func TestRoutesWithTheOAuthFlagOnAndNoGuardMountsNoOAuthRoute(t *testing.T) {
+	var logs bytes.Buffer
+	routes := Routes(Deps{AuthProxy: mustProxyConfig(t, oauthEnv("http://127.0.0.1:1", true))}, slog.New(slog.NewJSONHandler(&logs, nil)))
+	if len(routes) == 0 {
+		t.Fatal("Routes built no route")
+	}
+	for _, route := range routes {
+		if strings.HasPrefix(route.Pattern, "/oauth") {
+			t.Errorf("%s %s is mounted with no guard", route.Method, route.Pattern)
+		}
+	}
+	var lines []string
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, `"level":"ERROR"`) && strings.Contains(line, "AUTH_PROXY_OAUTH") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], `"guard":false`) || !strings.Contains(lines[0], `"rate_limit_store":true`) {
+		t.Errorf("%d ERROR lines naming AUTH_PROXY_OAUTH, want one with guard=false and rate_limit_store=true:\n%s", len(lines), logs.String())
 	}
 }
 

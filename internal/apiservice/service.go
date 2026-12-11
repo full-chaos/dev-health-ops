@@ -213,6 +213,8 @@ func Routes(deps Deps, logger *slog.Logger) []httpapi.Route {
 		PlatformRoles: deps.platformRoles(),
 		Provision:     deps.OrgProvisioner, OrgWriter: deps.OrgWriter,
 	})...)
+	// Outside the guard block: with no guard, oauthRoutes logs its ERROR line instead of the pair being silently absent.
+	routes = append(routes, proxy.oauthRoutes(limits)...)
 	if deps.Guard != nil {
 		routes = append(routes, orgs.Routes(deps.Pool, deps.Guard, logger, deps.OrgWriter)...)
 		routes = append(routes, telemetry.Routes(deps.Pool, deps.Guard, deps.Auth, deps.Telemetry.Endpoint, logger)...)

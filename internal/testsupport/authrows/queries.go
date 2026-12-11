@@ -71,7 +71,7 @@ var projected = map[string]bool{TableUsers: true, TableRefreshTokens: true, Tabl
 
 // unprojectedAggregates are the forwarded aggregates whose rows have no projection yet. A run that forwards one
 // fails on the first table it could change: nothing is compared against the wrong rows and nothing is skipped.
-var unprojectedAggregates = []Aggregate{OIDC, SAML}
+var unprojectedAggregates = []Aggregate{OIDC, SAML, OAuth}
 
 // Query is the SQL the corpus runs for table's row comparison when f is forwarded, and whether it differs from
 // public (the query go-api's own rows are read with). With nothing forwarded it is public, byte for byte. An

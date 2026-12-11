@@ -43,10 +43,11 @@ const (
 	Social      Aggregate = "social"
 	OIDC        Aggregate = "oidc"
 	SAML        Aggregate = "saml"
+	OAuth       Aggregate = "oauth"
 )
 
 // Aggregates is every aggregate, in the order of ci/auth_corpus_external.sh's AGGREGATES.
-var Aggregates = []Aggregate{Sessions, LocalLogin, Credentials, Social, OIDC, SAML}
+var Aggregates = []Aggregate{Sessions, LocalLogin, Credentials, Social, OIDC, SAML, OAuth}
 
 // Forwarded is the set of aggregates the target under test forwarded to auth-service. The zero value is none.
 type Forwarded struct{ set map[Aggregate]bool }

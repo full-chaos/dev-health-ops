@@ -3,6 +3,7 @@ package apiservice
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"sort"
 	"testing"
 
@@ -77,7 +78,9 @@ func mountedDeps(t *testing.T, configure func(*policy.Authenticator)) Deps {
 		configure(auth)
 	}
 	// ServiceAccounts and SSODomains set: those routes mount only with their switch on (AUTH_PROXY_SERVICE_ACCOUNT_KEYS,
-	// AUTH_SSO_DOMAIN_PROOFS), and their rows are in the inventory.
+	// AUTH_SSO_DOMAIN_PROOFS), and their rows are in the inventory. AUTH_PROXY_OAUTH on alone for the same reason (the OAuth
+	// authorize pair); not AUTH_PROXY_SESSIONS, which would turn switch-org into a bare forward.
 	return Deps{Pool: pool, ClickHouse: clickHouse, Auth: auth, Guard: policy.NewGuard(auth, quietLogger()), ServiceAccounts: stubAccounts{},
-		SSODomains: ssoDomainsDown{}}
+		SSODomains: ssoDomainsDown{},
+		AuthProxy:  AuthProxyConfig{Upstream: &url.URL{Scheme: "http", Host: "127.0.0.1:1"}, On: map[AuthAggregate]bool{AuthOAuth: true}}}
 }

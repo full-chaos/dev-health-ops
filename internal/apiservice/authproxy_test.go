@@ -1070,7 +1070,8 @@ func TestAuthProxyKeepsTheServerRequestIDOfAForwardedError(t *testing.T) {
 }
 
 // The acp corpus leg reads which routes make up each aggregate from
-// ci/auth_corpus_acp_routes.tsv; it must be this file's proxy map.
+// ci/auth_corpus_acp_routes.tsv; it must be this file's proxy map, the OAuth
+// authorize pair included.
 func TestAuthCorpusAcpRoutesAreTheProxyMap(t *testing.T) {
 	raw, err := os.ReadFile("../../ci/auth_corpus_acp_routes.tsv")
 	if err != nil {
@@ -1092,7 +1093,7 @@ func TestAuthCorpusAcpRoutesAreTheProxyMap(t *testing.T) {
 		listed[key] = AuthAggregate(fields[0])
 	}
 	want := map[string]AuthAggregate{}
-	for _, routes := range []map[string]AuthAggregate{sessionProxyRoutes, routeProxyRoutes, oauthPairProxyRoutes} {
+	for _, routes := range []map[string]AuthAggregate{sessionProxyRoutes, routeProxyRoutes, oauthPairProxyRoutes, oauthProxyRoutes} {
 		for key, aggregate := range routes {
 			want[key] = aggregate
 		}

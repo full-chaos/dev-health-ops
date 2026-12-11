@@ -30,3 +30,21 @@ func TestWireTimeForms(t *testing.T) {
 		}
 	}
 }
+
+func TestWireTimeNaiveForm(t *testing.T) {
+	zone := time.FixedZone("plus0530", 5*3600+30*60)
+	for _, tc := range []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), "2026-01-02T03:04:05"},
+		{time.Date(2026, 1, 2, 3, 4, 5, 500_000_000, time.UTC), "2026-01-02T03:04:05.500000"},
+		{time.Date(2026, 1, 2, 3, 4, 5, 123_456_789, time.UTC), "2026-01-02T03:04:05.123456"},
+		{time.Date(2026, 1, 2, 8, 34, 5, 0, zone), "2026-01-02T03:04:05"},
+		{time.Date(9999, 12, 31, 23, 59, 59, 999_999_000, time.UTC), "9999-12-31T23:59:59.999999"},
+	} {
+		if got := UTCNaive(tc.at); got != tc.want {
+			t.Errorf("%v: UTCNaive %q, want %q", tc.at, got, tc.want)
+		}
+	}
+}

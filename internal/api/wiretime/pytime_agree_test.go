@@ -23,5 +23,8 @@ func TestWireTimeAgreesWithPytime(t *testing.T) {
 		if got, want := UTCPlus0000(at), pytime.ISOFormat(at); got != want {
 			t.Errorf("%v: UTCPlus0000 %q, pytime.ISOFormat %q", at, got, want)
 		}
+		if got, want := UTCNaive(at), pytime.Pydantic(pytime.DateTime{Time: at.UTC()}); got != want {
+			t.Errorf("%v: UTCNaive %q, pytime.Pydantic naive %q", at, got, want)
+		}
 	}
 }

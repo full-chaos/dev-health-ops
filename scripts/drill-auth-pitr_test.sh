@@ -435,6 +435,20 @@ plant_case "a JWT after a double quote" "{\"t\":\"$jwt\"}"
 plant_case "a keyword value that starts with ;" "DB_PASSWORD=;$dsn_pw"
 plant_case "a keyword value that starts with &" "DB_PASSWORD=&$dsn_pw"
 control_case "a password keyword at the end of a line" "password="
+# CHAOS-15254 review: a JWT after a JSON escape or a percent-encoded quote, a JWT at the start of a line, and a CRLF value
+plant_case "a JWT after a JSON \\n escape" "{\"out\":\"line1\\n$jwt\"}"
+plant_case "a JWT after a percent-encoded quote" "x=%22$jwt%22"
+plant_case "a JWT at the start of a line" "$jwt"
+mkdir -p "$root/leakev5"
+printf '{"value":"crlf-secret-0123\\r\\nab"}\n' >"$root/leakev5/attempt-secrets.json"
+# shellcheck disable=SC1090
+(source "$ci"; leak_values "$root/leak5-values" "$root/leak3-extra" "$root/leakev5") >/dev/null 2>&1 || true
+printf 'x crlf-secret-0123 y\n' >"$root/leak3/a.txt"
+# shellcheck disable=SC1090
+o="$( (source "$ci"; leak_scan "$root/leak3" "$root/leak5-values") 2>&1 )" && rc=0 || rc=$?
+rm -f "$root/leak3/a.txt"
+[[ "$o" == "a.txt" && "$rc" -eq 1 ]] && r=ok || r=bad
+check "a file holding a CRLF value's fragment with LF line ends is caught" "$r"
 
 # the whole CI script when the drill leaks a value into its console: red, the console is removed, the VERDICT names the file only
 rc=0

@@ -2,9 +2,7 @@ package run
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 // The census scope: the non-test .go files of internal/deploy/** and
@@ -30,10 +31,9 @@ import (
 // with a string literal (the closed set of run.go). NOT pinned: a shell name with no -c style flag
 // right after it in a mixed literal (such as "sh run.sh"); test files;
 // reflect/unsafe/linkname/cgo calls; a shell name built from parts at run
-// time. The run-time guard is run.Exec: it starts no tool off its allow list
-// (git, helm, kubectl), whatever a literal holds.
-var censusRoots = []string{"..", "../../deploycli"}
-
+// time. A site is reported by file, function and kind; the one row is the
+// import of os/exec in run/run.go. The run-time guard is run.Exec: it starts
+// no tool off its allow list (git, helm, kubectl), whatever a literal holds.
 const execFile = "run/run.go"
 
 var (
@@ -62,17 +62,19 @@ func shellLiteral(v string) bool {
 	return false
 }
 
-type finding struct{ file, rule string }
+var censusRule = astcensus.Rule{
+	Dirs:     []string{"internal/deploy", "internal/deploycli"},
+	MinFiles: 6,
+	Match:    matchCensusSite,
+}
 
-// censusFile returns the findings of one file; rel is its path under internal/deploy (or deploycli/...).
-func censusFile(rel string, src []byte) ([]finding, error) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
-	if err != nil {
-		return nil, err
-	}
-	var out []finding
-	add := func(rule string) { out = append(out, finding{rel, rule}) }
+var censusRows = map[string]astcensus.Row{
+	astcensus.Key("internal/deploy/"+execFile, "<decl>", "import os/exec"): {
+		Count: 1, Why: "the exec file of the run package: run.Exec is the one process start, off its allow list git, helm, kubectl",
+	},
+}
+
+func matchCensusSite(f *ast.File, stack []ast.Node) []string {
 	local := map[string]string{}
 	for _, im := range f.Imports {
 		path, _ := strconv.Unquote(im.Path.Value)
@@ -80,158 +82,157 @@ func censusFile(rel string, src []byte) ([]finding, error) {
 		if im.Name != nil {
 			name = im.Name.Name
 		}
-		switch path {
-		case "os", "os/exec", "syscall":
-			if name == "." {
-				add("dot import " + path)
-			}
-		}
-		if path == "os/exec" && rel != execFile {
-			add("os/exec outside " + execFile)
-		}
 		local[name] = path
 	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.CallExpr:
-			sel, ok := x.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			id, ok := sel.X.(*ast.Ident)
-			if !ok || local[id.Name] != "os/exec" {
-				return true
-			}
-			at := map[string]int{"Command": 0, "CommandContext": 1}
-			if i, ok := at[sel.Sel.Name]; ok {
-				if len(x.Args) <= i {
-					add("exec name not a literal")
-					return true
-				}
-				if lit, ok := x.Args[i].(*ast.BasicLit); !ok || lit.Kind != token.STRING {
-					add("exec name not a literal")
-				}
-			}
-		case *ast.SelectorExpr:
-			id, ok := x.X.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			pkg := local[id.Name]
-			if slices.Contains(envFuncs[pkg], x.Sel.Name) {
-				add("env access " + pkg + "." + x.Sel.Name)
-			}
-			if slices.Contains(startFuncs[pkg], x.Sel.Name) {
-				add("process start " + pkg + "." + x.Sel.Name)
-			}
-		case *ast.BasicLit:
-			if x.Kind != token.STRING {
-				return true
-			}
-			v, err := strconv.Unquote(x.Value)
-			if err != nil {
-				return true
-			}
-			if shellLiteral(v) {
-				add("shell literal")
+	var kinds []string
+	switch x := stack[len(stack)-1].(type) {
+	case *ast.ImportSpec:
+		path, _ := strconv.Unquote(x.Path.Value)
+		switch path {
+		case "os", "os/exec", "syscall":
+			if x.Name != nil && x.Name.Name == "." {
+				kinds = append(kinds, "dot import "+path)
 			}
 		}
-		return true
-	})
-	return out, nil
+		if path == "os/exec" {
+			kinds = append(kinds, "import os/exec")
+		}
+	case *ast.CallExpr:
+		sel, ok := x.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return nil
+		}
+		id, ok := sel.X.(*ast.Ident)
+		if !ok || local[id.Name] != "os/exec" {
+			return nil
+		}
+		at := map[string]int{"Command": 0, "CommandContext": 1}
+		if i, ok := at[sel.Sel.Name]; ok {
+			if len(x.Args) <= i {
+				return []string{"exec name not a literal"}
+			}
+			if lit, ok := x.Args[i].(*ast.BasicLit); !ok || lit.Kind != token.STRING {
+				kinds = append(kinds, "exec name not a literal")
+			}
+		}
+	case *ast.SelectorExpr:
+		id, ok := x.X.(*ast.Ident)
+		if !ok {
+			return nil
+		}
+		pkg := local[id.Name]
+		if slices.Contains(envFuncs[pkg], x.Sel.Name) {
+			kinds = append(kinds, "env access "+pkg+"."+x.Sel.Name)
+		}
+		if slices.Contains(startFuncs[pkg], x.Sel.Name) {
+			kinds = append(kinds, "process start "+pkg+"."+x.Sel.Name)
+		}
+	case *ast.BasicLit:
+		if x.Kind != token.STRING {
+			return nil
+		}
+		v, err := strconv.Unquote(x.Value)
+		if err != nil {
+			return nil
+		}
+		if shellLiteral(v) {
+			kinds = append(kinds, "shell literal")
+		}
+	}
+	return kinds
 }
 
 func TestNoEnvNoShellNoOtherExecSite(t *testing.T) {
-	var files []string
-	var all []finding
-	for _, root := range censusRoots {
-		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() && d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
-				return nil
-			}
-			rel := filepath.ToSlash(p)
-			rel = strings.TrimPrefix(strings.TrimPrefix(rel, "../../"), "../")
-			src, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			got, err := censusFile(rel, src)
-			if err != nil {
-				return err
-			}
-			files = append(files, rel)
-			all = append(all, got...)
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
 	}
+	var files []string
+	rule := censusRule
+	rule.Skip = func(rel string) bool {
+		files = append(files, strings.TrimPrefix(strings.TrimPrefix(rel, "internal/deploy/"), "internal/"))
+		return false
+	}
+	astcensus.Check(t, root, rule, censusRows)
 	for _, want := range []string{execFile, "run/state.go", "run/step.go", "inputs/inputs.go", "selfpin/selfpin.go", "deploycli/deploycli.go"} {
 		if !slices.Contains(files, want) {
 			t.Fatalf("the census did not read %s (read %v)", want, files)
 		}
-	}
-	for _, f := range all {
-		t.Errorf("%s: %s", f.file, f.rule)
 	}
 }
 
 // The census catches each planted form and passes a clean file.
 func TestTheCensusCatchesEachPlantedForm(t *testing.T) {
 	for name, c := range map[string]struct {
-		rel, src, rule string
+		rel, src, fn, kind string
 	}{
-		"os.Getenv":                      {"inputs/x.go", `package x; import "os"; var _ = os.Getenv("X")`, "env access os.Getenv"},
-		"aliased LookupEnv":              {"inputs/x.go", `package x; import o "os"; func f() { o.LookupEnv("X") }`, "env access os.LookupEnv"},
-		"os.Environ value":               {"selfpin/x.go", `package x; import "os"; var f = os.Environ`, "env access os.Environ"},
-		"syscall.Getenv":                 {"run/x.go", `package x; import "syscall"; func f() { syscall.Getenv("X") }`, "env access syscall.Getenv"},
-		"os.Setenv":                      {"run/x.go", `package x; import "os"; func f() { os.Setenv("X", "1") }`, "env access os.Setenv"},
-		"exec elsewhere":                 {"inputs/x.go", `package x; import "os/exec"; var _ = exec.Command`, "os/exec outside " + execFile},
-		"os.StartProcess":                {"run/x.go", `package x; import "os"; var _ = os.StartProcess`, "process start os.StartProcess"},
-		"syscall.Exec":                   {"run/x.go", `package x; import "syscall"; var _ = syscall.Exec`, "process start syscall.Exec"},
-		"aliased ForkExec":               {"run/x.go", `package x; import s "syscall"; var _ = s.ForkExec`, "process start syscall.ForkExec"},
-		"sh literal":                     {"run/x.go", `package x; var a = []string{"sh"}`, "shell literal"},
-		"bin bash literal":               {"run/x.go", "package x; const b = `/bin/bash`", "shell literal"},
-		"sh -c in a string":              {"selfpin/x.go", `package x; const c = "kubectl x; sh  -c y"`, "shell literal"},
-		"bash -c in a path":              {"selfpin/x.go", `package x; const c = "/usr/bin/bash -c y"`, "shell literal"},
-		"; sh -c":                        {"run/x.go", `package x; const c = "x; sh -c y"`, "shell literal"},
-		";sh -c no space":                {"run/x.go", `package x; const c = "x;sh -c y"`, "shell literal"},
-		"|bash -c no space":              {"run/x.go", `package x; const c = "x|bash -c y"`, "shell literal"},
-		"$(bash -c":                      {"run/x.go", `package x; const c = "echo $(bash -c id)"`, "shell literal"},
-		"(sh -c":                         {"run/x.go", `package x; const c = "(sh -c id)"`, "shell literal"},
-		"quoted bash quoted -c":          {"run/x.go", "package x; const c = `\"bash\" \"-c\" id`", "shell literal"},
-		"&& sh -c":                       {"run/x.go", `package x; const c = "a && sh -c b"`, "shell literal"},
-		"| bash -c":                      {"run/x.go", `package x; const c = "a | bash -c b"`, "shell literal"},
-		"backtick sh -c":                 {"run/x.go", "package x; const c = \"`sh -c id`\"", "shell literal"},
-		"bash -lc":                       {"run/x.go", `package x; const c = "x; bash -lc y"`, "shell literal"},
-		"env sh -c":                      {"run/x.go", `package x; const c = "/usr/bin/env sh -c y"`, "shell literal"},
-		"newline sh -c":                  {"run/x.go", `package x; const c = "x\nsh -c y"`, "shell literal"},
-		"quoted lone bash":               {"run/x.go", `package x; const c = "'bash'"`, "shell literal"},
-		"dot import os":                  {"run/x.go", `package x; import . "os"; var _ = Args`, "dot import os"},
-		"dot import syscall":             {"run/x.go", `package x; import . "syscall"; var _ = Getpid`, "dot import syscall"},
-		"exec.Command(name)":             {execFile, `package x; import "os/exec"; func f(n string) { exec.Command(n) }`, "exec name not a literal"},
-		"exec.CommandContext(ctx, name)": {execFile, `package x; import ("context"; "os/exec"); func f(c context.Context, n string) { exec.CommandContext(c, n, "x") }`, "exec name not a literal"},
-		"aliased exec, name from argv":   {execFile, `package x; import e "os/exec"; func f(a []string) { e.Command(a[0], a[1:]...) }`, "exec name not a literal"},
+		"os.Getenv":                      {"inputs/x.go", `package x; import "os"; var _ = os.Getenv("X")`, "<decl>", "env access os.Getenv"},
+		"aliased LookupEnv":              {"inputs/x.go", `package x; import o "os"; func f() { o.LookupEnv("X") }`, "f", "env access os.LookupEnv"},
+		"os.Environ value":               {"selfpin/x.go", `package x; import "os"; var f = os.Environ`, "<decl>", "env access os.Environ"},
+		"syscall.Getenv":                 {"run/x.go", `package x; import "syscall"; func f() { syscall.Getenv("X") }`, "f", "env access syscall.Getenv"},
+		"os.Setenv":                      {"run/x.go", `package x; import "os"; func f() { os.Setenv("X", "1") }`, "f", "env access os.Setenv"},
+		"exec elsewhere":                 {"inputs/x.go", `package x; import "os/exec"; var _ = exec.Command`, "<decl>", "import os/exec"},
+		"os.StartProcess":                {"run/x.go", `package x; import "os"; var _ = os.StartProcess`, "<decl>", "process start os.StartProcess"},
+		"syscall.Exec":                   {"run/x.go", `package x; import "syscall"; var _ = syscall.Exec`, "<decl>", "process start syscall.Exec"},
+		"aliased ForkExec":               {"run/x.go", `package x; import s "syscall"; var _ = s.ForkExec`, "<decl>", "process start syscall.ForkExec"},
+		"sh literal":                     {"run/x.go", `package x; var a = []string{"sh"}`, "<decl>", "shell literal"},
+		"bin bash literal":               {"run/x.go", "package x; const b = `/bin/bash`", "<decl>", "shell literal"},
+		"sh -c in a string":              {"selfpin/x.go", `package x; const c = "kubectl x; sh  -c y"`, "<decl>", "shell literal"},
+		"bash -c in a path":              {"selfpin/x.go", `package x; const c = "/usr/bin/bash -c y"`, "<decl>", "shell literal"},
+		"; sh -c":                        {"run/x.go", `package x; const c = "x; sh -c y"`, "<decl>", "shell literal"},
+		";sh -c no space":                {"run/x.go", `package x; const c = "x;sh -c y"`, "<decl>", "shell literal"},
+		"|bash -c no space":              {"run/x.go", `package x; const c = "x|bash -c y"`, "<decl>", "shell literal"},
+		"$(bash -c":                      {"run/x.go", `package x; const c = "echo $(bash -c id)"`, "<decl>", "shell literal"},
+		"(sh -c":                         {"run/x.go", `package x; const c = "(sh -c id)"`, "<decl>", "shell literal"},
+		"quoted bash quoted -c":          {"run/x.go", "package x; const c = `\"bash\" \"-c\" id`", "<decl>", "shell literal"},
+		"&& sh -c":                       {"run/x.go", `package x; const c = "a && sh -c b"`, "<decl>", "shell literal"},
+		"| bash -c":                      {"run/x.go", `package x; const c = "a | bash -c b"`, "<decl>", "shell literal"},
+		"backtick sh -c":                 {"run/x.go", "package x; const c = \"`sh -c id`\"", "<decl>", "shell literal"},
+		"bash -lc":                       {"run/x.go", `package x; const c = "x; bash -lc y"`, "<decl>", "shell literal"},
+		"env sh -c":                      {"run/x.go", `package x; const c = "/usr/bin/env sh -c y"`, "<decl>", "shell literal"},
+		"newline sh -c":                  {"run/x.go", `package x; const c = "x\nsh -c y"`, "<decl>", "shell literal"},
+		"quoted lone bash":               {"run/x.go", `package x; const c = "'bash'"`, "<decl>", "shell literal"},
+		"dot import os":                  {"run/x.go", `package x; import . "os"; var _ = Args`, "<decl>", "dot import os"},
+		"dot import syscall":             {"run/x.go", `package x; import . "syscall"; var _ = Getpid`, "<decl>", "dot import syscall"},
+		"exec.Command(name)":             {execFile, `package x; import "os/exec"; func f(n string) { exec.Command(n) }`, "f", "exec name not a literal"},
+		"exec.CommandContext(ctx, name)": {execFile, `package x; import ("context"; "os/exec"); func f(c context.Context, n string) { exec.CommandContext(c, n, "x") }`, "f", "exec name not a literal"},
+		"aliased exec, name from argv":   {execFile, `package x; import e "os/exec"; func f(a []string) { e.Command(a[0], a[1:]...) }`, "f", "exec name not a literal"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := censusFile(c.rel, []byte(c.src))
-			if err != nil {
-				t.Fatal(err)
+			problems := plantedProblems(t, c.rel, c.src)
+			key := astcensus.Key("internal/deploy/"+c.rel, c.fn, c.kind)
+			for _, p := range problems {
+				if strings.Contains(p, key+": found") {
+					return
+				}
 			}
-			if !slices.Contains(got, finding{c.rel, c.rule}) {
-				t.Fatalf("want %q, got %v", c.rule, got)
-			}
+			t.Fatalf("want a problem naming %q, got %q", key, problems)
 		})
 	}
 	clean := `package x; import ("context"; "os"; "os/exec"; "syscall"); var _ = os.Args; var _ = exec.Command("git", "x"); var _ = syscall.Umask; var a = []string{"git", "-C", "bash.d", "shell", "kubectl", "-c", "run bash docs", "sh run.sh", "x ; git -c maintenance.auto=false", "echo $(date)"}; func f(c context.Context, a []string) { exec.CommandContext(c, "helm", a...) }`
-	if got, err := censusFile(execFile, []byte(clean)); err != nil || len(got) != 0 {
-		t.Fatalf("a clean exec file: %v %v", got, err)
+	if got := plantedProblems(t, execFile, clean); len(got) != 0 {
+		t.Fatalf("a clean exec file: %q", got)
 	}
+}
+
+func plantedProblems(t *testing.T, rel, src string) []string {
+	t.Helper()
+	root := t.TempDir()
+	path := filepath.Join(root, "internal", "deploy", filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "internal", "deploycli"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := censusRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, censusRows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return problems
 }

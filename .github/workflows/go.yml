@@ -570,8 +570,9 @@ jobs:
             # (ci/reach_store_fetch.sh). A miss passes the same flags with no store commit: the planner then selects the
             # closure of every such site, never FULL for the miss alone.
             sha=""
-            fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")"
-            case "$?" in
+            fetch_rc=0
+            fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")" || fetch_rc=$?
+            case "${fetch_rc}" in
               0) read -r tag sha _ <<<"${fetched}"; [ "${tag}" = reach-store ] || sha="" ;;
               3) ;;
               *) echo "::warning title=REACH STORE FETCH FAILED::the plan selects the closure of every code-scope site" ;;

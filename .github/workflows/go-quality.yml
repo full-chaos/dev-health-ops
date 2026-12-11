@@ -215,8 +215,9 @@ jobs:
               store=()
               if [ "${EVENT_NAME}" = pull_request ]; then
                 sha=""
-                fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")"
-                case "$?" in
+                fetch_rc=0
+                fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")" || fetch_rc=$?
+                case "${fetch_rc}" in
                   0) read -r tag sha _ <<<"${fetched}"; [ "${tag}" = reach-store ] || sha="" ;;
                   3) ;;
                   *) echo "::warning title=REACH STORE FETCH FAILED::the plan selects the closure of every code-scope site" ;;
@@ -422,8 +423,9 @@ jobs:
             echo "::warning title=REACH STORE NOT FETCHED::no merge base of the base and the head: plan-reads asserts nothing"
             exit 0
           fi
-          fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")"
-          case "$?" in
+          fetch_rc=0
+          fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")" || fetch_rc=$?
+          case "${fetch_rc}" in
             0) ;;
             3) exit 0 ;;
             *) echo "::warning title=REACH STORE FETCH FAILED::plan-reads asserts nothing"; exit 0 ;;

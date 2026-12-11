@@ -299,7 +299,7 @@ func TestReachStorePlanStepsPassTheStore(t *testing.T) {
 	}{
 		{"the go-quality plan step without the store", mutation{gq, ` "${md[@]}" "${store[@]}" \`, ` "${md[@]}" \`}, "must pass the store"},
 		{"the integration plan step without the store", mutation{gy, "              --reach-store \"${RUNNER_TEMP}/reach-store\" --reach-store-sha \"${sha}\" --merge-base \"${mb}\" \\\n", ""}, "must pass the store"},
-		{"the integration plan step without the fetch", mutation{gy, "            fetched=\"$(bash ci/reach_store_fetch.sh \"${mb}\" \"${RUNNER_TEMP}/reach-store\")\"\n", "            fetched=\"\"\n"}, "does not fetch"},
+		{"the integration plan step without the fetch", mutation{gy, "            fetched=\"$(bash ci/reach_store_fetch.sh \"${mb}\" \"${RUNNER_TEMP}/reach-store\")\" || fetch_rc=$?\n", "            fetched=\"\" || fetch_rc=$?\n"}, "does not fetch"},
 		{"the store flags outside pull_request", mutation{gq, "              if [ \"${EVENT_NAME}\" = pull_request ]; then\n                sha=\"\"", "              if true; then\n                sha=\"\""}, "on pull_request only"},
 		{"the plan step without a token", mutation{gq, "          # CHAOS-15209: ci/reach_store_fetch.sh reads the reach-store artifact of a main push (the job has actions: read).\n          GH_TOKEN: ${{ github.token }}\n", ""}, "GH_TOKEN"},
 		{"the integration plan job without actions: read", mutation{gy, "    permissions:\n      contents: read\n      actions: read\n    outputs:\n      matrix: ${{ steps.plan.outputs.matrix }}", "    permissions:\n      contents: read\n    outputs:\n      matrix: ${{ steps.plan.outputs.matrix }}"}, "actions: read"},
@@ -378,6 +378,79 @@ func TestReachStorePlantedDefectsAreCaught(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			planted := plantTree(t, root, files, c.m)
 			expectNoViolations(t, reachStoreViolations(t, planted))
+		})
+	}
+}
+
+// fetchStatusRead: a line that runs ci/reach_store_fetch.sh and keeps its status for a later case. A GitHub run step is
+// bash -e (set -uo pipefail keeps -e), so a bare `x="$(fetch)"` ends the step on a miss (exit 3) before `case "$?"` runs.
+var fetchStatusRead = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*="\$\(bash ci/reach_store_fetch\.sh [^\n]*\)" \|\| ([A-Za-z_][A-Za-z0-9_]*)=\$\?$`)
+
+// fetchStatusViolations: every run line of every workflow that calls ci/reach_store_fetch.sh reads its status with the
+// `|| rc=$?` form (or runs it as an if condition), never by a bare assignment and "$?"; the three callers (both plan
+// steps and the plan-reads fetch step) are all found.
+func fetchStatusViolations(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	callers := 0
+	for _, name := range workflowNames(t, root) {
+		for job, jv := range jobsOf(loadWf(t, root, name)) {
+			for _, st := range stepsOf(jv) {
+				lines := strings.Split(runLines(st), "\n")
+				for i, l := range lines {
+					if strings.HasPrefix(l, "#") || !strings.Contains(l, "ci/reach_store_fetch.sh") {
+						continue
+					}
+					callers++
+					where := fmt.Sprintf("%s:%s step %q", name, job, asString(st["name"]))
+					if strings.HasPrefix(l, "if ") || strings.HasPrefix(l, "elif ") {
+						continue
+					}
+					m := fetchStatusRead.FindStringSubmatch(l)
+					if m == nil {
+						add := l
+						if i+1 < len(lines) {
+							add += " / " + lines[i+1]
+						}
+						out = append(out, fmt.Sprintf("%s: the fetch status must be read with || <var>=$? (a GitHub run step is bash -e, so a bare assignment ends the step on a miss): %s", where, add))
+						continue
+					}
+					if i+1 >= len(lines) || lines[i+1] != `case "${`+m[1]+`}" in` {
+						out = append(out, fmt.Sprintf("%s: the line after the fetch must be case \"${%s}\" in", where, m[1]))
+					}
+				}
+			}
+		}
+	}
+	if callers != 3 {
+		out = append(out, fmt.Sprintf("want 3 callers of ci/reach_store_fetch.sh (both plan steps and the plan-reads fetch step), got %d", callers))
+	}
+	return out
+}
+
+func TestReachStoreFetchStatusSurvivesBashE(t *testing.T) {
+	root := rootOf(t)
+	expectNoViolations(t, fetchStatusViolations(t, root))
+	const gq, gy = ".github/workflows/go-quality.yml", ".github/workflows/go.yml"
+	bare := func(indent string) mutation {
+		const call = `fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")"`
+		return mutation{
+			old: indent + "fetch_rc=0\n" + indent + call + " || fetch_rc=$?\n" + indent + "case \"${fetch_rc}\" in\n",
+			new: indent + call + "\n" + indent + "case \"$?\" in\n",
+		}
+	}
+	for _, c := range []struct {
+		name, file, indent string
+	}{
+		{"the go-quality plan step reads $?", gq, strings.Repeat(" ", 16)},
+		{"the plan-reads fetch step reads $?", gq, strings.Repeat(" ", 10)},
+		{"the integration plan step reads $?", gy, strings.Repeat(" ", 12)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := bare(c.indent)
+			m.file = c.file
+			planted := plantTree(t, root, []string{gq, gy}, m)
+			expectViolation(t, fetchStatusViolations(t, planted), "the fetch status must be read with || <var>=$?")
 		})
 	}
 }

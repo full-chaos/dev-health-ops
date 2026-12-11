@@ -21,7 +21,9 @@ const (
 func weightsJobViolations(t *testing.T, root string) []string {
 	t.Helper()
 	var out []string
-	add := func(f string, a ...any) { out = append(out, "go-quality.yml:go-quality-weights: "+fmt.Sprintf(f, a...)) }
+	add := func(f string, a ...any) {
+		out = append(out, "go-quality.yml:go-quality-weights: "+fmt.Sprintf(f, a...))
+	}
 	jobs := jobsOf(loadWf(t, root, "go-quality.yml"))
 	job := asMap(jobs["go-quality-weights"])
 	if job == nil {

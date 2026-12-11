@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-
 )
 
 // Helpers shared by the ported docs candidate checks. Each one is a Python standard-library call the former scripts

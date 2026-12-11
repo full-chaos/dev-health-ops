@@ -2,10 +2,12 @@ package aianalytics
 
 import (
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -137,6 +139,10 @@ func readUMDPackages(root string) (map[string]umdPackage, error) {
 			if err != nil {
 				return nil, err
 			}
+			if pkg.name != "" && pkg.name != f.Name.Name {
+				return nil, fmt.Errorf("%s: package %q and package %q (%s) in one dir: package values are keyed by package name",
+					dir, pkg.name, f.Name.Name, name)
+			}
 			files = append(files, f)
 			pkg.files++
 			pkg.name = f.Name.Name
@@ -175,7 +181,25 @@ func umdRule(pkgs map[string]umdPackage) astcensus.Rule {
 
 // umdProblems runs the rule and reports, beside its problems, a dir whose files the scan did not all read.
 func umdProblems(root string, pkgs map[string]umdPackage, rule astcensus.Rule) ([]string, error) {
-	return astcensus.CheckProblems(root, rule, nil)
+	read := map[string]int{}
+	skip := rule.Skip
+	rule.Skip = func(rel string) bool {
+		if skip != nil && skip(rel) {
+			return true
+		}
+		read[path.Dir(rel)]++
+		return false
+	}
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range umdDirs {
+		if read[dir] != pkgs[dir].files {
+			problems = append(problems, fmt.Sprintf("%s: the scan read %d of the %d files the pre-pass parsed", dir, read[dir], pkgs[dir].files))
+		}
+	}
+	return problems, nil
 }
 
 func writeUMDTree(t *testing.T, files map[string]string) string {
@@ -233,17 +257,11 @@ func TestReadUMDPackagesRefusesTwoPackageNamesInADir(t *testing.T) {
 
 func plantUMD(t *testing.T, files map[string]string) []string {
 	t.Helper()
-	root := t.TempDir()
-	for _, dir := range umdDirs {
-		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+	inDir := map[string]string{}
 	for name, src := range files {
-		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(umdDirs[0]), name), []byte(src), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		inDir[umdDirs[0]+"/"+name] = src
 	}
+	root := writeUMDTree(t, inDir)
 	pkgs, err := readUMDPackages(root)
 	if err != nil {
 		t.Fatal(err)

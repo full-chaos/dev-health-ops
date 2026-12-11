@@ -5,13 +5,12 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
@@ -21,110 +20,77 @@ var linkedIssueDonorGates = map[string]bool{
 	"GithubWorkItemDerivationInheritableRelationships": true,
 }
 
-// linkedIssueDonorSites are the walks that take a team from a donor. Each must call LinkedIssueDonorRefusal.
-var linkedIssueDonorSites = []string{
-	"internal/teamattribution/cascade.go\x00BuildLinkedIssueIndexFromRows",
-	"internal/jobs/metrics/remaining/work_item_attribution_donor_change.go\x00donorChangedDependents",
-	"internal/providersync/team_repo_ownership_derivation.go\x00buildDonorTeamIDResolver",
-}
+const (
+	donorGateRead     = "reads a donor gate"
+	donorGateNoCall   = "gate read without LinkedIssueDonorRefusal"
+	donorGateCopyKind = "copy of an inheritable-relationship gate"
+)
 
-// linkedIssueDonorGateExemptions read a gate but take no team from a donor. Each must still read one.
-var linkedIssueDonorGateExemptions = map[string]string{
-	"internal/jobs/metrics/remaining/work_item_attribution_native_clickhouse.go\x00workItemAttributionDonorTargets":           "loads the donor targets' rows; the team is decided by BuildLinkedIssueIndexFromRows",
-	"internal/jobs/metrics/remaining/work_item_attribution_native_clickhouse.go\x00loadInheritableDependencySourcesTargeting": "scope expansion: the sources of edges to a changed item, no team read",
-	"internal/teamattribution/cascade.go\x00LatestDependencyEdgeWins":                                                         "edge tie rule (latest edge per pair, an inheritable type wins a tie); no donor or team read",
-}
-
-type linkedIssueDonorFunc struct {
-	readsGate, callsRefusal bool
-}
-
-// linkedIssueDonorCensus parses every production Go file of the module (overlay replaces or adds files by
-// module-relative path) and returns each function that reads a gate, and each relationship map literal outside
-// the gates' own declarations.
-func linkedIssueDonorCensus(t *testing.T, root string, overlay map[string][]byte) (map[string]linkedIssueDonorFunc, []string) {
-	t.Helper()
-	sources := map[string][]byte{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+// linkedIssueDonorRule counts, over every production Go file of the module, each function that reads a gate (and
+// each that does so without calling LinkedIssueDonorRefusal) and each relationship map literal outside the gates'
+// own declarations.
+var linkedIssueDonorRule = astcensus.Rule{
+	Dirs: []string{"."},
+	Skip: func(rel string) bool {
+		parts := strings.Split(rel, "/")
+		if parts[0] == "third_party" || parts[0] == "node_modules" {
+			return true
 		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		if entry.IsDir() {
-			if strings.HasPrefix(entry.Name(), ".") || rel == "third_party" || rel == "node_modules" || entry.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
-			return nil
-		}
-		content, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		sources[rel] = content
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rel, content := range overlay {
-		sources[rel] = content
-	}
-	funcs := map[string]linkedIssueDonorFunc{}
-	var copiedGates []string
-	for rel, content := range sources {
-		if !bytes.Contains(content, []byte("InheritableRelationship")) && !bytes.Contains(content, []byte(`"relates_to"`)) {
-			continue
-		}
-		fileSet := token.NewFileSet()
-		file, parseErr := parser.ParseFile(fileSet, rel, content, 0)
-		if parseErr != nil {
-			t.Fatalf("parse %s: %v", rel, parseErr)
-		}
-		for _, decl := range file.Decls {
-			switch decl := decl.(type) {
-			case *ast.FuncDecl:
-				if decl.Body == nil {
-					continue
-				}
-				var site linkedIssueDonorFunc
-				ast.Inspect(decl.Body, func(node ast.Node) bool {
-					switch node := node.(type) {
-					case *ast.Ident:
-						site.readsGate = site.readsGate || linkedIssueDonorGates[node.Name]
-						site.callsRefusal = site.callsRefusal || node.Name == "LinkedIssueDonorRefusal"
-					case *ast.CompositeLit:
-						if linkedIssueRelationshipMap(node) {
-							copiedGates = append(copiedGates, fileSet.Position(node.Pos()).String())
-						}
-					}
-					return true
-				})
-				if site.readsGate {
-					funcs[rel+"\x00"+decl.Name.Name] = site
-				}
-			case *ast.GenDecl:
-				for _, spec := range decl.Specs {
-					value, ok := spec.(*ast.ValueSpec)
-					if !ok {
-						continue
-					}
-					gate := len(value.Names) == 1 && linkedIssueDonorGates[value.Names[0].Name]
-					ast.Inspect(value, func(node ast.Node) bool {
-						if literal, ok := node.(*ast.CompositeLit); ok && !gate && linkedIssueRelationshipMap(literal) {
-							copiedGates = append(copiedGates, fileSet.Position(literal.Pos()).String())
-						}
-						return true
-					})
-				}
+		for _, dir := range parts[:len(parts)-1] {
+			if strings.HasPrefix(dir, ".") {
+				return true
 			}
 		}
+		return false
+	},
+	MinFiles: 500,
+	Match:    matchLinkedIssueDonor,
+}
+
+func matchLinkedIssueDonor(_ *ast.File, stack []ast.Node) []string {
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.FuncDecl:
+		if n.Body == nil {
+			return nil
+		}
+		var readsGate, callsRefusal bool
+		ast.Inspect(n.Body, func(node ast.Node) bool {
+			if ident, ok := node.(*ast.Ident); ok {
+				readsGate = readsGate || linkedIssueDonorGates[ident.Name]
+				callsRefusal = callsRefusal || ident.Name == "LinkedIssueDonorRefusal"
+			}
+			return true
+		})
+		switch {
+		case !readsGate:
+			return nil
+		case callsRefusal:
+			return []string{donorGateRead}
+		}
+		return []string{donorGateRead, donorGateNoCall}
+	case *ast.CompositeLit:
+		if linkedIssueRelationshipMap(n) && outsideGateDeclaration(stack) {
+			return []string{donorGateCopyKind}
+		}
 	}
-	sort.Strings(copiedGates)
-	return funcs, copiedGates
+	return nil
+}
+
+// outsideGateDeclaration reports whether the literal at the top of stack sits in a function body or a package-level
+// var or const that is not itself a gate.
+func outsideGateDeclaration(stack []ast.Node) bool {
+	if len(stack) < 3 {
+		return false
+	}
+	switch decl := stack[1].(type) {
+	case *ast.FuncDecl:
+		body, ok := stack[2].(*ast.BlockStmt)
+		return ok && body == decl.Body
+	case *ast.GenDecl:
+		value, ok := stack[2].(*ast.ValueSpec)
+		return ok && !(len(value.Names) == 1 && linkedIssueDonorGates[value.Names[0].Name])
+	}
+	return false
 }
 
 // linkedIssueRelationshipMap reports whether a literal keys "relates_to" and "external_issue_key": a copy of a
@@ -143,36 +109,39 @@ func linkedIssueRelationshipMap(literal *ast.CompositeLit) bool {
 	return keys["relates_to"] && keys["external_issue_key"]
 }
 
-func linkedIssueDonorCensusViolations(funcs map[string]linkedIssueDonorFunc, copiedGates []string) []string {
-	var violations []string
-	required := map[string]bool{}
-	for _, key := range linkedIssueDonorSites {
-		required[key] = true
-		site, ok := funcs[key]
-		switch {
-		case !ok:
-			violations = append(violations, "donor site "+strings.ReplaceAll(key, "\x00", ": ")+" not found or reads no gate")
-		case !site.callsRefusal:
-			violations = append(violations, "donor site "+strings.ReplaceAll(key, "\x00", ": ")+" does not call LinkedIssueDonorRefusal")
-		}
-	}
-	for key, reason := range linkedIssueDonorGateExemptions {
-		if _, ok := funcs[key]; !ok {
-			violations = append(violations, "stale exemption ("+reason+"): "+strings.ReplaceAll(key, "\x00", ": ")+" reads no gate")
-		}
-	}
-	for key, site := range funcs {
-		if required[key] || site.callsRefusal || linkedIssueDonorGateExemptions[key] != "" {
-			continue
-		}
-		violations = append(violations, "new donor walk "+strings.ReplaceAll(key, "\x00", ": ")+
-			": call LinkedIssueDonorRefusal, or add it to linkedIssueDonorGateExemptions with a reason")
-	}
-	for _, position := range copiedGates {
-		violations = append(violations, "copy of an inheritable-relationship gate at "+position+": read the gate instead")
-	}
-	sort.Strings(violations)
-	return violations
+// linkedIssueDonorRows are the walks that read a gate: the ones that take a team from a donor and call
+// LinkedIssueDonorRefusal, and the exemptions, which read a gate but take no team from a donor.
+var linkedIssueDonorRows = map[string]astcensus.Row{
+	astcensus.Key("internal/teamattribution/cascade.go", "GithubWorkItemDerivationContext.BuildLinkedIssueIndexFromRows", donorGateRead): {
+		Count: 1, Why: "takes a team from a donor and calls LinkedIssueDonorRefusal",
+	},
+	astcensus.Key("internal/teamattribution/cascade.go", "GithubWorkItemDerivationContext.LinkedIssueDonorRefusalCounts", donorGateRead): {
+		Count: 1, Why: "counts the donor targets LinkedIssueDonorRefusal refuses, over the edges the cascade evaluates; no team read",
+	},
+	astcensus.Key("internal/jobs/metrics/remaining/work_item_attribution_donor_change.go", "donorChangedDependents", donorGateRead): {
+		Count: 1, Why: "takes a team from a donor and calls LinkedIssueDonorRefusal",
+	},
+	astcensus.Key("internal/providersync/team_repo_ownership_derivation.go", "buildDonorTeamIDResolver", donorGateRead): {
+		Count: 1, Why: "takes a team from a donor and calls LinkedIssueDonorRefusal",
+	},
+	astcensus.Key("internal/jobs/metrics/remaining/work_item_attribution_native_clickhouse.go", "workItemAttributionDonorTargets", donorGateRead): {
+		Count: 1, Why: "loads the donor targets' rows; the team is decided by BuildLinkedIssueIndexFromRows",
+	},
+	astcensus.Key("internal/jobs/metrics/remaining/work_item_attribution_native_clickhouse.go", "workItemAttributionDonorTargets", donorGateNoCall): {
+		Count: 1, Why: "loads the donor targets' rows; the team is decided by BuildLinkedIssueIndexFromRows",
+	},
+	astcensus.Key("internal/jobs/metrics/remaining/work_item_attribution_native_clickhouse.go", "WorkItemAttributionExecutor.loadInheritableDependencySourcesTargeting", donorGateRead): {
+		Count: 1, Why: "scope expansion: the sources of edges to a changed item, no team read",
+	},
+	astcensus.Key("internal/jobs/metrics/remaining/work_item_attribution_native_clickhouse.go", "WorkItemAttributionExecutor.loadInheritableDependencySourcesTargeting", donorGateNoCall): {
+		Count: 1, Why: "scope expansion: the sources of edges to a changed item, no team read",
+	},
+	astcensus.Key("internal/teamattribution/cascade.go", "LatestDependencyEdgeWins", donorGateRead): {
+		Count: 1, Why: "edge tie rule (latest edge per pair, an inheritable type wins a tie); no donor or team read",
+	},
+	astcensus.Key("internal/teamattribution/cascade.go", "LatestDependencyEdgeWins", donorGateNoCall): {
+		Count: 1, Why: "edge tie rule (latest edge per pair, an inheritable type wins a tie); no donor or team read",
+	},
 }
 
 // TestEveryLinkedIssueDonorWalkCallsTheDonorRefusal holds every Go walk that takes a team from a dependency donor
@@ -184,69 +153,113 @@ func TestEveryLinkedIssueDonorWalkCallsTheDonorRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	funcs, copiedGates := linkedIssueDonorCensus(t, root, nil)
-	for _, violation := range linkedIssueDonorCensusViolations(funcs, copiedGates) {
-		t.Error(violation)
+	astcensus.Check(t, root, linkedIssueDonorRule, linkedIssueDonorRows)
+}
+
+// linkedIssueDonorPlantProblems writes files under a temp module root and returns the problems of the real rule
+// and rows there; rows of files not written show as stale.
+func linkedIssueDonorPlantProblems(t *testing.T, files map[string][]byte) []string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if len(funcs) < len(linkedIssueDonorSites)+len(linkedIssueDonorGateExemptions) {
-		t.Errorf("census found %d gate readers: the walk did not reach the donor walks", len(funcs))
+	rule := linkedIssueDonorRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, linkedIssueDonorRows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return problems
+}
+
+func requireDonorProblem(t *testing.T, files map[string][]byte, key string) {
+	t.Helper()
+	want := key + ": found 1, no row"
+	if problems := linkedIssueDonorPlantProblems(t, files); !containsString(problems, want) {
+		t.Fatalf("problems %q, want %q", problems, want)
+	}
+}
+
+func requireNoDonorProblem(t *testing.T, files map[string][]byte, key string) {
+	t.Helper()
+	for _, problem := range linkedIssueDonorPlantProblems(t, files) {
+		if strings.HasPrefix(problem, key+":") {
+			t.Fatalf("problem %q for the unmutated source", problem)
+		}
 	}
 }
 
 // Red pairs: the census fails when one donor site drops the call, when a new walk reads a gate without it, and
-// when a walk copies a gate.
+// when a walk copies a gate. Each has a green half: the unmutated source has no problem for that key.
 func TestLinkedIssueDonorCensusRedPairs(t *testing.T) {
 	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range linkedIssueDonorSites {
-		rel, name, _ := strings.Cut(key, "\x00")
-		t.Run("drop the call in "+name, func(t *testing.T) {
-			content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			funcs, copiedGates := linkedIssueDonorCensus(t, root, map[string][]byte{rel: dropDonorRefusalIn(t, rel, content, name)})
-			want := "donor site " + rel + ": " + name + " does not call LinkedIssueDonorRefusal"
-			if violations := linkedIssueDonorCensusViolations(funcs, copiedGates); !containsString(violations, want) {
-				t.Fatalf("violations %q, want %q", violations, want)
-			}
-		})
-	}
-	t.Run("a new walk without the call", func(t *testing.T) {
-		walk := []byte("package fake\n\nimport \"github.com/full-chaos/dev-health-ops/internal/teamattribution\"\n\n" +
-			"func newDonorWalk(kind string) bool {\n\treturn teamattribution.GithubWorkItemDerivationInheritableRelationships[kind]\n}\n")
-		funcs, copiedGates := linkedIssueDonorCensus(t, root, map[string][]byte{"internal/fake/walk.go": walk})
-		want := "new donor walk internal/fake/walk.go: newDonorWalk: call LinkedIssueDonorRefusal, or add it to linkedIssueDonorGateExemptions with a reason"
-		if violations := linkedIssueDonorCensusViolations(funcs, copiedGates); !containsString(violations, want) {
-			t.Fatalf("violations %q, want %q", violations, want)
-		}
-	})
-	t.Run("the repository-ownership copy of the gate put back", func(t *testing.T) {
-		rel := "internal/providersync/team_repo_ownership_derivation.go"
+	read := func(rel string) []byte {
+		t.Helper()
 		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatal(err)
 		}
+		return content
+	}
+	sites := 0
+	for rowKey := range linkedIssueDonorRows {
+		withoutKey := strings.TrimSuffix(rowKey, "|"+donorGateRead) + "|" + donorGateNoCall
+		if !strings.HasSuffix(rowKey, "|"+donorGateRead) {
+			continue
+		}
+		if _, exempt := linkedIssueDonorRows[withoutKey]; exempt {
+			continue
+		}
+		sites++
+		rel, rest, _ := strings.Cut(rowKey, " ")
+		qualified, _, _ := strings.Cut(rest, "|")
+		name := qualified[strings.LastIndex(qualified, ".")+1:]
+		t.Run("drop the call in "+name, func(t *testing.T) {
+			content := read(rel)
+			requireDonorProblem(t, map[string][]byte{rel: dropDonorRefusalIn(t, rel, content, name)}, withoutKey)
+			requireNoDonorProblem(t, map[string][]byte{rel: content}, withoutKey)
+		})
+	}
+	if sites == 0 {
+		t.Fatal("no donor site row: the pairs measured nothing")
+	}
+	t.Run("a new walk without the call", func(t *testing.T) {
+		const rel = "internal/fake/walk.go"
+		walk := []byte("package fake\n\nimport \"github.com/full-chaos/dev-health-ops/internal/teamattribution\"\n\n" +
+			"func newDonorWalk(kind string) bool {\n\treturn teamattribution.GithubWorkItemDerivationInheritableRelationships[kind]\n}\n")
+		calling := []byte("package fake\n\nimport \"github.com/full-chaos/dev-health-ops/internal/teamattribution\"\n\n" +
+			"func newDonorWalk(kind string) bool {\n\t_ = teamattribution.LinkedIssueDonorRefusal\n" +
+			"\treturn teamattribution.GithubWorkItemDerivationInheritableRelationships[kind]\n}\n")
+		key := astcensus.Key(rel, "newDonorWalk", donorGateNoCall)
+		requireDonorProblem(t, map[string][]byte{rel: walk}, key)
+		requireNoDonorProblem(t, map[string][]byte{rel: calling}, key)
+	})
+	t.Run("the repository-ownership copy of the gate put back", func(t *testing.T) {
+		const rel = "internal/providersync/team_repo_ownership_derivation.go"
+		content := read(rel)
 		planted := append(append([]byte{}, content...), []byte("\nvar teamRepoOwnershipInheritableRelationshipTypes = map[string]bool{\n"+
 			"\t\"relates_to\": true, \"relates\": true, \"duplicates\": true, \"external_issue_key\": true,\n}\n")...)
-		funcs, copiedGates := linkedIssueDonorCensus(t, root, map[string][]byte{rel: planted})
-		want := "copy of an inheritable-relationship gate at " + rel + ":"
-		for _, violation := range linkedIssueDonorCensusViolations(funcs, copiedGates) {
-			if strings.HasPrefix(violation, want) {
-				return
-			}
-		}
-		t.Fatalf("no violation starts with %q", want)
+		key := astcensus.Key(rel, "<decl>", donorGateCopyKind)
+		requireDonorProblem(t, map[string][]byte{rel: planted}, key)
+		requireNoDonorProblem(t, map[string][]byte{rel: content}, key)
 	})
 	t.Run("a copied gate", func(t *testing.T) {
+		const rel = "internal/fake/walk.go"
 		walk := []byte("package fake\n\nvar inheritable = map[string]bool{\"relates_to\": true, \"external_issue_key\": true}\n")
-		funcs, copiedGates := linkedIssueDonorCensus(t, root, map[string][]byte{"internal/fake/walk.go": walk})
-		if violations := linkedIssueDonorCensusViolations(funcs, copiedGates); !containsString(violations,
-			"copy of an inheritable-relationship gate at internal/fake/walk.go:3:19: read the gate instead") {
-			t.Fatalf("violations %q, want the copied gate", violations)
-		}
+		single := []byte("package fake\n\nvar inheritable = map[string]bool{\"relates_to\": true}\n")
+		key := astcensus.Key(rel, "<decl>", donorGateCopyKind)
+		requireDonorProblem(t, map[string][]byte{rel: walk}, key)
+		requireNoDonorProblem(t, map[string][]byte{rel: single}, key)
 	})
 }
 

@@ -1,25 +1,22 @@
 package clickhouse
 
 import (
-	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 // clickhouse-go v2.51.0 conn_batch.go:76 and :306 pass the closeQuery error to
 // the connection release and return success, so batchctx.go cannot name the
-// bound a stalled server broke. batch.Close returns that error. Allowlist key:
-// "<slash path>:<identifier>".
-var allowedCloseQueryBypassUses = map[string]string{}
+// bound a stalled server broke. batch.Close returns that error. A row's key is
+// astcensus.Key of the file, the enclosing function and the kind.
+var allowedCloseQueryBypassUses = map[string]astcensus.Row{}
 
 var closeQueryBypassIdents = map[string]bool{
 	"WithReleaseConnection": true,
@@ -28,30 +25,43 @@ var closeQueryBypassIdents = map[string]bool{
 	"CloseOnFlush":          true,
 }
 
-func isProductionGoFile(path string) bool {
-	return strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go")
+// closeQueryBypassRule counts every use of a driver option that drops the closeQuery error on release (clickhouse-go
+// v2.51.0 conn_batch.go:76,306); use batch.Close(). It reads the whole module under root except vendor and
+// node_modules paths and nested modules.
+func closeQueryBypassRule(root string) astcensus.Rule {
+	nestedDirs := map[string]bool{}
+	return astcensus.Rule{
+		Dirs: []string{"."},
+		Skip: func(rel string) bool {
+			dir := root
+			segs := strings.Split(rel, "/")
+			for _, seg := range segs[:len(segs)-1] {
+				if seg == "vendor" || seg == "node_modules" {
+					return true
+				}
+				dir = filepath.Join(dir, seg)
+				nested, ok := nestedDirs[dir]
+				if !ok {
+					_, err := os.Stat(filepath.Join(dir, "go.mod"))
+					nested = err == nil
+					nestedDirs[dir] = nested
+				}
+				if nested {
+					return true
+				}
+			}
+			return false
+		},
+		MinFiles: 2000,
+		Match:    matchCloseQueryBypass,
+	}
 }
 
-type bypassHit struct{ file, ident, where string }
-
-func scanForCloseQueryBypass(name string, src any) ([]bypassHit, error) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
-	if err != nil {
-		return nil, err
+func matchCloseQueryBypass(_ *ast.File, stack []ast.Node) []string {
+	if id, ok := stack[len(stack)-1].(*ast.Ident); ok && closeQueryBypassIdents[id.Name] {
+		return []string{"close-query bypass " + id.Name}
 	}
-	var hits []bypassHit
-	ast.Inspect(f, func(n ast.Node) bool {
-		id, ok := n.(*ast.Ident)
-		if !ok {
-			return true
-		}
-		if closeQueryBypassIdents[id.Name] {
-			hits = append(hits, bypassHit{file: name, ident: id.Name, where: fmt.Sprintf("%s:%d", name, fset.PositionFor(id.Pos(), false).Line)})
-		}
-		return true
-	})
-	return hits, nil
+	return nil
 }
 
 func TestNoProductionUseOfCloseQueryBypassOptions(t *testing.T) {
@@ -59,67 +69,35 @@ func TestNoProductionUseOfCloseQueryBypassOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var files int
-	used := map[string]bool{}
-	var bad []string
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	astcensus.Check(t, root, closeQueryBypassRule(root), allowedCloseQueryBypassUses)
+}
+
+func plantCloseQueryTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	files["go.mod"] = "module planted\n"
+	for name, src := range files {
+		full := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "node_modules", "vendor", "testdata":
-				return filepath.SkipDir
-			}
-			if path != root {
-				if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
-					return filepath.SkipDir
-				}
-			}
-			return nil
+		if err := os.WriteFile(full, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
 		}
-		if !isProductionGoFile(path) {
-			return nil
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		hits, err := scanForCloseQueryBypass(rel, src)
-		if err != nil {
-			return fmt.Errorf("parse %s: %w", rel, err)
-		}
-		files++
-		for _, h := range hits {
-			key := h.file + ":" + h.ident
-			if _, ok := allowedCloseQueryBypassUses[key]; ok {
-				used[key] = true
-				continue
-			}
-			bad = append(bad, h.where+" "+h.ident)
-		}
-		return nil
-	})
+	}
+	return root
+}
+
+func closeQueryPlantProblems(t *testing.T, root string) []string {
+	t.Helper()
+	rule := closeQueryBypassRule(root)
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files == 0 {
-		t.Error("scan did not run over production code: 0 files")
-	}
-	sort.Strings(bad)
-	for _, b := range bad {
-		t.Errorf("%s: driver option drops the closeQuery error on release (clickhouse-go v2.51.0 conn_batch.go:76,306); use batch.Close()", b)
-	}
-	for key := range allowedCloseQueryBypassUses {
-		if !used[key] {
-			t.Errorf("allowlist key %q matches no production use: remove it", key)
-		}
-	}
+	sort.Strings(problems)
+	return problems
 }
 
 func TestCloseQueryBypassScanRefusesPlantedUse(t *testing.T) {
@@ -127,45 +105,65 @@ func TestCloseQueryBypassScanRefusesPlantedUse(t *testing.T) {
 		name, src string
 		want      []string
 	}{
-		{"flush call", "package p\nfunc f(c C){ c.PrepareBatch(ctx, q, driver.WithCloseOnFlush()) }", []string{"WithCloseOnFlush"}},
-		{"release call", "package p\nfunc f(c C){ c.PrepareBatch(ctx, q, driver.WithReleaseConnection()) }", []string{"WithReleaseConnection"}},
-		{"func value", "package p\nvar o = driver.WithCloseOnFlush", []string{"WithCloseOnFlush"}},
-		{"hand-written option", "package p\nvar o = func(x *driver.PrepareBatchOptions){ x.CloseOnFlush = true; x.ReleaseConnection = true }", []string{"CloseOnFlush", "ReleaseConnection"}},
-		{"literal", "package p\nvar o = driver.PrepareBatchOptions{ReleaseConnection: true}", []string{"ReleaseConnection"}},
+		{"flush call", "package p\nfunc f(c C){ c.PrepareBatch(ctx, q, driver.WithCloseOnFlush()) }", []string{astcensus.Key("planted.go", "f", "close-query bypass WithCloseOnFlush")}},
+		{"release call", "package p\nfunc f(c C){ c.PrepareBatch(ctx, q, driver.WithReleaseConnection()) }", []string{astcensus.Key("planted.go", "f", "close-query bypass WithReleaseConnection")}},
+		{"func value", "package p\nvar o = driver.WithCloseOnFlush", []string{astcensus.Key("planted.go", "<decl>", "close-query bypass WithCloseOnFlush")}},
+		{"hand-written option", "package p\nvar o = func(x *driver.PrepareBatchOptions){ x.CloseOnFlush = true; x.ReleaseConnection = true }", []string{
+			astcensus.Key("planted.go", "<decl>", "close-query bypass CloseOnFlush"),
+			astcensus.Key("planted.go", "<decl>", "close-query bypass ReleaseConnection"),
+		}},
+		{"literal", "package p\nvar o = driver.PrepareBatchOptions{ReleaseConnection: true}", []string{astcensus.Key("planted.go", "<decl>", "close-query bypass ReleaseConnection")}},
 		{"clean", "package p\nfunc f(c C){ b, _ := c.PrepareBatch(ctx, q); defer b.Close() }", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			hits, err := scanForCloseQueryBypass("planted.go", tc.src)
-			if err != nil {
-				t.Fatal(err)
+			root := plantCloseQueryTree(t, map[string]string{"planted.go": tc.src})
+			var want []string
+			for _, key := range tc.want {
+				want = append(want, key+": found 1, no row")
 			}
-			var got []string
-			for _, h := range hits {
-				got = append(got, h.ident)
-			}
-			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
-				t.Fatalf("hits = %v, want %v", got, tc.want)
+			sort.Strings(want)
+			got := closeQueryPlantProblems(t, root)
+			if strings.Join(got, "\n") != strings.Join(want, "\n") {
+				t.Fatalf("problems = %q, want %q", got, want)
 			}
 		})
 	}
 }
 
-func TestCloseQueryBypassScanReportsPhysicalLine(t *testing.T) {
+func TestCloseQueryBypassCensusNamesThePlantedFileAndFunction(t *testing.T) {
 	src := "package p\n//line options.tmpl:100\nvar o = driver.WithCloseOnFlush\n"
-	hits, err := scanForCloseQueryBypass("planted.go", src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(hits) != 1 || hits[0].where != "planted.go:3" {
-		t.Fatalf("hits = %+v, want one at planted.go:3", hits)
+	root := plantCloseQueryTree(t, map[string]string{"internal/p/planted.go": src})
+	want := astcensus.Key("internal/p/planted.go", "<decl>", "close-query bypass WithCloseOnFlush") + ": found 1, no row"
+	got := closeQueryPlantProblems(t, root)
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("problems = %q, want exactly %q", got, want)
 	}
 }
 
-func TestProductionGoFileFilter(t *testing.T) {
-	for path, want := range map[string]bool{"a.go": true, "dir/a.go": true, "a_test.go": false, "dir/a_test.go": false, "a.txt": false, "go.mod": false} {
-		if got := isProductionGoFile(path); got != want {
-			t.Errorf("isProductionGoFile(%q) = %v, want %v", path, got, want)
-		}
+func TestCloseQueryBypassCensusReadsOnlyProductionGo(t *testing.T) {
+	use := "package p\nvar o = driver.WithCloseOnFlush\n"
+	root := plantCloseQueryTree(t, map[string]string{
+		"a_test.go":           use,
+		"a.txt":               use,
+		"vendor/x/a.go":       use,
+		"node_modules/x/a.go": use,
+		"nested/go.mod":       "module nested\n",
+		"nested/a.go":         use,
+		"testdata/a.go":       use,
+	})
+	if got := closeQueryPlantProblems(t, root); len(got) != 0 {
+		t.Fatalf("problems = %q, want none", got)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dir", "a.go"), []byte(use), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := astcensus.Key("dir/a.go", "<decl>", "close-query bypass WithCloseOnFlush") + ": found 1, no row"
+	got := closeQueryPlantProblems(t, root)
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("problems = %q, want exactly %q", got, want)
 	}
 }

@@ -489,3 +489,27 @@ func TestJSONReaderReadsTheRealDocsInputs(t *testing.T) {
 		}
 	}
 }
+
+// repr() of a str escapes every code point CPython 3.14 does not print, including the ones Go's Unicode 17 table prints
+// (U+1AD0 and U+088F were added after 3.14's table): a string inside a JSON list or object reaches the TSV cells and
+// the notes of validate-inventory-review through this repr.
+func TestReprEscapesCodePointsPythonDoesNotPrint(t *testing.T) {
+	for _, c := range [][2]string{
+		{"\u1ad0", `'\u1ad0'`},
+		{"a\u088fb", `'a\u088fb'`},
+		{"\u00e9\u4e2d", "'\u00e9\u4e2d'"},
+		{"\u00a0", `'\xa0'`},
+		{"\U0001f600", "'\U0001f600'"},
+	} {
+		if got := a1Repr(c[0]); got != c[1] {
+			t.Errorf("a1Repr(%+q) = %s, want %s", c[0], got, c[1])
+		}
+	}
+	v, err := dcParseJSON(`{"notes": ["\u1ad0", {"k": "\u1ad0"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := v.repr(), `{'notes': ['\u1ad0', {'k': '\u1ad0'}]}`; got != want {
+		t.Errorf("repr = %s, want %s", got, want)
+	}
+}

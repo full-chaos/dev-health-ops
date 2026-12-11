@@ -31,7 +31,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|test-plan|test-split-rows|test-unweighted-slow [flags]"
+const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|weights-effective|test-plan|test-split-rows|test-unweighted-slow [flags]"
 
 // readTable is the table a flag names: its text, or empty when the file cannot be read.
 func readTable(path string) shardplan.Table {
@@ -81,6 +81,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runTestSplitRows(fs, args[1:], stdin, stdout, stderr)
 	case "test-unweighted-slow":
 		return runTestUnweightedSlow(fs, args[1:], stdout, stderr)
+	case "weights-effective":
+		return runWeightsEffective(fs, args[1:], stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "shardplan: unknown verb %q\n%s\n", verb, usage)
 	return 2
@@ -120,7 +122,7 @@ func runPlan(verb string, fs *flag.FlagSet, args []string, stdin io.Reader, stdo
 		fs.StringVar(v.dst, v.name, "", "the awk variable "+v.name)
 	}
 	tables := map[string]*string{}
-	for _, name := range []string{"weights", "solo", "pin", "splits", "tests", "apart", "tapart"} {
+	for _, name := range []string{"weights", "solo", "pin", "splits", "tests", "apart", "tapart", "lax-tests"} {
 		tables[name] = fs.String(name, "", "the file of the awk variable "+name)
 	}
 	if !parse(fs, args, stderr) {
@@ -137,6 +139,7 @@ func runPlan(verb string, fs *flag.FlagSet, args []string, stdin io.Reader, stdo
 	c.Tests = readTable(*tables["tests"])
 	c.Apart = readTable(*tables["apart"])
 	c.Tapart = readTable(*tables["tapart"])
+	c.LaxTests = readTable(*tables["lax-tests"])
 	input, ok := readInput(stdin, stderr)
 	if !ok {
 		return 2
@@ -183,6 +186,7 @@ func runUnweightedSlow(fs *flag.FlagSet, args []string, stdout, stderr io.Writer
 	fs.StringVar(&c.Rowunit, "rowunit", "", "ms (default) or s")
 	weights := fs.String("weights", "", "the weights file")
 	summary := fs.String("summary", "", "a file the warnings are appended to")
+	warnOnly := fs.String("warn-only", "", "1: a test with no row at the fail threshold warns (unmeasured) and does not fail")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -196,6 +200,7 @@ func runUnweightedSlow(fs *flag.FlagSet, args []string, stdout, stderr io.Writer
 		return 2
 	}
 	c.Weights = readTable(*weights)
+	c.WarnOnly = *warnOnly == "1"
 	r, text := shardplan.UnweightedSlow(c, string(stream))
 	if *summary != "" && text != "" {
 		if err := appendFile(*summary, text); err != nil {
@@ -263,6 +268,51 @@ func runWeightsMerge(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 		for _, name := range shardplan.WeightsTables {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(tables[name]), 0o644); err != nil {
 				fmt.Fprintln(stderr, "shardplan weights-merge:", err)
+				return 2
+			}
+		}
+	}
+	return emit(r, stdout, stderr)
+}
+
+// runWeightsEffective (CHAOS-15209) reads the v1/ tables of -artifact and the committed tables and writes the effective
+// tables the planner reads (WeightsEffective) into -out. An artifact that does not read exits 2 and writes nothing.
+func runWeightsEffective(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
+	var c shardplan.EffectiveConfig
+	artifact := fs.String("artifact", "", "the shard-weights artifact directory (v1/ inside)")
+	testWeights := fs.String("test-weights", "", "the committed test weights (ci/go_test_weights.tsv)")
+	testSplit := fs.String("test-split-weights", "", "the committed test split weights (ci/go_test_split_weights.tsv)")
+	raceSplit := fs.String("race-split-weights", "", "the committed race split weights (ci/go_race_split_weights.tsv)")
+	splits := fs.String("splits", "", "the test split table (ci/go_test_splits.tsv)")
+	rsplits := fs.String("rsplits", "", "the race split table (ci/go_race_splits.tsv)")
+	out := fs.String("out", "", "the directory the effective tables are written to")
+	if !parse(fs, args, stderr) {
+		return 2
+	}
+	if *artifact == "" || *out == "" {
+		fmt.Fprintln(stderr, "shardplan weights-effective: -artifact and -out are required")
+		return 2
+	}
+	c.Artifact = map[string]string{}
+	for _, name := range []string{shardplan.TestPackagesTable, shardplan.TestTestsTable, shardplan.RaceTestsTable} {
+		if b, err := os.ReadFile(filepath.Join(*artifact, "v1", name)); err == nil {
+			c.Artifact[name] = string(b)
+		}
+	}
+	c.TestWeights = readTable(*testWeights)
+	c.TestSplitWeights = readTable(*testSplit)
+	c.RaceSplitWeights = readTable(*raceSplit)
+	c.Splits = readTable(*splits)
+	c.Rsplits = readTable(*rsplits)
+	tables, r := shardplan.WeightsEffective(c)
+	if r.Code == 0 {
+		if err := os.MkdirAll(*out, 0o755); err != nil {
+			fmt.Fprintln(stderr, "shardplan weights-effective:", err)
+			return 2
+		}
+		for _, name := range shardplan.EffectiveTables {
+			if err := os.WriteFile(filepath.Join(*out, name), []byte(tables[name]), 0o644); err != nil {
+				fmt.Fprintln(stderr, "shardplan weights-effective:", err)
 				return 2
 			}
 		}

@@ -1,0 +1,161 @@
+package shardplan_test
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
+)
+
+// CHAOS-15209 S3b: the readers of the shard-weights artifact. Every package and test name here is synthetic.
+
+const artifactHeader = "# shard-weights v1 (synthetic)\n"
+
+func artifactTables(pkgs, tests, race string) map[string]string {
+	return map[string]string{
+		shardplan.TestPackagesTable: artifactHeader + pkgs,
+		shardplan.TestTestsTable:    artifactHeader + tests,
+		shardplan.RaceTestsTable:    artifactHeader + race,
+	}
+}
+
+func effective(t *testing.T, c shardplan.EffectiveConfig) map[string]string {
+	t.Helper()
+	out, r := shardplan.WeightsEffective(c)
+	if r.Code != 0 {
+		t.Fatalf("WeightsEffective: exit %d, stderr %q", r.Code, r.Stderr)
+	}
+	return out
+}
+
+func TestWeightsEffectiveTakesTheArtifactRowAndFillsAKeyItLacksFromTheCommittedTable(t *testing.T) {
+	t.Parallel()
+	out := effective(t, shardplan.EffectiveConfig{
+		Artifact:    artifactTables("x\t500\t0\t500.00\nz\t7\t0\t7.00\n", "", ""),
+		TestWeights: tbl("w.tsv", "x\t40\ny\t30\n"),
+	})
+	want := []string{"x\t500", "y\t30", "z\t7"}
+	if got := dataRows(out[shardplan.EffectiveTestWeights]); !reflect.DeepEqual(got, want) {
+		t.Errorf("test weights %q, want %q (the artifact row wins, the committed row fills y)", got, want)
+	}
+}
+
+func TestWeightsEffectiveDropsTheTestRowsOfAPackageThatIsNoLongerSplit(t *testing.T) {
+	t.Parallel()
+	out := effective(t, shardplan.EffectiveConfig{
+		Artifact: artifactTables("", "s\tTestA\t9\t0\t9.00\ngone\tTestB\t8\t0\t8.00\n", "r\tTestR\t6\t0\t6.00\n"),
+		Splits:   tbl("splits.tsv", "s\t2\n"),
+		Rsplits:  tbl("rsplits.tsv", "r\t2\n"),
+	})
+	for name, want := range map[string][]string{
+		shardplan.EffectiveTestSplitWeights:  {"s\tTestA\t9"},
+		shardplan.EffectiveTestArtifactTests: {"s\tTestA\t9"},
+		shardplan.EffectiveRaceSplitWeights:  {"r\tTestR\t6"},
+		shardplan.EffectiveRaceArtifactTests: {"r\tTestR\t6"},
+	} {
+		if got := dataRows(out[name]); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s rows %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestWeightsEffectiveWritesTheShapeThePlannerReads(t *testing.T) {
+	t.Parallel()
+	out := effective(t, shardplan.EffectiveConfig{
+		Artifact: artifactTables("x\t500\t0\t500.00\ny\t3\t2\t3.00\n", "s\tTestA\t9\t0\t9.00\ns\tTestB\t8\t1\t8.00\n", ""),
+		Splits:   tbl("splits.tsv", "s\t2\n"),
+	})
+	r := shardplan.Plan(shardplan.Config{
+		Mod: mod, Shard: "1", Count: "2", Chain: "1", Defw: "1",
+		Weights: tbl("w.tsv", out[shardplan.EffectiveTestWeights]),
+		Splits:  tbl("splits.tsv", "s\t2\n"),
+		Tests:   tbl("t.tsv", out[shardplan.EffectiveTestSplitWeights]),
+	}, mod+"/x\n"+mod+"/y\n"+mod+"/s\n")
+	if r.Code != 0 {
+		t.Fatalf("Plan over the effective tables: exit %d, stderr %q", r.Code, r.Stderr)
+	}
+}
+
+func TestWeightsEffectiveRefusesAnUnreadableArtifactAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]shardplan.EffectiveConfig{
+		"a weight that is no number": {Artifact: artifactTables("x\tabc\t0\t5.00\n", "", "")},
+		"a missing table":            {Artifact: map[string]string{shardplan.TestPackagesTable: artifactHeader + "x\t5\t0\t5.00\n"}},
+	} {
+		out, r := shardplan.WeightsEffective(c)
+		if r.Code != 2 || out != nil {
+			t.Errorf("%s: exit %d, %d table(s), stderr %q; want exit 2 and no table", name, r.Code, len(out), r.Stderr)
+		}
+	}
+}
+
+func TestWeightsEffectiveMarksTheArtifactRowsOnly(t *testing.T) {
+	t.Parallel()
+	out := effective(t, shardplan.EffectiveConfig{
+		Artifact:         artifactTables("", "s\tTestA\t9\t0\t9.00\n", ""),
+		Splits:           tbl("splits.tsv", "s\t2\n"),
+		TestSplitWeights: tbl("t.tsv", "s\tTestOld\t5\n"),
+	})
+	if got, want := dataRows(out[shardplan.EffectiveTestSplitWeights]), []string{"s\tTestOld\t5", "s\tTestA\t9"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("split rows %q, want %q", got, want)
+	}
+	if got, want := dataRows(out[shardplan.EffectiveTestArtifactTests]), []string{"s\tTestA\t9"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("artifact-origin rows %q, want %q: a committed row is never marked", got, want)
+	}
+}
+
+func cutConfig(tests, lax string) shardplan.Config {
+	c := shardplan.Config{Cutkey: "s", Cutparts: "2", Tests: tbl("t.tsv", tests)}
+	if lax != "" {
+		c.LaxTests = tbl("lax.tsv", lax)
+	}
+	return c
+}
+
+const cutRows = "s\tTestA\t5\ns\tTestB\t4\ns\tTestGone\t3\n"
+
+func TestCutWithLaxTestsDropsAnArtifactRowOfATestThatIsNoLongerListed(t *testing.T) {
+	t.Parallel()
+	r := shardplan.Cut(cutConfig(cutRows, "s\tTestGone\t3\n"), "TestA\nTestB\n")
+	if r.Code != 0 || r.Stdout == "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q: want the cut to ignore the artifact row of TestGone", r.Code, r.Stdout, r.Stderr)
+	}
+}
+
+func TestCutStillRefusesAStaleCommittedRowEvenWithLaxTests(t *testing.T) {
+	t.Parallel()
+	r := shardplan.Cut(cutConfig(cutRows, "s\tTestOther\t3\n"), "TestA\nTestB\n")
+	if r.Code != 2 || !strings.Contains(r.Stderr, "no longer reports") {
+		t.Fatalf("exit %d, stderr %q: a committed row of a gone test must still refuse", r.Code, r.Stderr)
+	}
+	r = shardplan.Cut(cutConfig(cutRows, ""), "TestA\nTestB\n")
+	if r.Code != 2 {
+		t.Fatalf("without -lax-tests: exit %d, want 2", r.Code)
+	}
+}
+
+func slowConfig(warnOnly bool) shardplan.SlowConfig {
+	return shardplan.SlowConfig{Weights: tbl("w.tsv", "TestOther\t5\n"), WarnOnly: warnOnly, Label: "the shard-weights artifact"}
+}
+
+func TestUnweightedSlowWarnOnlyNamesAnUnmeasuredTestAndExitsZero(t *testing.T) {
+	t.Parallel()
+	stream := `{"Action":"pass","Test":"TestSlow","Elapsed":50}` + "\n"
+	r, summary := shardplan.UnweightedSlow(slowConfig(true), stream)
+	if r.Code != 0 || !strings.Contains(r.Stderr, "::warning::unmeasured: TestSlow took 50s") || !strings.Contains(summary, "unmeasured: TestSlow") {
+		t.Errorf("exit %d, stderr %q, summary %q: want exit 0 and an unmeasured warning", r.Code, r.Stderr, summary)
+	}
+	if r, _ := shardplan.UnweightedSlow(slowConfig(false), stream); r.Code != 1 || !strings.Contains(r.Stderr, "unweighted-slow-test: TestSlow") {
+		t.Errorf("without warn-only: exit %d, stderr %q, want the hard fail", r.Code, r.Stderr)
+	}
+}
+
+func TestUnweightedSlowWarnOnlyStillFailsAStartedTestThatNeverEnded(t *testing.T) {
+	t.Parallel()
+	stream := `{"Action":"pass","Test":"TestFast","Elapsed":1}` + "\n" + `{"Action":"run","Test":"TestHang"}` + "\n"
+	r, _ := shardplan.UnweightedSlow(slowConfig(true), stream)
+	if r.Code != 1 || !strings.Contains(r.Stderr, "unfinished-test: TestHang") {
+		t.Errorf("exit %d, stderr %q, want exit 1 and unfinished-test", r.Code, r.Stderr)
+	}
+}

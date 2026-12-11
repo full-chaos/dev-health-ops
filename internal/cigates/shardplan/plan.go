@@ -53,6 +53,7 @@ type Config struct {
 	Tests    Table
 	Apart    Table
 	Tapart   Table
+	LaxTests Table
 }
 
 const planPrefix = "go_race_shard.awk: "

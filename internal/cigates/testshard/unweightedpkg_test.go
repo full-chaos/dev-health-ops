@@ -425,3 +425,55 @@ func TestTheUnweightedGuardReadsSummaryLinesThatCarryACoverageField(t *testing.T
 		t.Errorf("only the slow package may be named (the fast ones carry a coverage field too), got %d:\n%s", n, errs)
 	}
 }
+
+// CHAOS-15209 S3b: with the shard-weights artifact read (DEV_HEALTH_SHARD_WEIGHTS_DIR, the unpacked artifact), the plan weighs a
+// package by its artifact row and a slow package with no row anywhere only warns ("unmeasured"); with no artifact the guard
+// and the plan are what they were.
+
+// artifactDir writes an unpacked shard-weights artifact (v1/ tables, synthetic rows "key<TAB>weight<TAB>age<TAB>values").
+func artifactDir(t *testing.T, pkgRows string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, rows := range map[string]string{"test-packages.tsv": pkgRows, "test-tests.tsv": "", "race-tests.tsv": ""} {
+		if err := os.WriteFile(filepath.Join(dir, "v1", name), []byte("# shard-weights v1 (synthetic)\n"+rows), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestTheTestPlanWeighsAPackageByTheArtifactTable(t *testing.T) {
+	t.Parallel()
+	pkg, key := unweightedPackage(t, guardShard, shardCount)
+	env := []string{"DEV_HEALTH_SHARD_WEIGHTS_DIR=" + artifactDir(t, key+"\t5000\t0\t5000.00\n")}
+	out, errs, err := checkGo(t, env, "test-shard-plan", "1", fmt.Sprint(shardCount))
+	if err != nil {
+		t.Fatalf("test-shard-plan 1 %d: %v\n%s", shardCount, err, errs)
+	}
+	var root []string
+	for _, l := range strings.Split(out, "\n") {
+		if f := strings.Split(l, "\t"); len(f) >= 3 && f[0] == "." {
+			root = append(root, f[1])
+		}
+	}
+	if len(root) != 1 || root[0] != pkg {
+		t.Errorf("shard 1 of %d holds %q, want %s alone: its artifact row (5000 s) outweighs every other shard", shardCount, root, pkg)
+	}
+}
+
+func TestAnUnmeasuredSlowPackageWarnsAndPassesWhenTheArtifactIsRead(t *testing.T) {
+	t.Parallel()
+	pkg, _ := unweightedPackage(t, guardShard, shardCount)
+	log := coverLog(t, guardShard, shardCount, map[string]string{pkg: "68.000s"})
+	env := []string{"DEV_HEALTH_SHARD_WEIGHTS_DIR=" + artifactDir(t, "some/other/package\t5\t0\t5.00\n")}
+	errs, err := unweightedGuard(t, env, guardShard, log)
+	if err != nil || !strings.Contains(errs, "unmeasured: "+pkg) {
+		t.Errorf("a package of 68 s with no row anywhere, the artifact read: err=%v, want exit 0 and an unmeasured line\n%s", err, errs)
+	}
+	if errs, err := unweightedGuard(t, nil, guardShard, log); err == nil || !strings.Contains(errs, "unweighted-slow-package: "+pkg) {
+		t.Errorf("the same package with no artifact: err=%v, want the hard fail of today\n%s", err, errs)
+	}
+}

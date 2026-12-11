@@ -131,6 +131,7 @@ type SlowConfig struct {
 	Label      string
 	Rowprefix  string
 	Rowunit    string
+	WarnOnly   bool
 }
 
 const slowPrefix = "go_race_unweighted_slow: "

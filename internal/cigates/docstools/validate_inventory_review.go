@@ -6,10 +6,8 @@ package docstools
 // cannot follow exactly is refused (ivStricter), never accepted.
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"os"
 	"sort"
 	"strings"
@@ -100,7 +98,7 @@ func ivReadBytes(path string) ([]byte, error) {
 }
 
 // ivLoadJSON is json.loads(path.read_text(encoding="utf-8")).
-func ivLoadJSON(path string) (any, error) {
+func ivLoadJSON(path string) (*dcJValue, error) {
 	raw, err := ivReadBytes(path)
 	if err != nil {
 		return nil, err
@@ -109,23 +107,7 @@ func ivLoadJSON(path string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	v, err := pythonparity.LoadsJSON(text)
-	var de *pythonparity.JSONDecodeError
-	var ve *pythonparity.PyValueError
-	switch {
-	case err == nil:
-		return v, nil
-	case errors.As(err, &de):
-		return nil, a1Exception{"json.decoder.JSONDecodeError", de.Error()}
-	case errors.As(err, &ve):
-		return nil, a1Exception{"ValueError", ve.Msg}
-	case errors.Is(err, pythonparity.ErrLoneSurrogate):
-		return nil, ivStricter(path + " holds a lone surrogate")
-	case errors.Is(err, pythonparity.ErrJSONTooDeep):
-		return nil, ivStricter(path + " nests deeper than " + fmt.Sprint(pythonparity.MaxJSONDepth))
-	}
-	return nil, err
+	return dcParseJSON(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"))
 }
 
 // ivTSVRow is one csv.DictReader row: a None value is nil; the restkey (None) holds the extra fields.
@@ -265,24 +247,39 @@ func ivSurrogateView(name string) string {
 
 // ---- factual views ----
 
-// ivRowDict is dict(row) for one factual row.
-func ivRowDict(v any) (pythonparity.OrderedObject, error) {
-	switch x := v.(type) {
-	case pythonparity.OrderedObject:
-		return x, nil
-	case nil, bool, *big.Int, float64:
-		return nil, a1Exception{"TypeError", fmt.Sprintf("'%s' object is not iterable", ivTypeName(v))}
+// ivIsStr is v == want for a str want.
+func ivIsStr(v *dcJValue, want string) bool { return v.kind == dcJString && v.s == want }
+
+// ivLenValue is len(v) as a JSON int value.
+func ivLenValue(v *dcJValue) (*dcJValue, error) {
+	n, err := v.length()
+	if err != nil {
+		return nil, err
 	}
-	return nil, ivStricter("a factual row is a " + ivTypeName(v) + ", not an object")
+	return &dcJValue{kind: dcJInt, i: n}, nil
 }
 
-func ivGetOr(o pythonparity.OrderedObject, key string) any {
-	v, _ := ivGet(o, key)
-	return v
+// ivRowDict is dict(row) for one factual row.
+func ivRowDict(v *dcJValue) (*dcJValue, error) {
+	switch v.kind {
+	case dcJObject:
+		return v, nil
+	case dcJNull, dcJBool, dcJInt, dcJFloat:
+		return nil, a1Exception{"TypeError", fmt.Sprintf("'%s' object is not iterable", v.typeName())}
+	}
+	return nil, ivStricter("a factual row is a " + v.typeName() + ", not an object")
+}
+
+// ivGetOr is row.get(key): the value, or a null when the key is missing.
+func ivGetOr(o *dcJValue, key string) *dcJValue {
+	if v, ok := o.get(key); ok {
+		return v
+	}
+	return &dcJValue{kind: dcJNull}
 }
 
 // ivFactualRow is the TSV line _write_factual_tsv writes for one row.
-func ivFactualRow(row any) (string, error) {
+func ivFactualRow(row *dcJValue) (string, error) {
 	d, err := ivRowDict(row)
 	if err != nil {
 		return "", err
@@ -291,37 +288,35 @@ func ivFactualRow(row any) (string, error) {
 	for i, f := range ivFactualFields {
 		v := ivGetOr(d, f)
 		if ivListFields[f] {
-			var items []any
-			if ivTruthy(v) {
-				if items, err = ivIterate(v); err != nil {
+			var items []*dcJValue
+			if v.truthy() {
+				if items, err = v.iterate(); err != nil {
 					return "", err
 				}
 			}
 			parts := make([]string, len(items))
 			for j, e := range items {
-				parts[j] = ivStr(e)
+				parts[j] = e.str()
 			}
 			cells[i] = strings.Join(parts, " | ")
-		} else if v != nil {
-			cells[i] = ivStr(v)
+		} else if v.kind != dcJNull {
+			cells[i] = v.str()
 		}
 	}
 	return pythonparity.WriteCSVTabRow(cells)
 }
 
 // ivWriteFactualTSV is _write_factual_tsv: the file is created first; a row that fails leaves the rows before it.
-func ivWriteFactualTSV(path string, rows any) error {
+func ivWriteFactualTSV(path string, rows *dcJValue) error {
 	header, err := pythonparity.WriteCSVTabRow(ivFactualFields)
 	if err != nil {
 		return err
 	}
 	var b strings.Builder
 	b.WriteString(header)
-	items, iterErr := ivIterate(rows)
-	if iterErr == nil {
-		if _, ok := rows.([]any); !ok {
-			iterErr = ivStricter("the factual rows are a " + ivTypeName(rows) + ", not a list")
-		}
+	items, iterErr := rows.iterate()
+	if iterErr == nil && rows.kind != dcJArray {
+		iterErr = ivStricter("the factual rows are a " + rows.typeName() + ", not a list")
 	}
 	var rowErr error = iterErr
 	if rowErr == nil {
@@ -341,20 +336,20 @@ func ivWriteFactualTSV(path string, rows any) error {
 }
 
 // ivCounter is Counter(row[field] for row in rows) with sorted(.items()) and the str() of each key.
-func ivCounter(rows []pythonparity.OrderedObject, field string) ([]any, []int, error) {
-	var keys []any
+func ivCounter(rows []*dcJValue, field string) ([]*dcJValue, []int, error) {
+	var keys []*dcJValue
 	var counts []int
 	for _, r := range rows {
-		v, err := ivItem(r, field)
+		v, err := r.item(field)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := ivHashable(v); err != nil {
+		if err := v.hashable(); err != nil {
 			return nil, nil, err
 		}
 		found := false
 		for i, k := range keys {
-			if ivEq(k, v) {
+			if k.equals(v) {
 				counts[i]++
 				found = true
 				break
@@ -368,15 +363,14 @@ func ivCounter(rows []pythonparity.OrderedObject, field string) ([]any, []int, e
 	return keys, counts, nil
 }
 
-func ivSortedCounts(keys []any, counts []int) ([]string, error) {
+func ivSortedCounts(keys []*dcJValue, counts []int) ([]string, error) {
 	if len(keys) > 1 {
 		strs := make([]string, len(keys))
 		for i, k := range keys {
-			s, ok := k.(string)
-			if !ok {
-				return nil, ivStricter("Counter keys of type " + ivTypeName(k) + " next to others: Python sorts them or raises TypeError")
+			if k.kind != dcJString {
+				return nil, ivStricter("Counter keys of type " + k.typeName() + " next to others: Python sorts them or raises TypeError")
 			}
-			strs[i] = s
+			strs[i] = k.s
 		}
 		idx := make([]int, len(keys))
 		for i := range idx {
@@ -391,14 +385,14 @@ func ivSortedCounts(keys []any, counts []int) ([]string, error) {
 	}
 	var out []string
 	for i, k := range keys {
-		out = append(out, fmt.Sprintf("- `%s`: %d", ivStr(k), counts[i]))
+		out = append(out, fmt.Sprintf("- `%s`: %d", k.str(), counts[i]))
 	}
 	return out, nil
 }
 
-func ivCountOf(keys []any, counts []int, want string) int {
+func ivCountOf(keys []*dcJValue, counts []int, want string) int {
 	for i, k := range keys {
-		if ivEq(k, want) {
+		if k.kind == dcJString && k.s == want {
 			return counts[i]
 		}
 	}
@@ -406,7 +400,7 @@ func ivCountOf(keys []any, counts []int, want string) int {
 }
 
 // ivSummary is _summary(rows).
-func ivSummary(rows []pythonparity.OrderedObject) (string, error) {
+func ivSummary(rows []*dcJValue) (string, error) {
 	classKeys, classCounts, err := ivCounter(rows, "publication_classification")
 	if err != nil {
 		return "", err
@@ -416,18 +410,18 @@ func ivSummary(rows []pythonparity.OrderedObject) (string, error) {
 		return "", err
 	}
 	var unclassified, public int
-	var gaps []pythonparity.OrderedObject
+	var gaps []*dcJValue
 	for _, r := range rows {
-		c, _ := ivGet(r, "publication_classification")
-		if ivEq(c, "unclassified") {
+		c := ivGetOr(r, "publication_classification")
+		if ivIsStr(c, "unclassified") {
 			unclassified++
 		}
-		if ivEq(c, "gap-unverified") {
+		if ivIsStr(c, "gap-unverified") {
 			gaps = append(gaps, r)
 		}
 	}
 	for _, r := range rows {
-		if ivTruthy(ivGetOr(r, "public_today")) && ivEq(ivGetOr(r, "artifact_type"), "markdown-page") {
+		if ivGetOr(r, "public_today").truthy() && ivIsStr(ivGetOr(r, "artifact_type"), "markdown-page") {
 			public++
 		}
 	}
@@ -462,15 +456,15 @@ func ivSummary(rows []pythonparity.OrderedObject) (string, error) {
 		lines = append(lines, "- None")
 	}
 	for _, r := range gaps {
-		p, err := ivItem(r, "source_path")
+		p, err := r.item("source_path")
 		if err != nil {
 			return "", err
 		}
 		note := ""
-		if n := ivGetOr(r, "notes"); ivTruthy(n) {
-			note = ivStr(n)
+		if n := ivGetOr(r, "notes"); n.truthy() {
+			note = n.str()
 		}
-		lines = append(lines, fmt.Sprintf("- `%s` — %s", ivStr(p), note))
+		lines = append(lines, fmt.Sprintf("- `%s` — %s", p.str(), note))
 	}
 	return strings.Join(lines, "\n") + "\n", nil
 }
@@ -527,7 +521,7 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	factualRows, err := ivItem(factual, "rows")
+	factualRows, err := factual.item("rows")
 	if err != nil {
 		return "", err
 	}
@@ -536,33 +530,33 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	expected, err := ivItem(committed, "row_count")
+	expected, err := committed.item("row_count")
 	if err != nil {
 		return "", err
 	}
-	committedRows, err := ivItem(committed, "rows")
+	committedRows, err := committed.item("rows")
 	if err != nil {
 		return "", err
 	}
-	n, err := ivLen(committedRows)
+	n, err := ivLenValue(committedRows)
 	if err != nil {
 		return "", err
 	}
-	if !ivEq(n, expected) {
+	if !n.equals(expected) {
 		return "", a1Exception{"ValueError", "Committed factual inventory row_count is inconsistent"}
 	}
-	factualCount, err := ivItem(factual, "row_count")
+	factualCount, err := factual.item("row_count")
 	if err != nil {
 		return "", err
 	}
-	countMismatch := a1Exception{"ValueError", fmt.Sprintf("Expected %s dev-health-ops rows, found %s", ivStr(expected), ivStr(factualCount))}
-	if !ivEq(factualCount, expected) {
+	countMismatch := a1Exception{"ValueError", fmt.Sprintf("Expected %s dev-health-ops rows, found %s", expected.str(), factualCount.str())}
+	if !factualCount.equals(expected) {
 		return "", countMismatch
 	}
-	if n, err = ivLen(factualRows); err != nil {
+	if n, err = ivLenValue(factualRows); err != nil {
 		return "", err
 	}
-	if !ivEq(n, expected) {
+	if !n.equals(expected) {
 		return "", countMismatch
 	}
 
@@ -577,11 +571,7 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 	if err := ivWriteFactualTSV(genTSV, factualRows); err != nil {
 		return "", err
 	}
-	list := factualRows.([]any)
-	rows := make([]pythonparity.OrderedObject, len(list))
-	for i, r := range list {
-		rows[i] = r.(pythonparity.OrderedObject)
-	}
+	rows := factualRows.arr
 	summary, err := ivSummary(rows)
 	if err != nil {
 		return "", err
@@ -725,22 +715,22 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 		}
 	}
 	for _, r := range rows {
-		if ivEq(ivGetOr(r, "publication_classification"), "unclassified") {
+		if ivIsStr(ivGetOr(r, "publication_classification"), "unclassified") {
 			errs = append(errs, "The factual inventory contains unclassified current sources")
 			break
 		}
 	}
-	var gapPaths []any
+	var gapPaths []*dcJValue
 	for _, r := range rows {
-		if ivEq(ivGetOr(r, "publication_classification"), "gap-unverified") {
-			p, err := ivItem(r, "source_path")
+		if ivIsStr(ivGetOr(r, "publication_classification"), "gap-unverified") {
+			p, err := r.item("source_path")
 			if err != nil {
 				return "", err
 			}
 			gapPaths = append(gapPaths, p)
 		}
 	}
-	if !ivEq(gapPaths, []any{ivWorkersGap}) {
+	if len(gapPaths) != 1 || !ivIsStr(gapPaths[0], ivWorkersGap) {
 		errs = append(errs, "The only deferred runtime gap must be the Workers preview crawl")
 	}
 	if len(errs) > 0 {
@@ -750,5 +740,5 @@ func ivValidate(generatedJSON, inventoryDir, iaDir string) (string, error) {
 		return "", a1Exception{"ValueError", "Inventory review failed:\n" + strings.Join(errs, "\n")}
 	}
 	return fmt.Sprintf("Validated %s factual ops rows and %d reviewed dispositions against the locked IA.",
-		ivStr(expected), ivReviewedDispositionRows), nil
+		expected.str(), ivReviewedDispositionRows), nil
 }

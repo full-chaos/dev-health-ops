@@ -362,7 +362,7 @@ type packageVar struct {
 	at    string
 }
 
-// isSliceOf reports whether e is []<name>.
+// isSliceOf reports whether e is a slice type whose element elem accepts.
 func isSliceOf(e ast.Expr, elem func(ast.Expr) bool) bool {
 	array, ok := e.(*ast.ArrayType)
 	return ok && array.Len == nil && elem(array.Elt)
@@ -373,9 +373,18 @@ func isRegistrationType(e ast.Expr) bool {
 	return ok && ident.Name == registrationType
 }
 
-func isTableType(e ast.Expr) bool { return isSliceOf(e, isRegistrationType) }
+func isStringType(e ast.Expr) bool {
+	ident, ok := e.(*ast.Ident)
+	return ok && ident.Name == "string"
+}
 
-func isAggregateType(e ast.Expr) bool { return isSliceOf(e, isTableType) }
+func isTableType(e ast.Expr) bool {
+	return isSliceOf(e, isRegistrationType)
+}
+
+func isAggregateType(e ast.Expr) bool {
+	return isSliceOf(e, isTableType)
+}
 
 // typeOf is a package var's declared type, or else the type of its composite literal value.
 func (v packageVar) typeOf() ast.Expr {
@@ -530,7 +539,7 @@ func registrationRowOf(fset *token.FileSet, table string, expr ast.Expr) (regist
 			row.current = ident.Name
 		case "Legacy":
 			list, ok := kv.Value.(*ast.CompositeLit)
-			if !ok || !isSliceOf(list.Type, func(e ast.Expr) bool { ident, ok := e.(*ast.Ident); return ok && ident.Name == "string" }) {
+			if !ok || !isSliceOf(list.Type, isStringType) {
 				return row, fmt.Errorf("%s: Legacy is not a []string literal (got %T)", at, kv.Value)
 			}
 			if len(list.Elts) == 0 {

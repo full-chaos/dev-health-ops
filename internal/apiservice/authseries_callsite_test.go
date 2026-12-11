@@ -12,8 +12,8 @@ import (
 )
 
 // The production call sites: Routes (the auth proxy counter, seeded once for the registered aggregates) and NewServer (the per-route series
-// of the registered proxied routes), driven with a real route set. With a pool and a guard the SSO routes register and the session routes
-// do not (they also need Auth, Verifier and Signer).
+// of the registered proxied routes), driven with a real route set. With a pool and a guard the SSO routes and the OAuth authorize pair
+// register and the session routes do not (they also need Auth, Verifier and Signer).
 
 func TestRoutesSeedsTheProxyCounterOnceForTheAggregatesItRegisters(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
@@ -36,12 +36,13 @@ func TestRoutesSeedsTheProxyCounterOnceForTheAggregatesItRegisters(t *testing.T)
 		AuthProxy: mustProxyConfig(t, allOn("http://127.0.0.1:1"))}, quietLogger())
 
 	got := seriesSet(t, reader, "devhealth_api_auth_proxy_requests_total")
-	if len(got) != 6 || counter.adds != 6 {
-		t.Fatalf("%d series from %d Add calls with the SSO routes registered, want 6 of each (oidc and saml x 3 outcomes): %v", len(got), counter.adds, got)
+	if len(got) != 9 || counter.adds != 9 {
+		t.Fatalf("%d series from %d Add calls with the SSO and OAuth routes registered, want 9 of each (oidc, saml and oauth x 3 outcomes): %v",
+			len(got), counter.adds, got)
 	}
 	for series := range got {
-		if !strings.Contains(series, "aggregate=oidc,") && !strings.Contains(series, "aggregate=saml,") {
-			t.Errorf("series %s is not an SSO aggregate", series)
+		if !strings.Contains(series, "aggregate=oidc,") && !strings.Contains(series, "aggregate=saml,") && !strings.Contains(series, "aggregate=oauth,") {
+			t.Errorf("series %s is not an SSO or OAuth aggregate", series)
 		}
 	}
 

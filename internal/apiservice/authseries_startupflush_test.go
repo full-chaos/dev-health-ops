@@ -105,8 +105,8 @@ func TestAStartupFlushExportsTheAuthProxySeedAtZeroBeforeTheFirstRequest(t *test
 	}
 	const forwarded = "aggregate=oidc,outcome=forwarded"
 	startup := capture.export(t, 0)
-	if len(startup) != 6 {
-		t.Fatalf("the startup flush exported %d auth proxy series, want 6 (oidc and saml x 3 outcomes) at 0: %v", len(startup), startup)
+	if len(startup) != 9 {
+		t.Fatalf("the startup flush exported %d auth proxy series, want 9 (oidc, saml and oauth x 3 outcomes) at 0: %v", len(startup), startup)
 	}
 	for series, value := range startup {
 		if value != 0 {

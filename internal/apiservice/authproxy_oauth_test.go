@@ -31,8 +31,8 @@ const (
 )
 
 // newOAuthFixture is the api listener as configureWith builds it (go-api's routes, the scope layers and the scope
-// exemption of cfg) with the proxy's OAuth authorize routes next to Routes; the proxy logs to logger. A non-nil refuse
-// stands in for the guard's impersonating-caller refusal.
+// exemption of cfg); Routes logs to logger. A non-nil refuse stands in for the guard's impersonating-caller refusal: the
+// OAuth authorize routes Routes mounted are replaced by a proxy's built with it.
 func newOAuthFixture(t *testing.T, cfg AuthProxyConfig, logger *slog.Logger, refuse func(http.Handler) http.Handler) *ownerFixture {
 	t.Helper()
 	reads := &atomic.Int64{}
@@ -45,16 +45,21 @@ func newOAuthFixture(t *testing.T, cfg AuthProxyConfig, logger *slog.Logger, ref
 	t.Cleanup(pool.Close)
 	guard := policy.NewGuard(auth, quietLogger())
 	limits := httpapi.NewMemoryCounters(time.Now)
-	routes := Routes(Deps{Pool: pool, Auth: auth, Guard: guard, AuthProxy: cfg, Limits: limits}, quietLogger())
-	proxy := newAuthProxy(cfg, logger).withImpersonatingCallerRefusal(guard)
+	routes := Routes(Deps{Pool: pool, Auth: auth, Guard: guard, AuthProxy: cfg, Limits: limits}, logger)
 	if refuse != nil {
+		var kept []httpapi.Route
+		for _, route := range routes {
+			if route.Pattern != "/oauth/authorize" {
+				kept = append(kept, route)
+			}
+		}
+		proxy := newAuthProxy(cfg, logger)
 		proxy.refuseImpersonating = refuse
+		routes = append(kept, markResponseModels(proxy.oauthRoutes(limits))...)
 	}
-	oauth := proxy.oauthRoutes(limits)
-	proxy.seedSeries(oauth)
 	scope := policy.NewScope(auth, quietLogger())
-	server, err := newServer(config.Config{APIAddress: "127.0.0.1:0", CORSAllowedOrigins: []string{proxyOrigin}}, quietLogger(),
-		append(routes, markResponseModels(oauth)...), nil, cfg.ScopeExemptRoutes(), scope.Layers()...)
+	server, err := newServer(config.Config{APIAddress: "127.0.0.1:0", CORSAllowedOrigins: []string{proxyOrigin}}, quietLogger(), routes,
+		nil, cfg.ScopeExemptRoutes(), scope.Layers()...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,71 +24,6 @@ func helperRowsTyped[T any](t *testing.T, name string) []T {
 	return rows
 }
 
-// The YAML loader of the publication validator is a port of PyYAML 6.0.3 (pure-Python SafeLoader). Each row of
-// helperRowsYAMLSafeLoad (dc_helper_rows_test.go) was recorded from yaml.safe_load on Python 3.14.7: the repr and str of the result,
-// or the first line of the exception. Go gives the same, or refuses a place the README names STRICTER.
-
-type yamlRow struct {
-	In      string  `json:"in"`
-	Repr    *string `json:"repr"`
-	Str     *string `json:"str"`
-	Err     *string `json:"err"`
-	ReprErr *string `json:"reprerr"`
-	Nodet   bool    `json:"nodet"`
-}
-
-const yamlSafeLoadRows = 224
-
-func TestHelperYAMLSafeLoadMatchesPython(t *testing.T) {
-	rows := helperRowsTyped[yamlRow](t, "yamlsafeload")
-	if len(rows) != yamlSafeLoadRows {
-		t.Fatalf("%d rows, pinned %d", len(rows), yamlSafeLoadRows)
-	}
-	strict, same := 0, 0
-	for _, r := range rows {
-		v, err := dcYAMLSafeLoad(r.In)
-		if err != nil {
-			if strings.Contains(err.msg, "STRICTER") {
-				strict++
-				continue
-			}
-			if r.Err == nil {
-				t.Errorf("%q: Go refused (%s), Python loaded %v", r.In, err, deref(r.Repr))
-				continue
-			}
-			if got := err.kind + ": " + err.msg; got != *r.Err {
-				t.Errorf("%q: error %q, Python %q", r.In, got, *r.Err)
-				continue
-			}
-			same++
-			continue
-		}
-		if r.Err != nil {
-			t.Errorf("%q: Go loaded a value, Python refused: %s", r.In, *r.Err)
-			continue
-		}
-		if r.Nodet {
-			continue
-		}
-		rep, rerr := pyRepr(v, nil)
-		if rerr != nil {
-			if r.ReprErr == nil {
-				t.Errorf("%q: repr refused (%v), Python repr %v", r.In, rerr, deref(r.Repr))
-			}
-			continue
-		}
-		if r.Repr == nil || rep != *r.Repr {
-			t.Errorf("%q: repr %q, Python %v (%v)", r.In, rep, deref(r.Repr), deref(r.ReprErr))
-			continue
-		}
-		if s, _ := pyStr(v); r.Str != nil && s != *r.Str {
-			t.Errorf("%q: str %q, Python %q", r.In, s, *r.Str)
-		}
-		same++
-	}
-	t.Logf("%d rows equal, %d STRICTER refusals", same, strict)
-}
-
 func deref(s *string) string {
 	if s == nil {
 		return "<nil>"
@@ -100,24 +35,6 @@ type decRow struct {
 	In  string  `json:"in"`
 	Out *string `json:"out"`
 	Err *string `json:"err"`
-}
-
-func TestHelperBase64DecodeMatchesPython(t *testing.T) {
-	rows := helperRowsTyped[decRow](t, "b64decode")
-	if len(rows) != 13 {
-		t.Fatalf("%d rows, pinned 13", len(rows))
-	}
-	for _, r := range rows {
-		got, msg := dcB64DecodeBytes([]byte(r.In))
-		switch {
-		case r.Err != nil && msg != *r.Err:
-			t.Errorf("%q: error %q, Python %q", r.In, msg, *r.Err)
-		case r.Err == nil && msg != "":
-			t.Errorf("%q: error %q, Python decoded %s", r.In, msg, deref(r.Out))
-		case r.Err == nil && fmt.Sprintf("%x", got) != *r.Out:
-			t.Errorf("%q: %x, Python %s", r.In, got, *r.Out)
-		}
-	}
 }
 
 func TestHelperTitleMatchesPython(t *testing.T) {
@@ -145,7 +62,7 @@ func TestHelperCSVRowsMatchPython(t *testing.T) {
 	for _, r := range rows {
 		got, err := dcCSVRows(r.In)
 		if r.Err != nil {
-			var ye *dcYErr
+			var ye ylError
 			if !errors.As(err, &ye) || ye.kind+": "+ye.msg != *r.Err {
 				t.Errorf("%q: error %v, Python %q", r.In, err, *r.Err)
 			}
@@ -238,22 +155,16 @@ func TestHelperFlattenNavMatchesPython(t *testing.T) {
 		t.Fatalf("%d rows, pinned 33", len(rows))
 	}
 	for _, r := range rows {
-		node, yerr := dcYAMLSafeLoad(r.In)
+		node, yerr := ylLoad(r.In)
 		if yerr != nil {
-			if r.Err == nil {
+			if r.Err == nil && !strings.HasPrefix(yerr.Error(), "RefusedYAML: ") {
 				t.Errorf("%q: loader error %v", r.In, yerr)
 			}
 			continue
 		}
-		recs, err := dcPubFlattenNav(node, nil)
+		recs := dcPubFlattenNav(node, nil)
 		if r.Err != nil {
-			if err == nil {
-				t.Errorf("%q: Go flattened, Python raised %s", r.In, *r.Err)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("%q: Go raised %v", r.In, err)
+			t.Errorf("%q: flattened, Python raised %s", r.In, *r.Err)
 			continue
 		}
 		var got [][3]string

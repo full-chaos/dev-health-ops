@@ -1,7 +1,7 @@
 # Every file under internal/cigates/docstools/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
-# python-recorded set: a3dcb97dd7e759e48bb23d08583c70d0963af5f31facee3feb6fbd0767acf852 (745 files)
+# python-recorded set: 105f4e13f2e582818e1a349888f32443b321a87674ccb9201760b1ae754f9174 (746 files)
 # header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-850c1713eb4e5f92bf8751b7391bfde5dbdf784148bcb6b07d2475cbb2a7398d	hand-written	README.md
+5b9d56653a5ef169ca7528c04d1aa8deda2bdbb83685e591abbea9916cd448a8	hand-written	README.md
 773e9bc70b1f74bbc30ec438cdbc73ba1f688b9e2ee643df76a5eda0804109ce	python-recorded	helpers/canonurl.jsonl
 eb54fc299d34b9c73f06f1aad352ff1d5ccd2975258039bda3bc7c34510ad1fe	python-recorded	helpers/frontmatter.jsonl
 63d9592b29908345ca774d94c71f9c09b6a72962c7fa72b9203803208dbeabb6	python-recorded	helpers/jsonloads.jsonl
@@ -593,7 +593,7 @@ bc553ffe57e544498b12a9865dbf3abc2004c474e349c52c378eaa402287424b	hand-written	pa
 84226e353da576ec46c167ca0432c870bbffe1651dc2debbda53e5522a932c8f	python-recorded	parity/check-freshness-bad-day/stderr.traceback
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855	python-recorded	parity/check-freshness-bad-day/stdout
 ad65b02f1838eef6b377335d2d6b036c2dae9f3dba7fd7f123a48a115fb1556e	hand-written	parity/check-freshness-ok/args
-242b3e951e6acd6c5dcab080cab914a6b58080e768012d1a5a18f03dad444bd8	hand-written	parity/check-freshness-ok/in/docs-data/freshness-inventory.yml
+2775aa1adea23da50cb156572f15f3a2ab36d4217baf68855d6c272043733bce	python-recorded	parity/check-freshness-ok/in/docs-data/freshness-inventory.yml
 bc553ffe57e544498b12a9865dbf3abc2004c474e349c52c378eaa402287424b	hand-written	parity/check-freshness-ok/in/docs/guide.md
 3203e738731f57fb9a1289bd08c17bc50d8de842c64ae0122be9fa2e6931fb9e	hand-written	parity/check-freshness-ok/in/docs/replacement.md
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa	python-recorded	parity/check-freshness-ok/rc

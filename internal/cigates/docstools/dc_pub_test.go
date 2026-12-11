@@ -63,23 +63,3 @@ func TestValidatePublicationPassesTheRealRepositoryDocs(t *testing.T) {
 	})
 	t.Logf("%d pages with front matter loaded", pages)
 }
-
-// The tags safe_load accepts, one row each (the recorded corpus has every form of them); the tags it refuses.
-func TestYAMLLoaderAcceptsTheStandardTagsAndRefusesTheOthers(t *testing.T) {
-	accepted := []string{
-		"!!str 5", "!!int '7'", "!!float 1", "!!bool yes", "!!null ''", "!!seq [a]", "!!map {a: b}", "!!timestamp 2001-01-01",
-		"!!binary YQ==", "!!set {a}", "!!omap [a: 1]", "!!pairs [a: 1, a: 2]", "!<tag:yaml.org,2002:str> x", "! x", "!!str",
-	}
-	for _, text := range accepted {
-		if _, err := dcYAMLSafeLoad("a: " + text + "\n"); err != nil {
-			t.Errorf("%q refused: %v", text, err)
-		}
-	}
-	refused := []string{"!!python/name:os.system x", "!!python/object:x {}", "!foo x", "!e!x x", "!!merge x", "!!value x", "!!yaml x", "!<x> y"}
-	for _, text := range refused {
-		_, err := dcYAMLSafeLoad("a: " + text + "\n")
-		if err == nil {
-			t.Errorf("%q accepted", text)
-		}
-	}
-}

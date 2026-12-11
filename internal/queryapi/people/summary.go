@@ -80,7 +80,7 @@ type Coverage struct {
 // always present with a null value (no `omitempty`), matching Pydantic's
 // `model_dump(mode="json")` for an explicit None field.
 type Freshness struct {
-	LastIngestedAt         *wiretime.NaiveDateTime     `json:"last_ingested_at"`
+	LastIngestedAt         *wiretime.NaiveDateTime   `json:"last_ingested_at"`
 	LatestSuccessfulSyncAt *time.Time                `json:"latest_successful_sync_at"`
 	Sources                pyjson.OrderedMap[string] `json:"sources"`
 	Coverage               Coverage                  `json:"coverage"`
@@ -89,7 +89,7 @@ type Freshness struct {
 // SparkPoint ports SparkPoint (api/models/schemas.py:22-24).
 type SparkPoint struct {
 	Ts    wiretime.NaiveDateTime `json:"ts"`
-	Value float64              `json:"value"`
+	Value float64                `json:"value"`
 }
 
 // PersonDelta ports PersonDelta (api/models/schemas.py:378-384).

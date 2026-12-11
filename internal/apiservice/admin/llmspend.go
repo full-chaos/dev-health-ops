@@ -16,6 +16,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/llmorgsettings"
 )
 
@@ -196,7 +197,7 @@ func uintValue(value uint64) pyjson.Value {
 
 // spendTime is a ClickHouse DateTime column value as the response carries it.
 func spendTime(at time.Time) string {
-	return pytime.Pydantic(pytime.DateTime{Time: at.UTC()})
+	return wiretime.UTCNaive(at)
 }
 
 // spendWindowStart is what clickhouse-connect binds for a `{since:DateTime}`

@@ -3,12 +3,11 @@ package admin
 import (
 	"time"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 )
 
-// pyTimeString is pydantic's JSON form of an aware UTC instant (Z suffix,
-// microseconds only when non-zero) -- internal/api/pytime is the shared,
-// canonical implementation; this package never carries its own copy.
+// pyTimeString is the JSON form of an aware UTC instant (Z suffix, microseconds
+// only when non-zero); internal/api/wiretime is the shared implementation.
 func pyTimeString(t time.Time) string {
-	return pytime.Pydantic(pytime.UTC(t))
+	return wiretime.UTCZ(t)
 }

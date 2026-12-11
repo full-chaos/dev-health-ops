@@ -17,7 +17,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
@@ -83,7 +83,7 @@ func bindingResponse(b bindingRow) *pyjson.Object {
 		if at == nil {
 			return nil
 		}
-		return pytime.Pydantic(pytime.UTC(*at))
+		return wiretime.UTCZ(*at)
 	}
 	out := pyjson.NewObject()
 	out.Set("id", b.ID.String())

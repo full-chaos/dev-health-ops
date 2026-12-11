@@ -13,7 +13,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/auth/pushevent"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
@@ -70,7 +70,7 @@ func scanToken(row pgx.Row) (tokenRow, error) {
 
 // pydanticTime is pydantic's JSON form of an aware timestamp read from
 // Postgres.
-func pydanticTime(at time.Time) string { return pytime.Pydantic(pytime.UTC(at)) }
+func pydanticTime(at time.Time) string { return wiretime.UTCZ(at) }
 
 func optionalTime(at *time.Time) pyjson.Value {
 	if at == nil {

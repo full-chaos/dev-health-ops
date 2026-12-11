@@ -24,4 +24,4 @@ func stamp(at time.Time) string {
 
 // UTCNaive is the UTC wall clock with no zone: "2006-01-02T15:04:05", then ".ffffff" only when the
 // microseconds are non-zero.
-func UTCNaive(at time.Time) string { return "" }
+func UTCNaive(at time.Time) string { return stamp(at) }

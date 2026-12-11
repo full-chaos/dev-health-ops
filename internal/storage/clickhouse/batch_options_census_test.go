@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"go/ast"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -26,31 +27,21 @@ var closeQueryBypassIdents = map[string]bool{
 }
 
 // closeQueryBypassRule counts every use of a driver option that drops the closeQuery error on release (clickhouse-go
-// v2.51.0 conn_batch.go:76,306); use batch.Close(). It reads the whole module under root except vendor and
-// node_modules paths and nested modules.
+// v2.51.0 conn_batch.go:76,306); use batch.Close(). It reads the whole module under root except .git, vendor and
+// node_modules dirs and nested modules; a pruned dir is never opened.
 func closeQueryBypassRule(root string) astcensus.Rule {
-	nestedDirs := map[string]bool{}
 	return astcensus.Rule{
 		Dirs: []string{"."},
-		Skip: func(rel string) bool {
-			dir := root
-			segs := strings.Split(rel, "/")
-			for _, seg := range segs[:len(segs)-1] {
-				if seg == "vendor" || seg == "node_modules" {
-					return true
-				}
-				dir = filepath.Join(dir, seg)
-				nested, ok := nestedDirs[dir]
-				if !ok {
-					_, err := os.Stat(filepath.Join(dir, "go.mod"))
-					nested = err == nil
-					nestedDirs[dir] = nested
-				}
-				if nested {
-					return true
-				}
+		SkipDir: func(rel string) bool {
+			if rel == "." {
+				return false
 			}
-			return false
+			name := path.Base(rel)
+			if name == "vendor" || name == "node_modules" || name == ".git" {
+				return true
+			}
+			_, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel), "go.mod"))
+			return err == nil
 		},
 		MinFiles: 2000,
 		Match:    matchCloseQueryBypass,
@@ -151,6 +142,7 @@ func TestCloseQueryBypassCensusReadsOnlyProductionGo(t *testing.T) {
 		"nested/go.mod":       "module nested\n",
 		"nested/a.go":         use,
 		"testdata/a.go":       use,
+		".git/a.go":           use,
 	})
 	if got := closeQueryPlantProblems(t, root); len(got) != 0 {
 		t.Fatalf("problems = %q, want none", got)

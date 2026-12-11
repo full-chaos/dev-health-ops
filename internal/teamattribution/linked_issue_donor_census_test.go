@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,17 +32,8 @@ const (
 // own declarations.
 var linkedIssueDonorRule = astcensus.Rule{
 	Dirs: []string{"."},
-	Skip: func(rel string) bool {
-		parts := strings.Split(rel, "/")
-		if parts[0] == "third_party" || parts[0] == "node_modules" {
-			return true
-		}
-		for _, dir := range parts[:len(parts)-1] {
-			if strings.HasPrefix(dir, ".") {
-				return true
-			}
-		}
-		return false
+	SkipDir: func(rel string) bool {
+		return rel == "third_party" || rel == "node_modules" || (rel != "." && strings.HasPrefix(path.Base(rel), "."))
 	},
 	MinFiles: 500,
 	Match:    matchLinkedIssueDonor,

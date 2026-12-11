@@ -1384,7 +1384,7 @@
             }
           },
           "403": {
-            "description": "error.v1: an org-less web session, or a principal on the actor side of an impersonation, at approve",
+            "description": "error.v1: a principal on the actor side of an impersonation, at describe, deny or approve; an org-less web session, at approve",
             "content": {
               "application/json": {
                 "schema": {

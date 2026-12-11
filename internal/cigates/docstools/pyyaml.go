@@ -21,7 +21,7 @@ import (
 // so a value that is a str to Python is a str here and a document Python refuses is refused here.
 //
 // Stricter than PyYAML, on purpose (each is an error here, while Python may accept): anchors and aliases, merge keys
-// (<<) and explicit tags ("!" alone is not one: PyYAML resolves it as an untagged plain scalar, and so does this).
+// (<<) and explicit tags, the non-specific tag "!" included.
 
 // ylError is a refusal of the YAML loader: kind is the Python exception line's kind.
 type ylError struct{ kind, msg string }
@@ -105,8 +105,7 @@ func (c ylConstruct) refuse(n *yaml.Node, what string) error {
 	return ylError{"RefusedYAML", fmt.Sprintf("%s at line %d, column %d is not supported (stricter than yaml.safe_load)", what, n.Line, n.Column)}
 }
 
-// bang reports the non-specific tag "!" on the node: yaml.v3 drops it, but the node starts at it. PyYAML resolves a
-// "!" scalar as a plain one, quoted or not.
+// bang reports the non-specific tag "!" on the node: yaml.v3 drops it, but the node starts at it.
 func (c ylConstruct) bang(n *yaml.Node) bool {
 	if n.Line < 1 || n.Line > len(c.lines) {
 		return false
@@ -122,12 +121,12 @@ func (c ylConstruct) node(n *yaml.Node, isKey bool) (*ylVal, error) {
 	if n.Kind == yaml.AliasNode || n.Anchor != "" {
 		return nil, c.refuse(n, "an anchor or alias")
 	}
-	if n.Style&yaml.TaggedStyle != 0 {
+	if n.Style&yaml.TaggedStyle != 0 || c.bang(n) {
 		return nil, c.refuse(n, "an explicit tag")
 	}
 	switch n.Kind {
 	case yaml.ScalarNode:
-		if !c.bang(n) && n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+		if n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
 			return &ylVal{kind: ylStr, s: n.Value}, nil
 		}
 		return c.plain(n, isKey)

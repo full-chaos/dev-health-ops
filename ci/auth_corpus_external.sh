@@ -296,14 +296,15 @@ else
   up_service go-api
 fi
 
-AGGREGATES=(sessions local_login credentials social oidc saml)
+AGGREGATES=(sessions local_login credentials social oidc saml oauth)
 # Leg acp serves these through auth-service (CHAOS-10410); one that is not served fails the leg by name.
 REQUIRED=(sessions local_login)
 # CHAOS-13356: auth-service owns users from bring-up, so the aggregates that need the users owned must be served too; they
 # are checked after REQUIRED, so a leg without the session keys still fails by name on sessions.
 OWNED_REQUIRED=(credentials social)
-# Aggregates kept on go-api whatever auth-service serves: none.
-KEPT_ON_GO_API=()
+# Aggregates kept on go-api whatever auth-service serves. oauth: no venue turns AUTH_PROXY_OAUTH on yet (production keeps it
+# off), so the leg probes that auth-service serves the OAuth authorize pair and never forwards it.
+KEPT_ON_GO_API=(oauth)
 ROUTES="${SCRIPT_DIR}/auth_corpus_acp_routes.tsv"
 # Script-internal too: it follows this script's own key choice (the no-keys leg leaves the keys out), never the caller env.
 SESSIONS_KEYED=1
@@ -445,7 +446,7 @@ if [ "${LEG}" = "go-api" ]; then
   # override files and env): an aggregate whose key is "true" is handed to the corpus, so it classifies auth-service's
   # answers (internal/testsupport/authrows); anything else leaves it out. go-api's own start-up rules hold here too: an
   # aggregate without sessions, and users owned without sessions, local login and credentials, fail the leg by name, and
-  # OIDC and SAML have no corpus rows, so either one on fails it too. go-api's AUTH_USERS_OWNED must render true
+  # OIDC, SAML and OAuth have no corpus rows, so any one of them on fails it too. go-api's AUTH_USERS_OWNED must render true
   # (CHAOS-13356: users are owned on every leg). Only these keys are read; nothing else is printed.
   config_json="$(compose config --format json)" || die "could not render the compose config of leg go-api"
   go_api_env() {
@@ -457,7 +458,7 @@ if [ "${LEG}" = "go-api" ]; then
     value="$(go_api_env "${key}")"
     printf 'leg go-api: go-api %s=%s\n' "${key}" "${value:-unset}"
     [ "${value}" = "true" ] || continue
-    case "${aggregate}" in oidc | saml) die "go-api has ${key}=true: the corpus has no rows for it, and compose.yml keeps it off" ;; esac
+    case "${aggregate}" in oidc | saml | oauth) die "go-api has ${key}=true: the corpus has no rows for it, and compose.yml keeps it off" ;; esac
     FORWARDED+=("${aggregate}")
   done
   if [ "${#FORWARDED[@]}" -gt 0 ] && [ "${FORWARDED[0]}" != "sessions" ]; then

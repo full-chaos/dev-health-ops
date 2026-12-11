@@ -13,7 +13,6 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
 
@@ -181,10 +180,9 @@ func (h handlers) orgEntitlements(ctx context.Context, q querier, orgID uuid.UUI
 	out.Set("is_licensed", license != nil && license.IsValid)
 	out.Set("in_grace_period", false)
 	out.Set("is_trialing", hasSubscription && status != nil && pythonparity.Lower(*status) == "trialing")
-	if hasSubscription && trialEnd != nil {
-		out.Set("trial_ends_at", pytime.ISOFormat(trialEnd.UTC()))
-	} else {
-		out.Set("trial_ends_at", nil)
+	if !hasSubscription {
+		trialEnd = nil
 	}
+	out.Set("trial_ends_at", isoformat(trialEnd))
 	return out, nil
 }

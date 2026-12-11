@@ -752,6 +752,44 @@ got_v3="$(resolve_dir "$rdt/drill-runs//today")" || got_v3=""
 [[ -n "$got_v3" && "$got_v3" == "$want_v3" ]] && r=ok || r=bad
 check "V3 repeated separators in a missing tail resolve like single ones" "$r"
 
+# CHAOS-15258 V2 / V4: a dangling link or link loop in the missing tail, and a name ending in a newline, cannot be resolved
+rdt2="$root/rd2"
+mkdir -p "$rdt2/real"
+tmpf="$rdt2/out"
+resolve_dir "$rdt2/real/missing/deep" >"$tmpf" && rc=0 || rc=$?
+[[ "$rc" -eq 0 && "$(cat "$tmpf")" == "$(resolve_dir "$rdt2/real")/missing/deep" ]] && r=ok || r=bad
+check "CHAOS-15258 control: a plain missing tail under a real directory still resolves" "$r"
+ln -s "$rdt2/real" "$rdt2/reallink"
+resolve_dir "$rdt2/reallink/missing" >"$tmpf" && rc=0 || rc=$?
+[[ "$rc" -eq 0 && "$(cat "$tmpf")" == "$(resolve_dir "$rdt2/real")/missing" ]] && r=ok || r=bad
+check "CHAOS-15258 control: a symlinked existing ancestor still resolves physically" "$r"
+ln -s "$rdt2/drill" "$rdt2/lnk"
+resolve_dir "$rdt2/lnk/art" >"$tmpf" && rc=0 || rc=$?
+[[ "$rc" -ne 0 ]] && r=ok || r=bad
+check "CHAOS-15258 V2a a dangling symlink in the missing tail is not resolvable" "$r"
+ln -s "$rdt2/loop" "$rdt2/loop"
+resolve_dir "$rdt2/loop/x" >"$tmpf" && rc=0 || rc=$?
+[[ "$rc" -ne 0 ]] && r=ok || r=bad
+check "CHAOS-15258 V2b a symlink loop in the missing tail is not resolvable" "$r"
+mkdir -p "$root/c-v2c"
+ln -s "$root/c-v2c/drill" "$root/c-v2c/lnk"
+ART="$root/c-v2c/lnk/art" run_ci v2c DRILL_DIR="$root/c-v2c/drill"
+[[ "$rc" -ne 0 ]] && grep -q 'cannot resolve' "$root/c-v2c/out" && [[ ! -e "$root/c-v2c/drill/evidence" ]] && ! grep -qs 'scan_complete=true' "$root/c-v2c/gh" && r=ok || r=bad
+check "CHAOS-15258 V2c an artifact directory under a link to a missing drill directory is refused as unresolvable" "$r"
+nlp="$rdt2/x"$'\n'
+resolve_dir "$nlp" >"$tmpf" && rc=0 || rc=$?
+[[ "$rc" -ne 0 ]] && r=ok || r=bad
+check "CHAOS-15258 V4a a missing name ending in a newline is not resolvable" "$r"
+mkdir -p "$rdt2/nl"$'\n'
+ln -s "$rdt2/nl"$'\n' "$rdt2/nlink"
+resolve_dir "$rdt2/nlink/x" >"$tmpf" && rc=0 || rc=$?
+[[ "$rc" -ne 0 ]] && r=ok || r=bad
+check "CHAOS-15258 V4b an existing ancestor whose physical name ends in a newline is not resolvable" "$r"
+mkdir -p "$root/c-v4c"
+ART="$root/c-v4c/x"$'\n' run_ci v4c DRILL_DIR="$root/c-v4c/x"
+[[ "$rc" -ne 0 ]] && grep -q 'cannot resolve' "$root/c-v4c/out" && ! grep -q 'overlap' "$root/c-v4c/out" && ! grep -qs 'scan_complete=true' "$root/c-v4c/gh" && r=ok || r=bad
+check "CHAOS-15258 V4c an artifact directory ending in a newline is refused as unresolvable, not as an overlap" "$r"
+
 # CHAOS-14980 item 2: a repeated member of the attempt json (jq keeps the last value) is refused before the value checks
 mkfix dupkey_attempts "$good_result" "$good_pw" '{"attempts":[{"name":"auth-new"},{"name":"auth-old"}],"attempts":[{"name":"auth-old"},{"name":"auth-new"}],"hash_null_rows":1}'
 [[ "$(verdict_of dupkey_attempts 0)" == FAIL*"must be one object"*rc=1 ]] && r=ok || r=bad

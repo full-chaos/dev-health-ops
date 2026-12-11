@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/deltarule"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/scopelabel"
 	"regexp"
@@ -628,7 +628,7 @@ func BuildHealthState(signals []Signal, dataConfidence DataConfidence, asOf *tim
 			Status:   status,
 			Headline: "Cockpit signals appear sparse",
 			Summary:  "Available data suggests watching coverage before making operating changes.",
-			AsOf:     (*pytime.NaiveDateTime)(asOf),
+			AsOf:     (*wiretime.NaiveDateTime)(asOf),
 		}
 	}
 	top := signals[0]
@@ -647,7 +647,7 @@ func BuildHealthState(signals []Signal, dataConfidence DataConfidence, asOf *tim
 		Status:   status,
 		Headline: fmt.Sprintf("%s across %s", top.Title, top.AffectedScope),
 		Summary:  healthSummary(top),
-		AsOf:     (*pytime.NaiveDateTime)(asOf),
+		AsOf:     (*wiretime.NaiveDateTime)(asOf),
 	}
 }
 

@@ -9,7 +9,7 @@ import (
 // The leaves Python holds as a NAIVE datetime (SparkPoint.ts, a ClickHouse
 // Date read as a `date`; Freshness.last_ingested_at and HealthState.as_of, a
 // DateTime('UTC') read that clickhouse-connect returns naive) are
-// pytime.NaiveDateTime, the one implementation of that wire form.
+// wiretime.NaiveDateTime, the one implementation of that wire form.
 
 // MicroDateTime marshals like Pydantic's `datetime` field does when fed
 // a tz-aware (UTC) value: "2006-01-02T15:04:05Z" when the microsecond

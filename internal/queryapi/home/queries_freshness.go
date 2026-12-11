@@ -31,7 +31,7 @@ import (
 
 	dhclickhouse "github.com/full-chaos/dev-health-go/clickhouse"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/storage/clickhouse/liverow"
 )
 
@@ -207,7 +207,7 @@ func buildScopeDataConfidence(totalRepos, coveredRepos int64, lastIngested *time
 	coveragePct := float64(coveredRepos) / float64(totalRepos) * 100
 	confidence.CoveragePct = &coveragePct
 	if lastIngested != nil {
-		value := pytime.NaiveDateTime(*lastIngested)
+		value := wiretime.NaiveDateTime(*lastIngested)
 		confidence.LastIngestedAt = &value
 	}
 

@@ -21,7 +21,7 @@ package home
 
 import (
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/changefailure"
 )
 
@@ -52,7 +52,7 @@ func (c Coverage) ObservedValues() map[string]float64 {
 
 // Freshness is the wire shape of Freshness (schemas.py:15-19).
 type Freshness struct {
-	LastIngestedAt         *pytime.NaiveDateTime `json:"last_ingested_at"`
+	LastIngestedAt         *wiretime.NaiveDateTime `json:"last_ingested_at"`
 	LatestSuccessfulSyncAt *MicroDateTime        `json:"latest_successful_sync_at"`
 	Sources                map[string]string     `json:"sources"`
 	Coverage               Coverage              `json:"coverage"`
@@ -60,7 +60,7 @@ type Freshness struct {
 
 // SparkPoint is the wire shape of SparkPoint (schemas.py:22-24).
 type SparkPoint struct {
-	TS    pytime.NaiveDateTime `json:"ts"`
+	TS    wiretime.NaiveDateTime `json:"ts"`
 	Value float64              `json:"value"`
 }
 
@@ -198,7 +198,7 @@ type HealthState struct {
 	Status   string                `json:"status"`
 	Headline string                `json:"headline"`
 	Summary  string                `json:"summary"`
-	AsOf     *pytime.NaiveDateTime `json:"as_of"`
+	AsOf     *wiretime.NaiveDateTime `json:"as_of"`
 }
 
 type WhyParts struct{ Label, Movement, Reason string }
@@ -319,7 +319,7 @@ type DataConfidence struct {
 type ScopeDataConfidence struct {
 	Level          string                `json:"level"`
 	CoveragePct    *float64              `json:"coverage_pct"`
-	LastIngestedAt *pytime.NaiveDateTime `json:"last_ingested_at"`
+	LastIngestedAt *wiretime.NaiveDateTime `json:"last_ingested_at"`
 	Caveats        []string              `json:"caveats"`
 }
 

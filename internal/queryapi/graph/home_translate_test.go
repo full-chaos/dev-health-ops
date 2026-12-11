@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/metrics/changefailure"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graphqldate"
@@ -89,7 +89,7 @@ func TestHomeFiltersFromGraphQL_ScopeWithoutLevelDefaultsToOrg(t *testing.T) {
 // TestHomeResultFromResponse_MapsEveryFieldAgainstTheDomainResponse below for
 // the full-payload oracle.
 func TestHomeResultFromResponse_MapsTheOriginalThreeFields(t *testing.T) {
-	ingested := pytime.NaiveDateTime(time.Date(2024, 1, 8, 12, 0, 0, 0, time.UTC))
+	ingested := wiretime.NaiveDateTime(time.Date(2024, 1, 8, 12, 0, 0, 0, time.UTC))
 	resp := &home.Response{
 		Freshness: home.Freshness{
 			LastIngestedAt: &ingested,
@@ -100,7 +100,7 @@ func TestHomeResultFromResponse_MapsTheOriginalThreeFields(t *testing.T) {
 		Deltas: []home.MetricDelta{
 			{
 				Metric: "throughput", Label: "Throughput", Value: 42, Unit: "units", DeltaPct: pctp(12.5), HasData: true,
-				Spark: []home.SparkPoint{{TS: pytime.NaiveDateTime(time.Date(2024, 1, 7, 0, 0, 0, 0, time.UTC)), Value: 40}},
+				Spark: []home.SparkPoint{{TS: wiretime.NaiveDateTime(time.Date(2024, 1, 7, 0, 0, 0, 0, time.UTC)), Value: 40}},
 			},
 		},
 		ReworkThemeAllocation: []home.ReworkThemeAllocation{
@@ -261,9 +261,9 @@ func TestHomeResultFromResponse_NoDataKeepsAbsentConstraintAndDataFlags(t *testi
 // TestHomeResultFromResponse_MapsEveryFieldAgainstTheDomainResponse is the
 // CHAOS-7070 differential oracle -- see the file header comment.
 func TestHomeResultFromResponse_MapsEveryFieldAgainstTheDomainResponse(t *testing.T) {
-	ingested := pytime.NaiveDateTime(time.Date(2024, 1, 8, 12, 0, 0, 0, time.UTC))
+	ingested := wiretime.NaiveDateTime(time.Date(2024, 1, 8, 12, 0, 0, 0, time.UTC))
 	synced := home.MicroDateTime(time.Date(2024, 1, 8, 12, 30, 0, 123000, time.UTC))
-	asOf := pytime.NaiveDateTime(time.Date(2024, 1, 8, 0, 0, 0, 0, time.UTC))
+	asOf := wiretime.NaiveDateTime(time.Date(2024, 1, 8, 0, 0, 0, 0, time.UTC))
 	priorValue, delta, evidenceRef, lfEvidenceRef := "41", "+1", "ev-1", "ev-2"
 	rateState := "unknown_no_incident_evidence"
 	reworkState, reworkCoverage := "measured", 5.0/12.0
@@ -282,7 +282,7 @@ func TestHomeResultFromResponse_MapsEveryFieldAgainstTheDomainResponse(t *testin
 		},
 		Deltas: []home.MetricDelta{
 			{Metric: "throughput", Label: "Throughput", Value: 42, Unit: "units", DeltaPct: pctp(12.5), HasData: true, HasPriorData: true,
-				Spark: []home.SparkPoint{{TS: pytime.NaiveDateTime(time.Date(2024, 1, 7, 0, 0, 0, 0, time.UTC)), Value: 40}}},
+				Spark: []home.SparkPoint{{TS: wiretime.NaiveDateTime(time.Date(2024, 1, 7, 0, 0, 0, 0, time.UTC)), Value: 40}}},
 			// Change failure rate carries its state; every other delta has none.
 			{Metric: "change_failure_rate", Label: "Change Failure Rate", Unit: "%", RateState: &rateState},
 			// The pull request rework ratio carries its state and its coverage.

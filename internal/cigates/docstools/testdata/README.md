@@ -353,3 +353,13 @@ at `a64af6106a44` with Python 3.14.7, `check_investment_docs_drift.py` at `28adf
 `validate_docs_v2_publication.py.frozen` with Python 3.14.7 and PyYAML 6.0.3. Before the renames the same recipe gave the stored
 bytes of all four cases again. Only the renamed names changed in the output; the order is the same.
 `internal/cigates/scripts` `TestNoTwoTrackedPathsDifferOnlyInCase` keeps it so.
+
+# Cut to outcome classes (CHAOS-15213, slice 3)
+
+The recorded bulk above was cut; where a part above names a removed file, the text is history.
+
+- `hostsmoke/`: 69 cases, one per decision point of `hostsmoke.go` and `hostsmoke_dial.go` that no in-process test reaches (`hostsmoke/README.md`). The host-smoke refusal table and `NAMED.txt` are gone.
+- `stricter-scope/`: 13 cases, one per rule class of the scope reader.
+- `helpers/`: the corpora that are tables now (`dc_helper_rows_test.go`) are removed; the rows there were picked from them so that together they run every statement the whole corpus ran (statement coverage of the package, rows added by new coverage, shortest first, plus a few spread over the corpus). Corpora kept whole: canonurl, frontmatter, jsonloads, links, normalize, pathops, realpath, stemtitle, urlparse. The 4300-digit limit rows are hand-written (`TestHelperDigitLimit`, `TestHTMLParserRefusesCharacterReferenceOverDigitLimit`).
+- `argparse-cases.json` and `validate_inventory_argparse.golden.json` are gone; `TestArgumentParsingMatchesPythonArgparse` and `TestValidateInventoryArgparseMatchesPython` hold one row per outcome class; the help and usage text there are the recorded Python text, held by the test.
+- `refusals/check_docs_candidate_accessibility.py.frozen` and `refusals/host-smoke.tsv` are gone.

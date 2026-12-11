@@ -21,7 +21,7 @@ import (
 
 // host-smoke: smoke-test the deployed documentation host and one legacy redirect. Was scripts/check_docs_cloudflare_host.py
 // (CHAOS-10434). The retry loop stays in the workflow. Where Go is stricter than Python (origin and redirect-path
-// grammar, argparse abbreviations, urllib vs net/http error text) the row is named in testdata/refusals/host-smoke.tsv.
+// grammar, argparse abbreviations, urllib vs net/http error text) the case has a go/ directory under testdata/hostsmoke.
 
 func init() {
 	register("host-smoke", hostSmokeVerb)

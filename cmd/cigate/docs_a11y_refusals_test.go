@@ -8,11 +8,10 @@ import (
 	"testing"
 )
 
-// The checked-in refusal inventory of the accessibility check ported from Python (CHAOS-10500, part 2). Each row names
-// one trigger and the line of the former script, scripts/check_docs_candidate_accessibility.py at the merge base
-// (testdata/refusals/check_docs_candidate_accessibility.py.frozen), that refuses it. "STRICTER" marks a place where
-// Python accepted and Go refuses (D6129); the other rows are places where both refuse. The rows run through the live
-// entry point, so a refusal removed from Go, or a row removed from the table, fails the test.
+// The checked-in refusal table of the accessibility check ported from Python (CHAOS-10500, part 2). Each row names
+// one trigger and the line of the former script that refused it (the script is no longer kept). "STRICTER" marks a
+// place where Python accepted and Go refuses (D6129); the other rows are places where both refuse. The rows run
+// through the live entry point, so a refusal removed from Go, or a row removed from the table, fails the test.
 const acRefusalRows = 76
 
 const acCSS = ":focus-visible { outline: 2px solid; }\n@media (prefers-reduced-motion: reduce) {}\n"
@@ -196,20 +195,5 @@ func TestDocsAccessibilityUsageErrorsPrintUsageAndExit2(t *testing.T) {
 	code, _, stderr := runCaptured(t, "docs", "check-docs-accessibility")
 	if code != 2 || !strings.Contains(stderr, "usage: cigate docs check-docs-accessibility --site-dir SITE_DIR --css CSS [--report REPORT]") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
-	}
-}
-
-// The frozen copy of the Python script is what the line references point at.
-func TestDocsAccessibilityFrozenScriptLinesMatchTheTable(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "cigates", "docstools", "testdata", "refusals", "check_docs_candidate_accessibility.py.frozen"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(string(raw), "\n")
-	check := map[int]string{218: `add_argument("--site-dir"`, 225: "parse_args", 227: "is_dir()", 230: "is_file()", 241: "mkdir(parents=True", 242: "report.open", 124: "int(tabindex)", 203: "read_text", 180: "feed(path.read_text"}
-	for n, frag := range check {
-		if !strings.Contains(lines[n-1], frag) {
-			t.Errorf("frozen script line %d is %q, the table refers to %q", n, lines[n-1], frag)
-		}
 	}
 }

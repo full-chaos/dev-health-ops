@@ -12,9 +12,9 @@ import (
 	"testing"
 )
 
-// The helpers port Python standard-library calls. Each corpus under testdata/helpers was recorded once from Python
-// 3.14.7 (see testdata/README.md); the Go helper must give the same result on every row, or refuse where the README
-// names a STRICTER place.
+// The helpers port Python standard-library calls. Each row was recorded once from Python 3.14.7 (see
+// testdata/README.md): a table in dc_helper_rows_test.go, or a corpus under testdata/helpers; the Go helper must give
+// the same result on every row, or refuse where the README names a STRICTER place.
 
 type helperRow struct {
 	In  json.RawMessage `json:"in"`
@@ -24,17 +24,10 @@ type helperRow struct {
 
 func helperRows(t *testing.T, name string) []helperRow {
 	t.Helper()
-	f, err := os.Open(filepath.Join("testdata", "helpers", name+".jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
 	var rows []helperRow
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
-	for sc.Scan() {
+	for _, line := range helperLines(t, name) {
 		var r helperRow
-		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		rows = append(rows, r)
@@ -56,7 +49,11 @@ func (r helperRow) str(t *testing.T, raw json.RawMessage) string {
 
 func TestHelperURLSplitMatchesPython(t *testing.T) {
 	strict := 0
-	for _, r := range helperRows(t, "urlsplit") {
+	rows := helperRows(t, "urlsplit")
+	if len(rows) != 21 {
+		t.Fatalf("%d rows, pinned 21", len(rows))
+	}
+	for _, r := range rows {
 		in := r.str(t, r.In)
 		got, err := dcURLSplit(in)
 		if r.Err != nil {
@@ -90,7 +87,11 @@ func TestHelperURLSplitMatchesPython(t *testing.T) {
 }
 
 func TestHelperUnquoteMatchesPython(t *testing.T) {
-	for _, r := range helperRows(t, "unquote") {
+	rows := helperRows(t, "unquote")
+	if len(rows) != 20 {
+		t.Fatalf("%d rows, pinned 20", len(rows))
+	}
+	for _, r := range rows {
 		in, want := r.str(t, r.In), r.str(t, r.Out)
 		if got := dcUnquote(in); got != want {
 			t.Errorf("unquote(%q) = %q, Python %q", in, got, want)
@@ -99,7 +100,11 @@ func TestHelperUnquoteMatchesPython(t *testing.T) {
 }
 
 func TestHelperUnescapeMatchesPython(t *testing.T) {
-	for _, r := range helperRows(t, "unescape") {
+	rows := helperRows(t, "unescape")
+	if len(rows) != 13 {
+		t.Fatalf("%d rows, pinned 13", len(rows))
+	}
+	for _, r := range rows {
 		in := r.str(t, r.In)
 		got, err := dcUnescape(in)
 		if r.Err != nil {
@@ -116,7 +121,11 @@ func TestHelperUnescapeMatchesPython(t *testing.T) {
 }
 
 func TestHelperLowerMatchesPython(t *testing.T) {
-	for _, r := range helperRows(t, "lower") {
+	rows := helperRows(t, "lower")
+	if len(rows) != 14 {
+		t.Fatalf("%d rows, pinned 14", len(rows))
+	}
+	for _, r := range rows {
 		in, want := r.str(t, r.In), r.str(t, r.Out)
 		if got := dcLower(in); got != want {
 			t.Errorf("lower(%q) = %q, Python %q", in, got, want)
@@ -141,7 +150,11 @@ func TestHelperLowerTableCoversEveryCodePoint(t *testing.T) {
 }
 
 func TestHelperFloatReprMatchesPython(t *testing.T) {
-	for _, r := range helperRows(t, "floatrepr") {
+	rows := helperRows(t, "floatrepr")
+	if len(rows) != 13 {
+		t.Fatalf("%d rows, pinned 13", len(rows))
+	}
+	for _, r := range rows {
 		in, want := r.str(t, r.In), r.str(t, r.Out)
 		f, err := strconv.ParseFloat(in, 64)
 		if err != nil {
@@ -154,7 +167,11 @@ func TestHelperFloatReprMatchesPython(t *testing.T) {
 }
 
 func TestHelperCSVRowMatchesPython(t *testing.T) {
-	for _, r := range helperRows(t, "csvrow") {
+	rows := helperRows(t, "csvrow")
+	if len(rows) != 7 {
+		t.Fatalf("%d rows, pinned 7", len(rows))
+	}
+	for _, r := range rows {
 		var in []string
 		_ = json.Unmarshal(r.In, &in)
 		if got, want := dcCSVRow(in), r.str(t, r.Out); got != want {
@@ -249,6 +266,19 @@ func TestHelperRealpathMatchesPython(t *testing.T) {
 		if want := strings.ReplaceAll(c.Out, "{ROOT}", root); got != want {
 			t.Errorf("realpath(%q) = %q, Python %q", c.In[0], strings.ReplaceAll(got, root, "{ROOT}"), c.Out)
 		}
+	}
+}
+
+// The 4300-digit limit of int() and of numeric character references (Python 3.14.7: ValueError, caught or not).
+func TestHelperDigitLimit(t *testing.T) {
+	if _, err := dcUnescape("&#" + strings.Repeat("0", 4300) + "65;"); err == nil || !strings.Contains(err.Error(), "Exceeds the limit (4300 digits)") {
+		t.Errorf("unescape of a 4302-digit reference: %v", err)
+	}
+	if _, ok := dcPyIntPositive(strings.Repeat("9", 4301)); ok {
+		t.Error("int() of 4301 digits was accepted")
+	}
+	if pos, ok := dcPyIntPositive(strings.Repeat("9", 4300)); !ok || !pos {
+		t.Errorf("int() of 4300 digits: positive %v, ok %v", pos, ok)
 	}
 }
 

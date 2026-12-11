@@ -2,7 +2,6 @@ package docstools_test
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -319,52 +318,78 @@ func TestSlugifyHtmlAndBacktickStrippingMatchesTheRenderedText(t *testing.T) {
 	}
 }
 
-// argparseCase is one row of testdata/argparse-cases.json: the outcome of the Python script for those arguments,
-// recorded in a work directory that holds an empty site/ and nothing else.
+// argparseCase is the outcome of the Python script for those arguments, recorded in a work directory that holds an
+// empty site/ and nothing else: one row per outcome class of the check-freshness and check-external-links verbs.
 type argparseCase struct {
-	Verb   string   `json:"verb"`
-	Args   []string `json:"args"`
-	RC     int      `json:"rc"`
-	Error  string   `json:"error"`
-	Help   bool     `json:"help"`
-	Stdout *string  `json:"stdout"`
-	Stderr *string  `json:"stderr"`
+	verb   string
+	args   []string
+	rc     int
+	errMsg string
+	help   bool
+	stdout string
+	stderr string
 }
 
 func TestArgumentParsingMatchesPythonArgparse(t *testing.T) {
-	var cases []argparseCase
-	if err := json.Unmarshal([]byte(mustRead(t, filepath.Join("testdata", "argparse-cases.json"))), &cases); err != nil {
-		t.Fatal(err)
-	}
-	if len(cases) == 0 {
-		t.Fatal("no cases")
-	}
-	for _, c := range cases {
+	for _, c := range []argparseCase{
+		{verb: "check-freshness", args: []string{}, rc: 1, stdout: "", stderr: "ERROR: missing freshness inventory: {WORK}/docs-data/freshness-inventory.yml\n"},
+		{verb: "check-freshness", args: []string{"-h"}, rc: 0, help: true},
+		{verb: "check-freshness", args: []string{"-h=x"}, rc: 2, errMsg: "argument -h/--help: ignored explicit argument 'x'"},
+		{verb: "check-freshness", args: []string{"--inv", "-\u00b2"}, rc: 2, errMsg: "argument --inventory: expected one argument"},
+		{verb: "check-freshness", args: []string{"--inventory=", "x"}, rc: 2, errMsg: "unrecognized arguments: x"},
+		{verb: "check-freshness", args: []string{"--bogus"}, rc: 2, errMsg: "unrecognized arguments: --bogus"},
+		{verb: "check-freshness", args: []string{"pos"}, rc: 2, errMsg: "unrecognized arguments: pos"},
+		{verb: "check-freshness", args: []string{"--", "x"}, rc: 2, errMsg: "unrecognized arguments: -- x"},
+		{verb: "check-freshness", args: []string{"--"}, rc: 2, errMsg: "unrecognized arguments: --"},
+		{verb: "check-freshness", args: []string{"-i", "x"}, rc: 2, errMsg: "unrecognized arguments: -i x"},
+		{verb: "check-freshness", args: []string{"-", "x"}, rc: 2, errMsg: "unrecognized arguments: - x"},
+		{verb: "check-freshness", args: []string{"--inv\u00e9", "x"}, rc: 2, errMsg: "unrecognized arguments: --inv\u00e9 x"},
+		{verb: "check-freshness", args: []string{"-\u00e9"}, rc: 2, errMsg: "unrecognized arguments: -\u00e9"},
+		{verb: "check-external-links", args: []string{}, rc: 2, errMsg: "the following arguments are required: --built-site"},
+		{verb: "check-external-links", args: []string{"-h"}, rc: 0, help: true},
+		{verb: "check-external-links", args: []string{"--built-site"}, rc: 2, errMsg: "argument --built-site: expected one argument"},
+		{verb: "check-external-links", args: []string{"--b", "site"}, rc: 0, stdout: "External link check passed\n", stderr: ""},
+		{verb: "check-external-links", args: []string{"--built-site", "site", "extra"}, rc: 2, errMsg: "unrecognized arguments: extra"},
+		{verb: "check-external-links", args: []string{"--built-site", "-5"}, rc: 1, stdout: "", stderr: "ERROR: built site directory not found: -5\n"},
+		{verb: "check-external-links", args: []string{"--built-site", "site", "--site-url"}, rc: 2, errMsg: "argument --site-url: expected one argument"},
+		{verb: "check-external-links", args: []string{"--built-site", "site", "--", "x"}, rc: 2, errMsg: "unrecognized arguments: -- x"},
+		{verb: "check-external-links", args: []string{"--built-site", "site"}, rc: 0, stdout: "External link check passed\n", stderr: ""},
+		{verb: "check-freshness", args: []string{"-hx"}, rc: 0, help: true},
+		{verb: "check-freshness", args: []string{"-hh"}, rc: 0, help: true},
+		{verb: "check-freshness", args: []string{"--help=x"}, rc: 2, errMsg: "argument -h/--help: ignored explicit argument 'x'"},
+		{verb: "check-freshness", args: []string{"--inv", "-5"}, rc: 1, stdout: "", stderr: "ERROR: missing freshness inventory: -5\n"},
+		{verb: "check-freshness", args: []string{"--d", "x"}, rc: 1, stdout: "", stderr: "ERROR: missing freshness inventory: {WORK}/docs-data/freshness-inventory.yml\n"},
+		{verb: "check-freshness", args: []string{"--inv=a", "--inv=b"}, rc: 1, stdout: "", stderr: "ERROR: missing freshness inventory: b\n"},
+		{verb: "check-freshness", args: []string{"--docs-root=", "--inventory", ""}, rc: 1, stdout: "", stderr: "ERROR: missing freshness inventory: .\n"},
+		{verb: "check-freshness", args: []string{"x", "--inventory"}, rc: 2, errMsg: "argument --inventory: expected one argument"},
+		{verb: "check-external-links", args: []string{"--site", "x", "--built-site", "site"}, rc: 0, stdout: "External link check passed\n", stderr: ""},
+		{verb: "check-external-links", args: []string{"--built-site=site", "--allow", "nope.yml"}, rc: 0, stdout: "External link check passed\n", stderr: ""},
+	} {
 		work := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(work, "site"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		t.Chdir(work)
-		code, stdout, stderr := runDocs(append([]string{c.Verb}, c.Args...)...)
-		label := c.Verb + " " + strings.Join(c.Args, " | ")
-		if code != c.RC {
-			t.Errorf("%s: exit %d, Python %d (stderr %q)", label, code, c.RC, stderr)
+		code, stdout, stderr := runDocs(append([]string{c.verb}, c.args...)...)
+		label := c.verb + " " + strings.Join(c.args, " | ")
+		if code != c.rc {
+			t.Errorf("%s: exit %d, Python %d (stderr %q)", label, code, c.rc, stderr)
 			continue
 		}
 		switch {
-		case c.RC == 2:
+		case c.rc == 2:
 			lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
-			if stdout != "" || !strings.HasSuffix(lines[len(lines)-1], ": error: "+c.Error) {
-				t.Errorf("%s: stdout %q, stderr %q; want the argparse error %q", label, stdout, stderr, c.Error)
+			if stdout != "" || !strings.HasSuffix(lines[len(lines)-1], ": error: "+c.errMsg) {
+				t.Errorf("%s: stdout %q, stderr %q; want the argparse error %q", label, stdout, stderr, c.errMsg)
 			}
-		case c.Help:
+		case c.help:
 			if !strings.HasPrefix(stdout, "usage: ") || stderr != "" {
 				t.Errorf("%s: stdout %q, stderr %q; want help", label, stdout, stderr)
 			}
 		default:
-			sub := func(s *string) string { return strings.ReplaceAll(*s, "{WORK}", work) }
-			if stdout != sub(c.Stdout) || stderr != sub(c.Stderr) {
-				t.Errorf("%s: stdout %q, stderr %q; Python %q, %q", label, stdout, stderr, sub(c.Stdout), sub(c.Stderr))
+			wantOut, wantErr := strings.ReplaceAll(c.stdout, "{WORK}", work), strings.ReplaceAll(c.stderr, "{WORK}", work)
+			if stdout != wantOut || stderr != wantErr {
+				t.Errorf("%s: stdout %q, stderr %q; Python %q, %q", label, stdout, stderr, wantOut, wantErr)
 			}
 		}
 	}

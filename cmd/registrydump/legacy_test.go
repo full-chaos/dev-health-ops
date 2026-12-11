@@ -84,11 +84,15 @@ func TestEnumerate_LegacyRefusals(t *testing.T) {
 		want   string
 	}{
 		"a legacy list that is present but empty": {
-			func(s string) string { return strings.Replace(s, "[]string{registeredFooV1Document}", "[]string{}", 1) },
+			func(s string) string {
+				return strings.Replace(s, "[]string{registeredFooV1Document}", "[]string{}", 1)
+			},
 			"Legacy is present but empty",
 		},
 		"an element that is not a bare const": {
-			func(s string) string { return strings.Replace(s, "[]string{registeredFooV1Document}", `[]string{"abc"}`, 1) },
+			func(s string) string {
+				return strings.Replace(s, "[]string{registeredFooV1Document}", `[]string{"abc"}`, 1)
+			},
 			"not a bare identifier",
 		},
 		"a const named both current and legacy": {
@@ -116,15 +120,21 @@ func TestEnumerate_LegacyRefusals(t *testing.T) {
 			"already names",
 		},
 		"a const left unreferenced": {
-			func(s string) string { return strings.Replace(s, ", Legacy: []string{registeredFooV1Document}", "", 1) },
+			func(s string) string {
+				return strings.Replace(s, ", Legacy: []string{registeredFooV1Document}", "", 1)
+			},
 			"no registration row names",
 		},
 		"an unknown field": {
-			func(s string) string { return strings.Replace(s, "Legacy: []string{", "Older: []string{", 1) },
+			func(s string) string {
+				return strings.Replace(s, "Legacy: []string{", "Older: []string{", 1)
+			},
 			"unknown field Older",
 		},
 		"a legacy list that is not a []string literal": {
-			func(s string) string { return strings.Replace(s, "[]string{registeredFooV1Document}", "fooLegacy()", 1) },
+			func(s string) string {
+				return strings.Replace(s, "[]string{registeredFooV1Document}", "fooLegacy()", 1)
+			},
 			"Legacy is not a []string literal",
 		},
 	}

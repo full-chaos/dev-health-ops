@@ -20,6 +20,9 @@ const clientDir = "internal/providersync/"
 // through a client's Doer without HTTPClient.Do. The census lists every such
 // place in the providersync sources; a new one fails until it is listed with
 // the reason its requests reach the unit's ledger (or why it is not a unit).
+// A field counts embedded or named; a type alias or defined type of HTTPClient
+// counts as a site of its own, so a new name for the client cannot hide its uses.
+// An alias declared outside internal/providersync is outside this rule.
 var clientRule = astcensus.Rule{
 	Dirs:     []string{"internal/providersync"},
 	Skip:     func(rel string) bool { return strings.Contains(strings.TrimPrefix(rel, clientDir), "/") },
@@ -35,33 +38,50 @@ func clientTypeName(e ast.Expr) string {
 		return clientTypeName(x.X) + "." + x.Sel.Name
 	case *ast.StarExpr:
 		return clientTypeName(x.X)
+	case *ast.ParenExpr:
+		return clientTypeName(x.X)
 	}
 	return ""
 }
 
-func isHTTPClientType(e ast.Expr) bool {
+const providerFoundationPath = "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
+
+// isHTTPClientType reads the type under the file's own name for the providerfoundation import, so a renamed
+// import and a parenthesized type are the client too.
+func isHTTPClientType(f *ast.File, e ast.Expr) bool {
 	name := clientTypeName(e)
-	return name == "providerfoundation.HTTPClient" || name == "HTTPClient"
+	if name == "HTTPClient" {
+		return true
+	}
+	imported := astcensus.ImportName(f, providerFoundationPath)
+	return imported != "" && name == imported+".HTTPClient"
 }
 
-func matchClientSite(_ *ast.File, stack []ast.Node) []string {
+func matchClientSite(f *ast.File, stack []ast.Node) []string {
 	switch x := stack[len(stack)-1].(type) {
 	case *ast.TypeSpec:
 		structType, ok := x.Type.(*ast.StructType)
 		if !ok {
+			if isHTTPClientType(f, x.Type) {
+				return []string{"alias " + x.Name.Name}
+			}
 			return nil
 		}
 		var kinds []string
 		for _, field := range structType.Fields.List {
-			if isHTTPClientType(field.Type) {
-				for _, name := range field.Names {
-					kinds = append(kinds, "field "+x.Name.Name+"."+name.Name)
-				}
+			if !isHTTPClientType(f, field.Type) {
+				continue
+			}
+			if len(field.Names) == 0 {
+				kinds = append(kinds, "field "+x.Name.Name+".HTTPClient")
+			}
+			for _, name := range field.Names {
+				kinds = append(kinds, "field "+x.Name.Name+"."+name.Name)
 			}
 		}
 		return kinds
 	case *ast.CompositeLit:
-		if isHTTPClientType(x.Type) {
+		if isHTTPClientType(f, x.Type) {
 			return []string{"literal HTTPClient"}
 		}
 	case *ast.CallExpr:
@@ -139,7 +159,12 @@ import "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 
 type newRouteHandler struct {
 	SecondaryClient *providerfoundation.HTTPClient
+	*providerfoundation.HTTPClient
 }
+
+type clientAlias = providerfoundation.HTTPClient
+
+type clientDefined providerfoundation.HTTPClient
 
 func (h newRouteHandler) Collect(client *providerfoundation.HTTPClient) {
 	own, _ := providerfoundation.NewHTTPClient("x", "https://x.test", nil, nil, providerfoundation.RetryPolicy{}, nil)
@@ -162,6 +187,81 @@ func (h newRouteHandler) Collect(client *providerfoundation.HTTPClient) {
 		astcensus.Key(clientDir+"planted.go", "newRouteHandler.Collect", "call client.Doer.Do"),
 		astcensus.Key(clientDir+"planted.go", "newRouteHandler.Collect", "literal HTTPClient"),
 		astcensus.Key(clientDir+"planted.go", "<decl>", "field newRouteHandler.SecondaryClient"),
+		astcensus.Key(clientDir+"planted.go", "<decl>", "field newRouteHandler.HTTPClient"),
+		astcensus.Key(clientDir+"planted.go", "<decl>", "alias clientAlias"),
+		astcensus.Key(clientDir+"planted.go", "<decl>", "alias clientDefined"),
+	}
+	if len(problems) != len(keys) {
+		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))
+	}
+	for _, key := range keys {
+		found := false
+		for _, problem := range problems {
+			found = found || strings.Contains(problem, key)
+		}
+		if !found {
+			t.Errorf("no problem names %q in %q", key, problems)
+		}
+	}
+}
+
+// A respelled HTTPClient is still the client: a renamed import of providerfoundation and a parenthesized
+// type name each reach every form the census counts (alias, defined type, embedded field, named field).
+func TestTheCensusFindsARenamedImportAndAParenthesizedHTTPClient(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "providersync")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sources := []struct{ name, src string }{
+		{"renamed.go", `package providersync
+
+import pf "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
+
+type renamedAlias = pf.HTTPClient
+
+type renamedDefined pf.HTTPClient
+
+type renamedEmbed struct {
+	*pf.HTTPClient
+}
+
+type renamedNamed struct {
+	Second *pf.HTTPClient
+}
+`},
+		{"parenthesized.go", `package providersync
+
+import "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
+
+type parenAlias = (providerfoundation.HTTPClient)
+
+type parenDefined (*providerfoundation.HTTPClient)
+
+type parenNamed struct {
+	Second (*providerfoundation.HTTPClient)
+}
+`},
+	}
+	for _, source := range sources {
+		if err := os.WriteFile(filepath.Join(dir, source.name), []byte(source.src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := clientRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		astcensus.Key(clientDir+"renamed.go", "<decl>", "alias renamedAlias"),
+		astcensus.Key(clientDir+"renamed.go", "<decl>", "alias renamedDefined"),
+		astcensus.Key(clientDir+"renamed.go", "<decl>", "field renamedEmbed.HTTPClient"),
+		astcensus.Key(clientDir+"renamed.go", "<decl>", "field renamedNamed.Second"),
+		astcensus.Key(clientDir+"parenthesized.go", "<decl>", "alias parenAlias"),
+		astcensus.Key(clientDir+"parenthesized.go", "<decl>", "alias parenDefined"),
+		astcensus.Key(clientDir+"parenthesized.go", "<decl>", "field parenNamed.Second"),
 	}
 	if len(problems) != len(keys) {
 		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))

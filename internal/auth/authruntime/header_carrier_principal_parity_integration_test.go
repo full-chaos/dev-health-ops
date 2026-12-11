@@ -1442,6 +1442,13 @@ func hpLiteral(table string, c hpColumn, org uuid.UUID, repo hpRepo, day time.Ti
 		return quote(producttelemetry.OrgHash(org.String()))
 	case table == "product_telemetry_events" && name == "name":
 		return quote("page_viewed")
+	case table == "product_telemetry_events" && name == "route_pattern":
+		// Two routes with unequal counts: acme/web and acme/api on route a (2 rows a day), acme/ops on route b (1); org B's
+		// decoys on one decoy route. topRoutes orders by events only, so a tie would leave its order undefined (CHAOS-15299).
+		if repo.name == "acme/ops" {
+			return quote(mark + "-route_pattern-b")
+		}
+		return quote(mark + "-route_pattern-a")
 	case table == "repos" && name == "id":
 		return quote(repo.id.String())
 	case table == "teams" && name == "id":

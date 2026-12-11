@@ -155,6 +155,13 @@ func packageDir(dir, file string) (string, error) {
 	case dir != "" && file != "":
 		return "", errors.New("pass -dir or -file, not both")
 	case dir != "":
+		info, err := os.Stat(dir)
+		if err != nil {
+			return "", fmt.Errorf("-dir: %w", err)
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("-dir %s is not a directory", dir)
+		}
 		return dir, nil
 	case file == "":
 		return "", errors.New("-dir (or -file) is required (or pass -schema-digest)")
@@ -568,10 +575,12 @@ func registrationRowOf(fset *token.FileSet, table string, expr ast.Expr) (regist
 // refuseLateWrites is the round-5 codex finding (P2, 2026-08-30) carried to the tables: a write like
 // `digestByOperation["runtimeOnly"] = digestHex(x)` or `table = append(table, row)` is valid Go and would register a
 // document production actually serves that this tool can never discover, silently under-reporting the
-// registered-document count. Any assignment to a table, to documentRegistrationTables or to a built map (an index
-// write for digestByOperation, which newQueryHandlerWithEdge declares as a copy) is refused, naming the line.
+// registered-document count. Any assignment to a table, to documentRegistrationTables or to a built map is refused,
+// naming the line. digestByOperation, which newQueryHandlerWithEdge declares as a copy, may be bound once; a second
+// binding is refused, as the single-file form of this tool refused a second assignment.
 func refuseLateWrites(fset *token.FileSet, files []*ast.File, tables map[string]bool) error {
 	var found error
+	digestBoundAt := ""
 	for _, file := range files {
 		ast.Inspect(file, func(n ast.Node) bool {
 			if found != nil {
@@ -601,15 +610,22 @@ func refuseLateWrites(fset *token.FileSet, files []*ast.File, tables map[string]
 				if !ok {
 					continue
 				}
-				guarded := tables[ident.Name] || ident.Name == registrationTablesVar || (builtMaps[ident.Name] && (ident.Name != "digestByOperation" || !bare))
-				if !guarded {
+				pos := fset.Position(assign.Pos())
+				if ident.Name == "digestByOperation" && bare {
+					if digestBoundAt == "" {
+						digestBoundAt = fmt.Sprintf("%s:%d", pos.Filename, pos.Line)
+						continue
+					}
+					found = fmt.Errorf("%s:%d: found MORE THAN ONE assignment to an identifier named digestByOperation (the first is at %s) -- this tool requires exactly one, the copy of registeredDigestByOperation the routes serve; a second binding would serve a map this tool can never list. Rename the other one, or put the operation in a table row instead", pos.Filename, pos.Line, digestBoundAt)
+					return false
+				}
+				if !tables[ident.Name] && ident.Name != registrationTablesVar && !builtMaps[ident.Name] {
 					continue
 				}
 				written := ident.Name
 				if !bare {
 					written += "[...]"
 				}
-				pos := fset.Position(assign.Pos())
 				found = fmt.Errorf("%s:%d: writes %s after its declaration -- query-api serves only the registration table rows and this tool reads only those; a later write would serve a document this tool can never list. Put the operation in a table row instead", pos.Filename, pos.Line, written)
 				return false
 			}

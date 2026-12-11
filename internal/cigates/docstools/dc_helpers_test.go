@@ -100,9 +100,6 @@ func TestHelperUnquoteMatchesPython(t *testing.T) {
 	}
 }
 
-
-
-
 // Rows where html.UnescapeString and strings.ToLower give another result than Python 3.14.7 (CHAOS-15213 slice 4b): a
 // numeric reference to a control character stays as written, "&nGt;" is not in Go's entity table, U+0130 lowers to "i",
 // and a capital sigma at the end of a word lowers to U+03C3. Each is pinned as what the Go call gives.

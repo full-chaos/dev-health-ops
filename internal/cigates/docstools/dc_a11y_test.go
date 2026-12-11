@@ -62,15 +62,24 @@ func a11yJSON(t *testing.T, v any) any {
 // as the events the tokenizer gives: text that is cut off at the end of the input (a lone "<", "</", "&", an unfinished
 // reference) and the text after an unclosed <script> or <textarea> are delivered, not dropped; a title or textarea
 // body is raw text; a valueless attribute has the value "" (Python: None); only ASCII letters of tag and attribute names are lower-cased.
-var htmlEventDifferences = map[string]string{
-	"<":          `[["d","<"]]`,
-	"<<":         `[["d","<<"]]`,
-	"</":         `[["d","</"]]`,
-	"&":          `[["d","&"]]`,
-	"<script>K":  `[["s","script",[]],["d","K"]]`,
-	"<input İ<title>href=": `[["s","input",[["İ<title",""]]],["d","href="]]`,
-	"<textarea></style>": `[["s","textarea",[]],["d","</style>"]]`,
-	"t &#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": `[["d","t &#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]]`,
+var htmlEventDifferences = [][2]string{
+	{"<", `[["d","<"]]`},
+	{"<<", `[["d","<<"]]`},
+	{"</", `[["d","</"]]`},
+	{"&", `[["d","&"]]`},
+	{"<script>K", `[["s","script",[]],["d","K"]]`},
+	{"<input İ<title>href=", `[["s","input",[["İ<title",""]]],["d","href="]]`},
+	{"<textarea></style>", `[["s","textarea",[]],["d","</style>"]]`},
+	{"t &#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", `[["d","t &#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]]`},
+}
+
+func pinnedFor(pairs [][2]string, in string) (string, bool) {
+	for _, p := range pairs {
+		if p[0] == in {
+			return p[1], true
+		}
+	}
+	return "", false
 }
 
 func TestHTMLParserEventsMatchPython(t *testing.T) {
@@ -91,7 +100,7 @@ func TestHTMLParserEventsMatchPython(t *testing.T) {
 		}
 		got := a11yJSON(t, rec.ev)
 		want := any(r.Out)
-		if pinned, ok := htmlEventDifferences[r.In]; ok {
+		if pinned, ok := pinnedFor(htmlEventDifferences, r.In); ok {
 			used++
 			if err := json.Unmarshal([]byte(pinned), &want); err != nil {
 				t.Fatal(err)
@@ -134,9 +143,12 @@ func nullAttrsToEmpty(events any, n *int) any {
 
 // Pages where the audit gives other findings than the Python script (slice 4b): a tabindex written with a non-ASCII
 // digit is "invalid tabindex value", and a page whose <title> text starts a raw-text run is not "document title is empty".
-var auditDifferences = map[string][]string{
-	"<html lang=en><head><title>T</title></head><body><a class='md-skip' href='#x'>skip</a><main><article class='md-content__inner'><h1>H</h1><div tabindex=٣></div></article></main></body></html>": {"invalid tabindex value: ٣"},
-	"class=<article class='md-content__inner'>&<main>&lt<html &aria-hidden=truea&#65;-->?<title>aria-hidden=true\r</script=</style>":                                                                       {"html element has no lang attribute", "expected one content h1, found 0"},
+var auditDifferences = []struct {
+	in   string
+	want []string
+}{
+	{"<html lang=en><head><title>T</title></head><body><a class='md-skip' href='#x'>skip</a><main><article class='md-content__inner'><h1>H</h1><div tabindex=٣></div></article></main></body></html>", []string{"invalid tabindex value: ٣"}},
+	{"class=<article class='md-content__inner'>&<main>&lt<html &aria-hidden=truea&#65;-->?<title>aria-hidden=true\r</script=</style>", []string{"html element has no lang attribute", "expected one content h1, found 0"}},
 }
 
 func TestAuditHTMLMatchesPython(t *testing.T) {
@@ -157,9 +169,11 @@ func TestAuditHTMLMatchesPython(t *testing.T) {
 			continue
 		}
 		want := r.Out
-		if pinned, ok := auditDifferences[r.In]; ok {
-			used++
-			want = pinned
+		for _, d := range auditDifferences {
+			if d.in == r.In {
+				used++
+				want = d.want
+			}
 		}
 		if len(got) == 0 && len(want) == 0 {
 			continue

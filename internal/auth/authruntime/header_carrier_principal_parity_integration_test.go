@@ -1045,6 +1045,7 @@ func newHPVenue(t *testing.T, ctx context.Context, now time.Time) *hpVenue {
 		t.Fatalf("ClickHouse HTTP DSN: %v", err)
 	}
 	hpSeed(t, chHTTP, v.orgA, now, false)
+	hpTelemetryRouteCensus(t, chHTTP, v.orgA)
 	hpSeedPostgres(t, ctx, v.az, v.orgA.String(), now, false)
 	settings := map[string]string{
 		"CLICKHOUSE_URI":               ch.URI,
@@ -1285,6 +1286,36 @@ func hpSeed(t *testing.T, httpDSN string, org uuid.UUID, now time.Time, decoy bo
 		}
 		statement := "INSERT INTO " + table + " (" + strings.Join(names, ", ") + ") VALUES " + strings.Join(rows, ", ")
 		hpClickHouse(t, httpDSN, statement)
+	}
+}
+
+// hpTelemetryRouteCensus fails the test when two of org's seeded page_viewed routes have the same event count: topRoutes
+// (internal/queryapi/producttelemetry) orders by events only, so a tie leaves its order undefined and the parity legs may
+// list the tied routes in different orders (CHAOS-15299).
+func hpTelemetryRouteCensus(t *testing.T, httpDSN string, org uuid.UUID) {
+	t.Helper()
+	answer := hpClickHouse(t, httpDSN, "SELECT route_pattern, count() FROM product_telemetry_events WHERE org_id_hash = '"+
+		producttelemetry.OrgHash(org.String())+"' AND name = 'page_viewed' GROUP BY route_pattern ORDER BY route_pattern FORMAT TabSeparated")
+	routes := map[string][]string{}
+	var counts []string
+	for _, line := range strings.Split(strings.TrimSpace(answer), "\n") {
+		route, count, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		if len(routes[count]) == 0 {
+			counts = append(counts, count)
+		}
+		routes[count] = append(routes[count], route)
+	}
+	if len(counts) == 0 {
+		t.Fatal("product telemetry seed: no page_viewed route was written (CHAOS-15299)")
+	}
+	for _, count := range counts {
+		if len(routes[count]) > 1 {
+			t.Fatalf("product telemetry seed: routes %s all have %s events: topRoutes ties and its order is not defined (CHAOS-15299)",
+				strings.Join(routes[count], ", "), count)
+		}
 	}
 }
 

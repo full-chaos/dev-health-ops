@@ -1290,9 +1290,9 @@ func hpSeed(t *testing.T, httpDSN string, org uuid.UUID, now time.Time, decoy bo
 	}
 }
 
-// hpTelemetryRouteCensus fails the test when two of org's seeded page_viewed routes have the same event count: topRoutes
-// (internal/queryapi/producttelemetry) orders by events only, so a tie leaves its order undefined and the parity legs may
-// list the tied routes in different orders (CHAOS-15299).
+// hpTelemetryRouteCensus fails the test when two of org's seeded page_viewed routes have the same event count inside the
+// request window: topRoutes (internal/queryapi/producttelemetry) orders by events only, so a tie leaves its order undefined
+// and the parity legs may list the tied routes in different orders (CHAOS-15299).
 func hpTelemetryRouteCensus(t *testing.T, httpDSN string, org uuid.UUID, now time.Time) {
 	t.Helper()
 	if err := hpTelemetryRouteTie(t, httpDSN, org, now); err != nil {
@@ -1300,11 +1300,14 @@ func hpTelemetryRouteCensus(t *testing.T, httpDSN string, org uuid.UUID, now tim
 	}
 }
 
-// hpTelemetryRouteTie names the first two or more of org's page_viewed routes with the same event count.
+// hpTelemetryRouteTie names the first two or more of org's page_viewed routes with the same event count inside hpWindow,
+// with the predicates topRoutes applies to the request window (occurred_at >= start, < end).
 func hpTelemetryRouteTie(t *testing.T, httpDSN string, org uuid.UUID, now time.Time) error {
 	t.Helper()
+	start, end := hpWindow(now)
 	answer := hpClickHouse(t, httpDSN, "SELECT route_pattern, count() FROM product_telemetry_events WHERE org_id_hash = '"+
-		producttelemetry.OrgHash(org.String())+"' AND name = 'page_viewed' GROUP BY route_pattern ORDER BY route_pattern FORMAT TabSeparated")
+		producttelemetry.OrgHash(org.String())+"' AND name = 'page_viewed' AND occurred_at >= toDate('"+start+"') AND occurred_at < toDate('"+end+
+		"') GROUP BY route_pattern ORDER BY route_pattern FORMAT TabSeparated")
 	routes := map[string][]string{}
 	var counts []string
 	for _, line := range strings.Split(strings.TrimSpace(answer), "\n") {

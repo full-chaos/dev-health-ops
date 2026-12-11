@@ -25,17 +25,7 @@ var (
 	ivReviewedWebRows         = 136
 )
 
-const (
-	ivUsage = "usage: validate-inventory-review [-h] [--generated-json GENERATED_JSON]\n" +
-		"                                 [--inventory-dir INVENTORY_DIR]\n" +
-		"                                 [--ia-dir IA_DIR]\n"
-	ivHelp = ivUsage + "\noptions:\n" +
-		"  -h, --help            show this help message and exit\n" +
-		"  --generated-json GENERATED_JSON\n" +
-		"  --inventory-dir INVENTORY_DIR\n" +
-		"  --ia-dir IA_DIR\n"
-	ivWorkersGap = "external://dev-health-docs.fullchaos.workers.dev"
-)
+const ivWorkersGap = "external://dev-health-docs.fullchaos.workers.dev"
 
 var (
 	ivFactualFields = []string{
@@ -57,20 +47,15 @@ var (
 )
 
 func ivParseArgs(args []string, stdout, stderr io.Writer) ([]string, int, bool) {
-	p := ivArgparse{prog: "validate-inventory-review", usage: ivUsage, help: ivHelp,
-		opts: []string{"--generated-json", "--inventory-dir", "--ia-dir"}}
-	vals, rc, done := p.parse(args, stdout, stderr)
-	if done {
-		return nil, rc, true
+	flags, code := dcParseFlags("validate-inventory-review", args, []dcFlag{
+		{name: "generated-json", def: ".build/documentation-inventory.json"},
+		{name: "inventory-dir", def: "docs-data/inventory"},
+		{name: "ia-dir", def: "docs-data/ia"},
+	}, stderr)
+	if flags == nil {
+		return nil, code, true
 	}
-	pick := func(flag, def string) string {
-		if v, ok := vals[flag]; ok {
-			return ivPath(v)
-		}
-		return def
-	}
-	return []string{pick("--generated-json", ".build/documentation-inventory.json"),
-		pick("--inventory-dir", "docs-data/inventory"), pick("--ia-dir", "docs-data/ia")}, 0, false
+	return []string{ivPath(flags["generated-json"]), ivPath(flags["inventory-dir"]), ivPath(flags["ia-dir"])}, 0, false
 }
 
 func ivVerb(args []string, stdout, stderr io.Writer) int {

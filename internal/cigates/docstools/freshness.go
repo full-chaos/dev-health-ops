@@ -116,25 +116,20 @@ func freshnessVerb(args []string, stdout, stderr io.Writer) int {
 }
 
 func freshnessRun(args []string, stdout, stderr io.Writer, today time.Time) int {
-	p := apParser{
-		prog:        "cigate docs check-freshness",
-		description: "Validate the canonical documentation freshness inventory",
-		opts:        []apOpt{{flag: "--inventory", metavar: "INVENTORY"}, {flag: "--docs-root", metavar: "DOCS_ROOT"}},
-	}
-	vals, rc, done := p.parse(args, stdout, stderr)
-	if done {
-		return rc
+	flags, code := dcParseFlags("check-freshness", args, []dcFlag{{name: "inventory"}, {name: "docs-root"}}, stderr)
+	if flags == nil {
+		return code
 	}
 	root, err := dcRealpath(".")
 	if err != nil {
 		return dcFail(stderr, err)
 	}
 	inventory, docsRoot := root+"/docs-data/freshness-inventory.yml", root+"/docs"
-	if v, ok := vals["--inventory"]; ok {
-		inventory = apPathStr(v)
+	if v := flags["inventory"]; v != "" {
+		inventory = a1PathStr(v)
 	}
-	if v, ok := vals["--docs-root"]; ok {
-		docsRoot = apPathStr(v)
+	if v := flags["docs-root"]; v != "" {
+		docsRoot = a1PathStr(v)
 	}
 	entries, err := frLoad(inventory)
 	var ie frInventoryError

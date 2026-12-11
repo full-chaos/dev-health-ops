@@ -6,78 +6,75 @@ import (
 	"testing"
 )
 
-const ivRecordedUsage = "usage: validate-inventory-review [-h] [--generated-json GENERATED_JSON]\n" +
-	"                                 [--inventory-dir INVENTORY_DIR]\n" +
-	"                                 [--ia-dir IA_DIR]\n"
+const ivUsageText = "usage: cigate docs validate-inventory-review [--generated-json GENERATED_JSON] [--inventory-dir INVENTORY_DIR] [--ia-dir IA_DIR]\n" +
+	"cigate docs validate-inventory-review: error: "
 
-const ivRecordedHelp = ivRecordedUsage + "\noptions:\n" +
-	"  -h, --help            show this help message and exit\n" +
-	"  --generated-json GENERATED_JSON\n" +
-	"  --inventory-dir INVENTORY_DIR\n" +
-	"  --ia-dir IA_DIR\n"
+const ivArgvRows = 34
 
-// The argument parsing of validate-inventory-review against Python 3.14.7 argparse: one row per outcome class (the
-// defaults, a value, a missing value, an abbreviation, an ambiguous abbreviation, help in every spelling, an explicit
-// argument to help, an unknown option, a positional, the `--` marker, dash-led values). Each row is the answer of
-// argparse as recorded for that vector. A name abbreviated is refused or accepted as Python 3.14.7 does. The help and
-// usage text are the recorded Python text, held here, so a change of ivHelp or ivUsage fails the test.
-func TestValidateInventoryArgparseMatchesPython(t *testing.T) {
-	for _, row := range []struct {
+// The argument parsing of validate-inventory-review (dcParseFlags, CHAOS-15213 slice C3): one row per outcome class: the
+// defaults, a value, "--name=value", a missing value, a value that is empty or starts with "-" (including "-h" and "--"
+// after an option), a repeated option (the last wins), an abbreviation, "-h" and "--help", a positional argument and
+// the "--" marker. Each error is exit 2 and the whole usage and error text on stderr; nothing is written to stdout.
+func TestValidateInventoryArgumentParsing(t *testing.T) {
+	defaults := []string{".build/documentation-inventory.json", "docs-data/inventory", "docs-data/ia"}
+	rows := []struct {
 		argv   []string
 		rc     int
-		help   bool
 		errMsg string
 		values []string
 	}{
-		{argv: []string{}, rc: 0, values: []string{".build/documentation-inventory.json", "docs-data/inventory", "docs-data/ia"}},
+		{argv: []string{}, rc: 0, values: defaults},
 		{argv: []string{""}, rc: 2, errMsg: "unrecognized arguments: \n"},
 		{argv: []string{"-"}, rc: 2, errMsg: "unrecognized arguments: -\n"},
 		{argv: []string{"--"}, rc: 2, errMsg: "unrecognized arguments: --\n"},
-		{argv: []string{"-h"}, rc: 0, help: true},
+		{argv: []string{"-h"}, rc: 2, errMsg: "unrecognized arguments: -h\n"},
+		{argv: []string{"--help"}, rc: 2, errMsg: "unrecognized arguments: --help\n"},
+		{argv: []string{"--help=x"}, rc: 2, errMsg: "unrecognized arguments: --help=x\n"},
 		{argv: []string{"-x"}, rc: 2, errMsg: "unrecognized arguments: -x\n"},
-		{argv: []string{"-1"}, rc: 2, errMsg: "unrecognized arguments: -1\n"},
-		{argv: []string{"-="}, rc: 2, errMsg: "ambiguous option: -= could match -h, --help, --generated-json, --inventory-dir, --ia-dir\n"},
-		{argv: []string{"--=x"}, rc: 2, errMsg: "ambiguous option: --=x could match --help, --generated-json, --inventory-dir, --ia-dir\n"},
-		{argv: []string{"--g"}, rc: 2, errMsg: "argument --generated-json: expected one argument\n"},
-		{argv: []string{"-hh"}, rc: 0, help: true},
-		{argv: []string{"-hx"}, rc: 0, help: true},
-		{argv: []string{"-h="}, rc: 2, errMsg: "argument -h/--help: ignored explicit argument ''\n"},
-		{argv: []string{"-h-"}, rc: 2, errMsg: "argument -h/--help: ignored explicit argument '-'\n"},
-		{argv: []string{"-hhh"}, rc: 0, help: true},
-		{argv: []string{"--ia="}, rc: 0, values: []string{".build/documentation-inventory.json", "docs-data/inventory", "."}},
-		{argv: []string{"--", ""}, rc: 2, errMsg: "unrecognized arguments: -- \n"},
-		{argv: []string{"", "-h"}, rc: 0, help: true},
-		{argv: []string{"--ia=v"}, rc: 0, values: []string{".build/documentation-inventory.json", "docs-data/inventory", "v"}},
-		{argv: []string{"--g", ""}, rc: 0, values: []string{".", "docs-data/inventory", "docs-data/ia"}},
-		{argv: []string{"--g", "/"}, rc: 0, values: []string{"/", "docs-data/inventory", "docs-data/ia"}},
-		{argv: []string{"--g", "-1"}, rc: 0, values: []string{"-1", "docs-data/inventory", "docs-data/ia"}},
-		{argv: []string{"--g", "-a b"}, rc: 0, values: []string{"-a b", "docs-data/inventory", "docs-data/ia"}},
-		{argv: []string{"--i"}, rc: 2, errMsg: "ambiguous option: --i could match --inventory-dir, --ia-dir\n"},
+		{argv: []string{"--bogus"}, rc: 2, errMsg: "unrecognized arguments: --bogus\n"},
+		{argv: []string{"--g", "x"}, rc: 2, errMsg: "unrecognized arguments: --g\n"},
+		{argv: []string{"--i"}, rc: 2, errMsg: "unrecognized arguments: --i\n"},
+		{argv: []string{"--ia="}, rc: 2, errMsg: "unrecognized arguments: --ia=\n"},
+		{argv: []string{"--ia-dir="}, rc: 2, errMsg: "argument --ia-dir: expected one argument\n"},
+		{argv: []string{"--generated-json"}, rc: 2, errMsg: "argument --generated-json: expected one argument\n"},
 		{argv: []string{"--inventory-dir"}, rc: 2, errMsg: "argument --inventory-dir: expected one argument\n"},
 		{argv: []string{"--ia-dir"}, rc: 2, errMsg: "argument --ia-dir: expected one argument\n"},
-		{argv: []string{"--x"}, rc: 2, errMsg: "unrecognized arguments: --x\n"},
-		{argv: []string{"--help=x"}, rc: 2, errMsg: "argument -h/--help: ignored explicit argument 'x'\n"},
-		{argv: []string{"--bogus"}, rc: 2, errMsg: "unrecognized arguments: --bogus\n"},
-		{argv: []string{"--generated-json=a"}, rc: 0, values: []string{"a", "docs-data/inventory", "docs-data/ia"}},
-		{argv: []string{"--generated-json", "a", "--inventory-dir", "b", "--ia-dir", "c"}, rc: 0, values: []string{"a", "b", "c"}},
+		{argv: []string{"--generated-json", "-h"}, rc: 2, errMsg: "argument --generated-json: expected one argument\n"},
+		{argv: []string{"--generated-json", "--"}, rc: 2, errMsg: "argument --generated-json: expected one argument\n"},
+		{argv: []string{"--inventory-dir", "-h"}, rc: 2, errMsg: "argument --inventory-dir: expected one argument\n"},
+		{argv: []string{"--inventory-dir", "--"}, rc: 2, errMsg: "argument --inventory-dir: expected one argument\n"},
+		{argv: []string{"--ia-dir", "-h"}, rc: 2, errMsg: "argument --ia-dir: expected one argument\n"},
+		{argv: []string{"--ia-dir", "--"}, rc: 2, errMsg: "argument --ia-dir: expected one argument\n"},
+		{argv: []string{"--generated-json", ""}, rc: 2, errMsg: "argument --generated-json: expected one argument\n"},
+		{argv: []string{"--generated-json", "-1"}, rc: 2, errMsg: "argument --generated-json: expected one argument\n"},
+		{argv: []string{"--generated-json", "-a b"}, rc: 2, errMsg: "argument --generated-json: expected one argument\n"},
 		{argv: []string{"--generated-json", "a", "x"}, rc: 2, errMsg: "unrecognized arguments: x\n"},
-	} {
+		{argv: []string{"x", "--generated-json"}, rc: 2, errMsg: "unrecognized arguments: x\n"},
+		{argv: []string{"--ia-dir=v"}, rc: 0, values: []string{defaults[0], defaults[1], "v"}},
+		{argv: []string{"--generated-json", "/"}, rc: 0, values: []string{"/", defaults[1], defaults[2]}},
+		{argv: []string{"--generated-json=a"}, rc: 0, values: []string{"a", defaults[1], defaults[2]}},
+		{argv: []string{"--generated-json", "a", "--inventory-dir", "b", "--ia-dir", "c"}, rc: 0, values: []string{"a", "b", "c"}},
+		{argv: []string{"--ia-dir", "c", "--ia-dir", "d"}, rc: 0, values: []string{defaults[0], defaults[1], "d"}},
+		{argv: []string{"--inventory-dir", "x/", "--ia-dir", "./y"}, rc: 0, values: []string{defaults[0], "x", "y"}},
+		{argv: []string{"--generated-json", "x//y.json"}, rc: 0, values: []string{"x/y.json", defaults[1], defaults[2]}},
+	}
+	if len(rows) != ivArgvRows {
+		t.Fatalf("%d rows, pinned %d", len(rows), ivArgvRows)
+	}
+	for _, row := range rows {
 		var stdout, stderr bytes.Buffer
 		vals, rc, done := ivParseArgs(row.argv, &stdout, &stderr)
-		wantOut, wantErr := "", ""
-		if row.help {
-			wantOut = ivRecordedHelp
-		}
+		wantErr := ""
 		if row.errMsg != "" {
-			wantErr = ivRecordedUsage + "validate-inventory-review: error: " + row.errMsg
+			wantErr = ivUsageText + row.errMsg
 		}
 		var got []string
 		if !done {
 			got = vals
 		}
-		if rc != row.rc || stdout.String() != wantOut || stderr.String() != wantErr || !equalStrings(got, row.values) {
-			t.Errorf("argv %q: rc %d stdout %q stderr %q values %q; want rc %d help %v error %q values %q",
-				row.argv, rc, stdout.String(), stderr.String(), got, row.rc, row.help, row.errMsg, row.values)
+		if rc != row.rc || stdout.String() != "" || stderr.String() != wantErr || !equalStrings(got, row.values) {
+			t.Errorf("argv %q: rc %d stdout %q stderr %q values %q; want rc %d error %q values %q",
+				row.argv, rc, stdout.String(), stderr.String(), got, row.rc, row.errMsg, row.values)
 		}
 	}
 }

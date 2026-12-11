@@ -54,6 +54,8 @@ func TestCodePrerequisitesRefusesAbbreviatedOptions(t *testing.T) {
 	}
 }
 
+const stricterScopeCases = 13
+
 // The scope reader accepts a narrow grammar (an empty file, or a block sequence of plain or quoted scalars with
 // whole-line comments); PyYAML accepts more. testdata/stricter-scope holds scope files Python loads (python-rc and
 // python-stdout record its answer) that the Go verb refuses with the one load-error line and exit code 1.
@@ -63,8 +65,8 @@ func TestCodePrerequisitesIsStricterThanPython(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(root)
-	if err != nil || len(entries) < 10 {
-		t.Fatalf("no stricter-scope cases under %s: %v", root, err)
+	if err != nil || len(entries) != stricterScopeCases {
+		t.Fatalf("%d stricter-scope cases under %s (%v), pinned %d: a case was added or removed", len(entries), root, err, stricterScopeCases)
 	}
 	for _, entry := range entries {
 		dir := filepath.Join(root, entry.Name())

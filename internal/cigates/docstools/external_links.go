@@ -181,7 +181,7 @@ func elGlobHTML(siteDir string) ([]string, error) {
 }
 
 func elRel(siteDir, path string) string {
-	rel, err := filepath.Rel(apPathStr(siteDir), apPathStr(path))
+	rel, err := filepath.Rel(a1PathStr(siteDir), a1PathStr(path))
 	if err != nil {
 		return path
 	}
@@ -550,30 +550,25 @@ func externalLinksVerb(args []string, stdout, stderr io.Writer) int {
 }
 
 func externalLinksRun(args []string, stdout, stderr io.Writer, today time.Time, fetch elFetcher) int {
-	p := apParser{
-		prog:        "cigate docs check-external-links",
-		description: "Check external links in a built docs site.",
-		opts: []apOpt{
-			{flag: "--built-site", metavar: "BUILT_SITE", required: true},
-			{flag: "--allowlist", metavar: "ALLOWLIST"},
-			{flag: "--site-url", metavar: "SITE_URL"},
-		},
-	}
-	vals, rc, done := p.parse(args, stdout, stderr)
-	if done {
-		return rc
+	flags, code := dcParseFlags("check-external-links", args, []dcFlag{
+		{name: "built-site", required: true},
+		{name: "allowlist"},
+		{name: "site-url"},
+	}, stderr)
+	if flags == nil {
+		return code
 	}
 	root, err := dcRealpath(".")
 	if err != nil {
 		return dcFail(stderr, err)
 	}
-	site := apPathStr(vals["--built-site"])
+	site := a1PathStr(flags["built-site"])
 	allowlist := root + "/docs-data/external-link-allowlist.yml"
-	if v, ok := vals["--allowlist"]; ok {
-		allowlist = apPathStr(v)
+	if v := flags["allowlist"]; v != "" {
+		allowlist = a1PathStr(v)
 	}
 	siteURL := elDefaultURL
-	if v, ok := vals["--site-url"]; ok {
+	if v := flags["site-url"]; v != "" {
 		siteURL = v
 	}
 	if !puIsDir(site) {

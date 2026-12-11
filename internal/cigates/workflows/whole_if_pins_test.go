@@ -1,6 +1,24 @@
 package workflows_test
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func plantAuthPitrUpload(t *testing.T, wf yamlMap) []string {
+	t.Helper()
+	var uploads []map[string]any
+	for _, raw := range authPitrSteps(wf) {
+		if st := authPitrMap(raw); strings.HasPrefix(asString(st["uses"]), "actions/upload-artifact") {
+			uploads = append(uploads, st)
+		}
+	}
+	if len(uploads) != 1 {
+		t.Fatalf("planted defect did not land: want exactly one actions/upload-artifact step, found %d", len(uploads))
+	}
+	uploads[0]["if"] = "steps.drill.outputs.scan_complete == 'true' && always()"
+	return authPitrDrillViolations(wf)
+}
 
 // CHAOS-15249: a guard reads an if: as terms and operators, not as text. Each case rewrites one pinned if in the real
 // workflow as reordered terms or a ${{ }} wrapper; the guard for it must still report nothing.
@@ -67,18 +85,19 @@ func TestWholeIfPinsReadTermsNotText(t *testing.T) {
 			return codeqlRefreshDefects(t, plantTree(t, root, []string{codeql}, target, moved))
 		}},
 		{"auth pitr drill upload", func(t *testing.T) []string {
+			return plantAuthPitrUpload(t, readAuthPitrDrillWorkflow(t))
+		}},
+		{"auth pitr drill upload, another equivalent spelling", func(t *testing.T) []string {
 			wf := readAuthPitrDrillWorkflow(t)
-			landed := false
 			for _, raw := range authPitrSteps(wf) {
-				if st := authPitrMap(raw); st["if"] == authPitrUploadIf {
-					st["if"] = "steps.drill.outputs.scan_complete == 'true' && always()"
-					landed = true
+				if st := authPitrMap(raw); strings.HasPrefix(asString(st["uses"]), "actions/upload-artifact") {
+					st["if"] = "(steps.drill.outputs.scan_complete == 'true') && always()"
 				}
 			}
-			if !landed {
-				t.Fatalf("planted defect did not land: no step has if: %s", authPitrUploadIf)
+			if v := authPitrDrillViolations(wf); len(v) != 0 {
+				t.Fatalf("the guard refuses the respelled upload if: %v", v)
 			}
-			return authPitrDrillViolations(wf)
+			return plantAuthPitrUpload(t, wf)
 		}},
 		{"reach store restore and export", func(t *testing.T) []string {
 			restore := mutation{

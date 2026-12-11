@@ -26,8 +26,10 @@ var baseImageDockerfiles = []string{
 }
 
 var baseImageFiles = append([]string{
-	"ci/builder_images.sh", "ci/builder_images.tsv", "ci/base_images.tsv", "ci/verify_base_images.sh", mirrorWf,
+	"compose.yml", "ci/builder_images.sh", "ci/builder_images.tsv", "ci/base_images.tsv", "ci/verify_base_images.sh", mirrorWf,
 }, baseImageDockerfiles...)
+
+var composeGoImage = regexp.MustCompile(`(?m)^[[:space:]]*image:[[:space:]]*([^[:space:]]*/library/golang:[^[:space:]]*)[[:space:]]*$`)
 
 var baseImageArg = regexp.MustCompile(`(?m)^ARG (GO_BUILD_IMAGE|TOOLS_RUNTIME_IMAGE)="([^"]+)"$`)
 
@@ -95,6 +97,13 @@ func baseImagesViolations(t *testing.T, root string) []string {
 		out = append(out, fmt.Sprintf("the Dockerfile walk found GO_BUILD_IMAGE x%d and TOOLS_RUNTIME_IMAGE x%d, want x5 and x1: the walk found nothing to hold", seen["GO_BUILD_IMAGE"], seen["TOOLS_RUNTIME_IMAGE"]))
 	}
 
+	composeRefs := composeGoImage.FindAllStringSubmatch(readFile(t, filepath.Join(root, "compose.yml")), -1)
+	if len(composeRefs) != 1 {
+		out = append(out, fmt.Sprintf("compose.yml: found %d image refs naming library/golang:, want exactly 1 (the GO_BUILD_IMAGE builder): the walk found nothing to hold", len(composeRefs)))
+	} else if wantRef := "ghcr.io/" + baseImagesOwner + "/" + want["GO_BUILD_IMAGE"]; composeRefs[0][1] != wantRef {
+		out = append(out, fmt.Sprintf("compose.yml: builder image pins %q, but ci/base_images.tsv go-build (GO_BUILD_IMAGE) declares %q (the digest and tag must match)", composeRefs[0][1], wantRef))
+	}
+
 	doc := loadWf(t, root, "mirror-test-images.yml")
 	resolve := `ci/builder_images.sh "${OWNER}" ci/base_images.tsv`
 	for _, job := range []string{"precheck", "mirror"} {
@@ -155,6 +164,8 @@ func TestBaseImagesPlantedDefects(t *testing.T) {
 		{"a tsv ref has no digest at all", []mutation{{"ci/base_images.tsv", "library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d", "library/golang:1.27.5-alpine"}}, []string{"ci/builder_images.sh ci/base_images.tsv failed"}},
 		{"a third image is added to the tsv", []mutation{{"ci/base_images.tsv", "tools-runtime\t", "extra\tlibrary/alpine:3@sha256:" + strings.Repeat("a", 64) + "\ntools-runtime\t"}}, []string{"must name exactly go-build and tools-runtime"}},
 		{"a Dockerfile digest drifts from the tsv", []mutation{{"docker/smtpsink.Dockerfile", "@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d", "@sha256:" + strings.Repeat("b", 64)}}, []string{"docker/smtpsink.Dockerfile", "GO_BUILD_IMAGE", "digest and tag must match"}},
+		{"the compose builder digest drifts alone", []mutation{{"compose.yml", "library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d", "library/golang:1.27.5-alpine@sha256:" + strings.Repeat("b", 64)}}, []string{"compose.yml", "GO_BUILD_IMAGE", "ci/base_images.tsv"}},
+		{"the compose builder ref drops the library golang name", []mutation{{"compose.yml", "image: ghcr.io/full-chaos/library/golang:", "image: ghcr.io/full-chaos/library/golangx:"}}, []string{"compose.yml", "found 0 image refs"}},
 		{"the runtime pin drifts", []mutation{{"docker/go-api-tools.Dockerfile", "@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171", "@sha256:" + strings.Repeat("c", 64)}}, []string{"TOOLS_RUNTIME_IMAGE"}},
 		{"a Dockerfile pin names another registry", []mutation{{"docker/providerstub.Dockerfile", "ARG GO_BUILD_IMAGE=\"ghcr.io/full-chaos/", "ARG GO_BUILD_IMAGE=\"mirror.gcr.io/"}}, []string{"names a registry other than"}},
 		{"the precheck resolve step stops reading the tsv", []mutation{{mirrorWf, `bash ci/builder_images.sh "${OWNER}" ci/base_images.tsv`, `bash ci/builder_images.sh "${OWNER}"`}}, []string{"job precheck", "does not read ci/base_images.tsv"}},

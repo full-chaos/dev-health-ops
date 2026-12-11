@@ -9,7 +9,8 @@ import (
 
 // TestPlanConfig holds the settings of check_test_shard_plan in ci/check_go.sh: the shard, the test tables, the import path of
 // the serial package (SERIAL_HEAVY_TEST_PACKAGE) and whether the go-quality selection filtered the lists
-// (QUALITY_FILTER_ACTIVE=1). Tapart is given to the root module (".") only.
+// (QUALITY_FILTER_ACTIVE=1). Tapart and Defw (TEST_DEFW, the weight of a package with no row; "" is 1) are given to the root
+// module (".") only: a nested module's package with no row weighs 1.
 type TestPlanConfig struct {
 	Shard    string
 	Count    string
@@ -19,6 +20,7 @@ type TestPlanConfig struct {
 	Tests    Table
 	Tapart   Table
 	Serial   string
+	Defw     string
 	Filtered bool
 }
 
@@ -97,6 +99,9 @@ func TestPlan(c TestPlanConfig, in string) Result {
 		}
 		if m.dir == "." {
 			pc.Tapart = c.Tapart
+			if c.Defw != "" {
+				pc.Defw = c.Defw
+			}
 		}
 		r := Plan(pc, m.pkgs.String())
 		errs.WriteString(r.Stderr)
@@ -159,13 +164,15 @@ func TestSplitRows(plan, module string, fresh []string, freshLabel string) Resul
 	return Result{Stdout: out.String()}
 }
 
-// TestSlowConfig holds the settings of ci/go_test_unweighted_slow.awk.
+// TestSlowConfig holds the settings of the unweighted guard of the test legs (the awk variables of the former
+// ci/go_test_unweighted_slow.awk, which CHAOS-15234 PR2 deleted).
 type TestSlowConfig struct {
 	Weights    Table
 	Thresh     string
 	Failthresh string
 	Label      string
 	Partial    string
+	Warnonly   string
 }
 
 const testSlowPrefix = "go_test_unweighted_slow: "
@@ -202,11 +209,13 @@ func seconds(field string) (float64, bool) {
 	return Num(num), true
 }
 
-// TestUnweightedSlow is one run of ci/go_test_unweighted_slow.awk over plan (TestPlan's output) and log (the test leg's plain
-// go test output): a package of the plan that ran c.Failthresh seconds or more with no row in c.Weights fails (exit 1) and
-// prints the row to add, one from c.Thresh up to there warns; a package of a nested module is named with no row. A log that
-// cannot prove coverage of the plan fails closed (exit 2) unless c.Partial. Known difference: the script lists the packages
-// a truncated log misses in awk's for-in order, which the awks do not fix; this lists them sorted.
+// TestUnweightedSlow is the unweighted guard of the test legs (the port of the former ci/go_test_unweighted_slow.awk) over plan
+// (TestPlan's output) and log (the test leg's plain go test output): a package of the plan that ran c.Failthresh seconds or
+// more with no row in c.Weights fails (exit 1) and prints the row to add, one from c.Thresh up to there warns; a package of a
+// nested module is named with no row. With c.Warnonly (CHAOS-15209: the shard-weights artifact was read) a root-module package
+// at or above the fail threshold only warns ("unmeasured:", once per package, exit stays 0); a nested-module one still fails. A
+// log that cannot prove coverage of the plan fails closed (exit 2) unless c.Partial. The packages a truncated log misses are
+// listed sorted (the awk listed them in its for-in order).
 func TestUnweightedSlow(c TestSlowConfig, plan, log string) Result {
 	if c.Weights.Path == "" {
 		return Result{Stderr: testSlowPrefix + "weights file not given\n", Code: 2}
@@ -278,6 +287,14 @@ func TestUnweightedSlow(c TestSlowConfig, plan, log string) Result {
 			} else {
 				errs.WriteString("unweighted-slow-warning: " + f2 + " took " + took + "s (>= " + thresh + " s, < " + fail + " s) in this test leg and has no row in " + label + "; suggested row (measured seconds): " + k + "\t" + row + "\n")
 			}
+			continue
+		}
+		if Num(c.Warnonly) != 0 && modof[f2] == "." {
+			if warned[f2] {
+				continue
+			}
+			warned[f2] = true
+			errs.WriteString("unmeasured: " + f2 + " took " + took + "s (>= " + fail + " s) in this test leg and has no row in " + label + "; the next main push measures it\n")
 			continue
 		}
 		named[f2] = true

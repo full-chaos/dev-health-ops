@@ -15,6 +15,7 @@ func runTestPlan(fs *flag.FlagSet, args []string, stdin io.Reader, stdout, stder
 	fs.StringVar(&c.Shard, "shard", "", "the shard, 1-based")
 	fs.StringVar(&c.Count, "count", "", "the number of shards")
 	fs.StringVar(&c.Serial, "serial", "", "the import path of the package that runs alone, after the rest")
+	fs.StringVar(&c.Defw, "defw", "", "the weight of a root-module package with no row (TEST_DEFW; default 1)")
 	filtered := fs.String("filtered", "0", "1 when the go-quality selection filtered the package lists (QUALITY_FILTER_ACTIVE)")
 	tables := map[string]*string{}
 	for _, name := range []string{"weights", "pin", "splits", "tests", "tapart"} {
@@ -76,6 +77,7 @@ func runTestUnweightedSlow(fs *flag.FlagSet, args []string, stdout, stderr io.Wr
 	fs.StringVar(&c.Failthresh, "failthresh", "", "the fail threshold in whole seconds (default 45)")
 	fs.StringVar(&c.Label, "label", "", "the name of the weights in messages (default the weights path)")
 	fs.StringVar(&c.Partial, "partial", "", "1 when the leg's go test run failed and its log is cut short")
+	fs.StringVar(&c.Warnonly, "warnonly", "", "1 when the shard-weights artifact was read: a root-module package at the fail threshold warns (unmeasured)")
 	weights := fs.String("weights", "", "the weights file")
 	if err := fs.Parse(args); err != nil {
 		return 2

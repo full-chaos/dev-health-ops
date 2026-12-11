@@ -84,9 +84,10 @@ func TestChartPatternCheckCatchesADrift(t *testing.T) {
 			t.Fatalf("%s: the literal is in the text %d times, want 1", site.marker, n)
 		}
 		for name, planted := range map[string]string{
-			"drift":       strings.Replace(text, quoted, strconv.Quote(strings.Replace(literal, "{0,251}", "{0,250}", 1)), 1),
-			"no marker":   strings.Replace(text, site.marker, "", 1),
-			"two markers": text + "\n" + site.marker + "\n",
+			"drift":             strings.Replace(text, quoted, strconv.Quote(strings.Replace(literal, "{0,251}", "{0,250}", 1)), 1),
+			"no marker":         strings.Replace(text, site.marker, "", 1),
+			"two markers":       text + "\n" + site.marker + "\n",
+			"second regexMatch": strings.Replace(text, quoted, quoted+" $x) (regexMatch \"^http://\"", 1),
 		} {
 			if planted == text {
 				t.Fatalf("%s/%s: the plant changed nothing", site.marker, name)

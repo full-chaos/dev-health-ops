@@ -4,10 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/full-chaos/dev-health-ops/internal/apiservice"
 )
 
 // CHAOS-13107: the sessions-only posture (AUTH_PROXY_SESSIONS=true with AUTH_PROXY_LOCAL_LOGIN not true) picks the
@@ -122,13 +125,47 @@ func mergedServiceEnv(base envComposeFile, over *envComposeFile) map[string]map[
 	return out
 }
 
+// proxyFlagOn reads an AUTH_PROXY_* flag as internal/apiservice proxySwitch does: unset, a pass-through or blank is off,
+// strconv.ParseBool decides otherwise, and a value it cannot parse is on.
+func proxyFlagOn(svc map[string]*string, key string) bool {
+	v := svc[key]
+	if v == nil || strings.TrimSpace(*v) == "" {
+		return false
+	}
+	on, err := strconv.ParseBool(strings.TrimSpace(*v))
+	return err != nil || on
+}
+
+func TestProxyFlagOnReadsLikeTheAPIServiceSwitch(t *testing.T) {
+	for _, value := range []string{"", " ", "true", "false", "TRUE", "t", "1", "0", "on", "off", "yes", "garbage"} {
+		sessions := map[string]string{apiservice.EnvAuthProxyURL: "http://auth-service:8095", "AUTH_PROXY_SESSIONS": value}
+		both := map[string]string{apiservice.EnvAuthProxyURL: "http://auth-service:8095", "AUTH_PROXY_SESSIONS": "true", "AUTH_PROXY_LOCAL_LOGIN": value}
+		lookup := func(m map[string]string) func(string) (string, bool) {
+			return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
+		}
+		for _, c := range []struct {
+			key  string
+			env  map[string]string
+			aggr apiservice.AuthAggregate
+		}{{"AUTH_PROXY_SESSIONS", sessions, apiservice.AuthSessions}, {"AUTH_PROXY_LOCAL_LOGIN", both, apiservice.AuthLocalLogin}} {
+			cfg, err := apiservice.ParseAuthProxyConfig(lookup(c.env))
+			if err != nil {
+				t.Fatalf("%s=%q: %v", c.key, value, err)
+			}
+			v := value
+			if got, want := proxyFlagOn(map[string]*string{c.key: &v}, c.key), cfg.Enabled(c.aggr); got != want {
+				t.Errorf("%s=%q: proxyFlagOn = %v, apiservice reads %v", c.key, value, got, want)
+			}
+		}
+	}
+}
+
 // sessionsOnlyRefusals lists each service of env that turns sessions on without local login, and each mirror that
 // forwards. used collects the mirrors that carried sessions on.
 func sessionsOnlyRefusals(where string, env map[string]map[string]*string, used map[string]bool) []string {
 	var out []string
-	is := func(svc map[string]*string, key, want string) bool { v := svc[key]; return v != nil && *v == want }
 	for name, svc := range env {
-		if !is(svc, "AUTH_PROXY_SESSIONS", "true") {
+		if !proxyFlagOn(svc, "AUTH_PROXY_SESSIONS") {
 			continue
 		}
 		if _, mirror := sessionsFlagMirrors[name]; mirror {
@@ -138,7 +175,7 @@ func sessionsOnlyRefusals(where string, env map[string]map[string]*string, used 
 			}
 			continue
 		}
-		if !is(svc, "AUTH_PROXY_LOCAL_LOGIN", "true") {
+		if !proxyFlagOn(svc, "AUTH_PROXY_LOCAL_LOGIN") {
 			local := "unset"
 			if v := svc["AUTH_PROXY_LOCAL_LOGIN"]; v != nil {
 				local = "\"" + *v + "\""

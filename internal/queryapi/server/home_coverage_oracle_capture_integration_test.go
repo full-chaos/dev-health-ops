@@ -8,18 +8,17 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/jsonraw"
 )
 
-// chaos8509SameJSON compares two JSON texts token by token (venueoracle.EqualJSONTokens): a pin written from
+// chaos8509SameJSON compares two JSON texts token by token (jsonraw.EqualJSONTokens): a pin written from
 // a Python capture (0.0) and a served leaf (0) are equal by value; strings, keys and key order are exact.
 func chaos8509SameJSON(left, right string) bool {
-	same, _ := venueoracle.EqualJSONTokens([]byte(left), []byte(right))
+	same, _ := jsonraw.EqualJSONTokens([]byte(left), []byte(right))
 	return same
 }
 
@@ -88,7 +87,7 @@ func captureCHAOS8509HomePair(t *testing.T, key chaos8169HomeNoDataLedgerKey, py
 
 	python := chaos8169HomeObject(t, pythonBody)
 	goResponse := chaos8169HomeObject(t, goBody)
-	differences := chaos8169HomeDifferenceLeaves(python, true, goResponse, true, "")
+	differences := chaos8169HomeDifferenceLeaves(t, pythonBody, goBody)
 	ledger := chaos8169HomeLedgerFor(t, key)
 	expected := make(map[string]chaos8509HomeCaptureEntry, len(policy.Entries))
 	for _, entry := range policy.Entries {
@@ -98,11 +97,11 @@ func captureCHAOS8509HomePair(t *testing.T, key chaos8169HomeNoDataLedgerKey, py
 	wantLeaves := chaos8509HomeCaptureDifferenceLeaves(policy, ledger)
 	legacyLeaves := 0
 	for _, entry := range ledger.Entries {
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); !chaos8509SameJSON(got, entry.Python) {
+		if got := chaos8169HomeRaw(t, pythonBody, entry.Path); !chaos8509SameJSON(got, entry.Python) {
 			t.Errorf("CHAOS-8509 capture existing Python ledger %s = %s, want %s", entry.Path, got, entry.Python)
 			return
 		}
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); !chaos8509SameJSON(got, entry.Go) {
+		if got := chaos8169HomeRaw(t, goBody, entry.Path); !chaos8509SameJSON(got, entry.Go) {
 			t.Errorf("CHAOS-8509 capture existing Go ledger %s = %s, want %s", entry.Path, got, entry.Go)
 			return
 		}
@@ -118,7 +117,7 @@ func captureCHAOS8509HomePair(t *testing.T, key chaos8169HomeNoDataLedgerKey, py
 		return
 	}
 	for _, root := range ledger.StrictRoots {
-		if !chaos8509ExistingStrictRoot(t, python, goResponse, root) {
+		if !chaos8509ExistingStrictRoot(t, python, goResponse, pythonBody, goBody, root) {
 			return
 		}
 	}
@@ -152,17 +151,17 @@ func captureCHAOS8509HomePair(t *testing.T, key chaos8169HomeNoDataLedgerKey, py
 			t.Errorf("CHAOS-8509 capture %s/%s difference at %s = %d, want 1", key.Oracle, key.Case, entry.Path, seen[entry.Path])
 			return
 		}
-		pythonValue, pythonOK := chaos8509HomeCaptureValue(python, entry.Path)
-		goValue, goOK := chaos8509HomeCaptureValue(goResponse, entry.Path)
+		pythonRaw, pythonOK := chaos8509HomeCaptureRaw(pythonBody, entry.Path)
+		goRaw, goOK := chaos8509HomeCaptureRaw(goBody, entry.Path)
 		if !pythonOK || !goOK {
 			t.Errorf("CHAOS-8509 capture %s/%s path %s is absent", key.Oracle, key.Case, entry.Path)
 			return
 		}
-		if got := chaos8169JSONText(t, pythonValue); !chaos8509SameJSON(got, entry.Python) {
+		if got := pythonRaw; !chaos8509SameJSON(got, entry.Python) {
 			t.Errorf("CHAOS-8509 capture Python %s = %s, want %s", entry.Path, got, entry.Python)
 			return
 		}
-		if got := chaos8169JSONText(t, goValue); !chaos8509SameJSON(got, entry.Go) {
+		if got := goRaw; !chaos8509SameJSON(got, entry.Go) {
 			t.Errorf("CHAOS-8509 capture Go %s = %s, want %s", entry.Path, got, entry.Go)
 			return
 		}
@@ -202,11 +201,10 @@ func captureCHAOS8509HomePair(t *testing.T, key chaos8169HomeNoDataLedgerKey, py
 	t.Logf("CHAOS-8509 wrote fixture Home capture oracle=%s case=%s python_sha256=%s go_sha256=%s", key.Oracle, key.Case, payload.PythonSHA256, payload.GoSHA256)
 }
 
-func chaos8509ExistingStrictRoot(t *testing.T, python, goResponse *pyjson.Object, root chaos8169HomeNoDataStrictRoot) bool {
+func chaos8509ExistingStrictRoot(t *testing.T, python, goResponse *pyjson.Object, pythonBody, goBody string, root chaos8169HomeNoDataStrictRoot) bool {
 	t.Helper()
 	pythonValue := chaos8169HomeValue(t, python, root.Path)
-	goValue := chaos8169HomeValue(t, goResponse, root.Path)
-	if got, want := chaos8169JSONText(t, goValue), chaos8169JSONText(t, pythonValue); !chaos8509SameJSON(got, want) {
+	if got, want := chaos8169HomeRaw(t, goBody, root.Path), chaos8169HomeRaw(t, pythonBody, root.Path); !chaos8509SameJSON(got, want) {
 		t.Errorf("CHAOS-8509 capture existing strict root %s changed: Go %s, Python %s", root.Path, got, want)
 		return false
 	}
@@ -236,27 +234,10 @@ func chaos8509HomeCaptureRoot(path string) string {
 	return "/" + strings.Split(trimmed, "/")[0]
 }
 
-func chaos8509HomeCaptureValue(object *pyjson.Object, path string) (pyjson.Value, bool) {
-	var value pyjson.Value = object
-	for _, component := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
-		switch typed := value.(type) {
-		case *pyjson.Object:
-			item, ok := typed.Get(component)
-			if !ok {
-				return nil, false
-			}
-			value = item
-		case []pyjson.Value:
-			index, err := strconv.Atoi(component)
-			if err != nil || index < 0 || index >= len(typed) {
-				return nil, false
-			}
-			value = typed[index]
-		default:
-			return nil, false
-		}
-	}
-	return value, true
+// chaos8509HomeCaptureRaw is the exact bytes of the value at a capture path (/a/b/0).
+func chaos8509HomeCaptureRaw(body, path string) (string, bool) {
+	raw, ok := jsonraw.RawSubtree([]byte(body), strings.Split(strings.TrimPrefix(path, "/"), "/"))
+	return string(raw), ok
 }
 
 func chaos8509HomeCaptureDigest(body string) string {

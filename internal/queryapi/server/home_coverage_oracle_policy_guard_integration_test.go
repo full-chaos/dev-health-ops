@@ -118,11 +118,11 @@ func assertCHAOS8509HomeCapturePolicy(t *testing.T, key chaos8169HomeNoDataLedge
 	legacyLeaves := 0
 	legacyEntries := make(map[string]chaos8169HomeNoDataLedgerEntry, len(ledger.Entries))
 	for _, entry := range ledger.Entries {
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, python, entry.Path)); !chaos8509SameJSON(got, entry.Python) {
+		if got := chaos8169HomeRaw(t, pythonBody, entry.Path); !chaos8509SameJSON(got, entry.Python) {
 			t.Errorf("CHAOS-8509 legacy Python %s = %s, want %s", entry.Path, got, entry.Python)
 			return false
 		}
-		if got := chaos8169JSONText(t, chaos8169HomeValue(t, goResponse, entry.Path)); !chaos8509SameJSON(got, entry.Go) {
+		if got := chaos8169HomeRaw(t, goBody, entry.Path); !chaos8509SameJSON(got, entry.Go) {
 			t.Errorf("CHAOS-8509 legacy Go %s = %s, want %s", entry.Path, got, entry.Go)
 			return false
 		}
@@ -134,7 +134,7 @@ func assertCHAOS8509HomeCapturePolicy(t *testing.T, key chaos8169HomeNoDataLedge
 		return false
 	}
 	for _, root := range ledger.StrictRoots {
-		if !chaos8509ExistingStrictRoot(t, python, goResponse, root) {
+		if !chaos8509ExistingStrictRoot(t, python, goResponse, pythonBody, goBody, root) {
 			return false
 		}
 	}
@@ -152,7 +152,7 @@ func assertCHAOS8509HomeCapturePolicy(t *testing.T, key chaos8169HomeNoDataLedge
 		return false
 	}
 
-	differences := chaos8169HomeDifferenceLeaves(python, true, goResponse, true, "")
+	differences := chaos8169HomeDifferenceLeaves(t, pythonBody, goBody)
 	if got, want := len(differences), policy.DifferenceLeaves; got != want {
 		t.Errorf("CHAOS-8509 difference leaves = %d, want %d", got, want)
 		return false
@@ -182,17 +182,17 @@ func assertCHAOS8509HomeCapturePolicy(t *testing.T, key chaos8169HomeNoDataLedge
 			t.Errorf("CHAOS-8509 approved difference at %s = %d, want 1", entry.Path, got)
 			return false
 		}
-		pythonValue, pythonOK := chaos8509HomeCaptureValue(python, entry.Path)
-		goValue, goOK := chaos8509HomeCaptureValue(goResponse, entry.Path)
+		pythonRaw, pythonOK := chaos8509HomeCaptureRaw(pythonBody, entry.Path)
+		goRaw, goOK := chaos8509HomeCaptureRaw(goBody, entry.Path)
 		if !pythonOK || !goOK {
 			t.Errorf("CHAOS-8509 approved path %s is missing", entry.Path)
 			return false
 		}
-		if got := chaos8169JSONText(t, pythonValue); !chaos8509SameJSON(got, entry.Python) {
+		if got := pythonRaw; !chaos8509SameJSON(got, entry.Python) {
 			t.Errorf("CHAOS-8509 capture Python %s = %s, want %s", entry.Path, got, entry.Python)
 			return false
 		}
-		if got := chaos8169JSONText(t, goValue); !chaos8509SameJSON(got, entry.Go) {
+		if got := goRaw; !chaos8509SameJSON(got, entry.Go) {
 			t.Errorf("CHAOS-8509 capture Go %s = %s, want %s", entry.Path, got, entry.Go)
 			return false
 		}

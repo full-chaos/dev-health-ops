@@ -43,3 +43,19 @@ func TestGenericPython500(t *testing.T) {
 		}
 	}
 }
+
+func TestStripKeepsEveryOtherByte(t *testing.T) {
+	body := `{"detail":[{"type":"missing","loc":["a"],"msg":"m\u0061","input":{"x":1.0},"score":2.50}],"n":1.0}`
+	want := `{"detail":[{"type":"missing","loc":["a"],"msg":"m\u0061","score":2.50}],"n":1.0}`
+	if got := Strip(body); got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}
+
+func TestStripCutsAnEchoNestedInsideACutInput(t *testing.T) {
+	body := `{"detail":[{"type":"missing","loc":["a"],"msg":"m","input":{"type":"x","loc":["b"],"input":1,"ctx":{"k":1}},"ctx":{"type":"y","loc":["c"],"input":2}}]}`
+	want := `{"detail":[{"type":"missing","loc":["a"],"msg":"m"}]}`
+	if got := Strip(body); got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}

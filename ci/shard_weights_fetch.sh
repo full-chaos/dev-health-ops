@@ -7,17 +7,19 @@
 # the artifact `shard-weights`. This copies into OUT_DIR the artifact of the nearest first-parent ancestor of SHA (SHA
 # itself first) that has one. For each ancestor, one API call lists the push runs of go-quality.yml on main with that exact
 # head_sha, of any status: the weights job uploads after the legs, also when a later job of its run is red or still
-# running. A run whose head_sha is not that ancestor is never used; a download that fails (no such artifact, or it expired)
-# moves on to the next run, then to the next older ancestor.
+# running. A run whose head_sha is not that ancestor is never used. For each candidate run, one more API call lists its
+# unexpired artifact named shard-weights: a run with none moves on to the next run, then to the next older ancestor; a run
+# with one must download it, and a failed download of a listed artifact is an error, not a miss.
 #
 # Needs GH_TOKEN and GITHUB_REPOSITORY in the environment. GH_BIN overrides the `gh` binary (tests stub it).
-# SHARD_WEIGHTS_DEPTH (default 20) is how many first-parent ancestors are looked at, SHA included: at most that many list calls.
+# SHARD_WEIGHTS_DEPTH (default 20) is how many first-parent ancestors are looked at, SHA included: at most that many run
+# list calls, plus one artifact list call per candidate run.
 #
 # stdout, on success only: one line `shard-weights <head_sha> <run_id>`, exit 0.
 # A MISS (no run of an ancestor has the artifact): one line `shard-weights: miss (<reason>)` on stderr, exit 3. The caller
 # may start a new table.
-# An ERROR (the ancestors or a run list cannot be read, no staging directory, a copy into OUT_DIR that failed and may have
-# left part of a table there): one line `shard-weights: error (<reason>)` on stderr, exit 4. The caller must not read
+# An ERROR (the ancestors, a run list or a run's artifact list cannot be read, no staging directory, a listed artifact that
+# fails to download, a copy into OUT_DIR that failed and may have left part of a table there): one line `shard-weights: error (<reason>)` on stderr, exit 4. The caller must not read
 # OUT_DIR and must not write a table that restarts the history.
 # A line break in a value of the miss or error line is written as \n or \r. A relative OUT_DIR or TMPDIR that starts with
 # "-" is read as ./-...
@@ -84,21 +86,25 @@ while IFS= read -r sha; do
   while IFS=$'\t' read -r run_id run_sha; do
     [ "${run_sha}" = "${sha}" ] || continue
     tried=$((tried + 1))
+    listed="$("${gh_bin}" api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?name=shard-weights" \
+      --jq '.artifacts[] | select(.expired == false) | .id' 2>/dev/null)" || fail "the artifact list of run ${run_id} could not be read"
+    [ -n "${listed}" ] || continue
     tmp="$(mktemp -d "${tmp_base}/shard-weights.XXXXXX" 2>/dev/null)" || fail "no staging directory under ${tmp_base}"
-    if "${gh_bin}" run download "${run_id}" -R "${GITHUB_REPOSITORY}" -n shard-weights -D "${tmp}" >/dev/null 2>&1; then
-      if ! mkdir -p "${out_dir}" 2>/dev/null || ! cp -R "${tmp}/." "${out_dir}/" 2>/dev/null; then
-        rm -rf "${tmp}" 2>/dev/null || true
-        fail "the weights of run ${run_id} could not be copied into ${out_dir}"
-      fi
+    if ! "${gh_bin}" run download "${run_id}" -R "${GITHUB_REPOSITORY}" -n shard-weights -D "${tmp}" >/dev/null 2>&1; then
       rm -rf "${tmp}" 2>/dev/null || true
-      printf 'shard-weights %s %s\n' "${sha}" "${run_id}"
-      exit 0
+      fail "the listed shard-weights artifact of run ${run_id} could not be downloaded"
+    fi
+    if ! mkdir -p "${out_dir}" 2>/dev/null || ! cp -R "${tmp}/." "${out_dir}/" 2>/dev/null; then
+      rm -rf "${tmp}" 2>/dev/null || true
+      fail "the weights of run ${run_id} could not be copied into ${out_dir}"
     fi
     rm -rf "${tmp}" 2>/dev/null || true
+    printf 'shard-weights %s %s\n' "${sha}" "${run_id}"
+    exit 0
   done <<<"${runs}"
 done <<<"${ancestors}"
 
 if [ "${tried}" -eq 0 ]; then
   miss "no run of the first-parent ancestors"
 fi
-miss "the artifact of ${tried} candidate run(s) could not be downloaded"
+miss "no shard-weights artifact on ${tried} candidate run(s)"

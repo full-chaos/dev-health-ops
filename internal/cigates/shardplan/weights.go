@@ -67,7 +67,9 @@ type weightsKind struct {
 // keeps its window and ages by one, and is dropped past WeightsMaxAge. A test row's weight is the median of its window,
 // rounded; a race row's is the largest value, rounded up; both at least 1. A leg whose outcome is not success (a red, a
 // cancelled or a timed-out leg) adds nothing, and a package it ran is not measured in this run (the parts on the passed
-// legs are not its wall time): it ages. Only the packages of the root module's list get rows. No package list, or no leg
+// legs are not its wall time): it ages. A dropped leg's rows do not show every package it ran (the events of a red test
+// leg's race-excluded split parts are lost, a race leg stops before its parts, a skipped leg has no rows), so a dropped leg
+// of a kind also leaves every package of that kind's split table unmeasured in this run. Only the packages of the root module's list get rows. No package list, or no leg
 // read, is an error (exit 2): the previous artifact stays the newest.
 func WeightsMerge(c WeightsConfig) (map[string]string, Result) {
 	if c.Mod == "" {
@@ -98,6 +100,11 @@ func WeightsMerge(c WeightsConfig) (map[string]string, Result) {
 			}
 			dropped = append(dropped, leg.Name+" "+outcome)
 			kind.spoil(c.Mod, root, leg.Rows)
+			for key := range kind.splits {
+				if root[key] {
+					kind.spoiled[key] = true
+				}
+			}
 			continue
 		}
 		read++

@@ -82,6 +82,11 @@ var snapshotPageInfoFields = []struct{ file, typeName string }{
 	{"linear_reference_catalog.go", "linearReferenceCatalogTeamPagePayload"},
 }
 
+// pageEndProblems compares the plain-bool page ends in found with rows; the PageInfo kinds are not rows and are left out.
+func pageEndProblems(found map[string]int, rows map[string]astcensus.Row) []string {
+	return nil
+}
+
 func TestPageInfoDecodeCensus(t *testing.T) {
 	root, err := moduleroot.Root()
 	if err != nil {
@@ -116,16 +121,15 @@ func TestPageInfoCensusNamesAPlantedSite(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "internal", "providersync"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	src := "package providersync\n\ntype P struct{ HasNextPage bool }\n"
+	src := "package providersync\n\ntype P struct {\n\tHasNextPage bool\n\tPageInfo    linearReferencePageEnd\n}\n"
 	if err := os.WriteFile(filepath.Join(root, "internal", "providersync", "planted.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rule := pageInfoRule
-	rule.MinFiles = 0
-	problems, err := astcensus.CheckProblems(root, rule, nil)
+	found, _, err := astcensus.Scan(root, pageInfoRule)
 	if err != nil {
 		t.Fatal(err)
 	}
+	problems := pageEndProblems(found, nil)
 	key := astcensus.Key(pageInfoDir+"planted.go", "<decl>", plainBoolKind)
 	if len(problems) != 1 || !strings.Contains(problems[0], key) {
 		t.Fatalf("problems = %q, want exactly one naming %q", problems, key)

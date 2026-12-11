@@ -246,6 +246,8 @@ func TestTestUnweightedSlowFailsFrom45SecondsAndPrintsTheRow(t *testing.T) {
 		"unweighted-slow-package: m/a took 45.4s (>= 30 s) in this test leg and has no row in ci/go_test_weights.tsv; add this row (measured seconds):\na\t45\n")
 	slowCheck(t, "exactly 45 s, FAIL line", slowConfig(), slowPlan, slowLog("FAIL\tm/c\t45s"), 1,
 		"unweighted-slow-package: m/c took 45s (>= 30 s) in this test leg and has no row in ci/go_test_weights.tsv; add this row (measured seconds):\nc\t45\n")
+	slowCheck(t, "60.4 s, FAIL line", slowConfig(), slowPlan, slowLog("FAIL\tm/c\t60.4s"), 1,
+		"unweighted-slow-package: m/c took 60.4s (>= 30 s) in this test leg and has no row in ci/go_test_weights.tsv; add this row (measured seconds):\nc\t60\n")
 }
 
 // From the warn threshold up to the fail threshold it only warns, once per package, with the suggested row.
@@ -253,12 +255,16 @@ func TestTestUnweightedSlowWarnsBetweenTheThresholds(t *testing.T) {
 	t.Parallel()
 	slowCheck(t, "31.6 s", slowConfig(), slowPlan, slowLog("ok  \tm/a\t31.6s", "ok  \tm/a\t44.9s"), 0,
 		"unweighted-slow-warning: m/a took 31.6s (>= 30 s, < 45 s) in this test leg and has no row in ci/go_test_weights.tsv; suggested row (measured seconds): a\t32\n")
+	slowCheck(t, "44.9 s", slowConfig(), slowPlan, slowLog("ok  \tm/c\t44.900s"), 0,
+		"unweighted-slow-warning: m/c took 44.9s (>= 30 s, < 45 s) in this test leg and has no row in ci/go_test_weights.tsv; suggested row (measured seconds): c\t45\n")
 }
 
-// Below the warn threshold, a weighted package, a cached package and a package outside the plan say nothing.
+// Below the warn threshold, a weighted package, a cached package, a package outside the plan and a test's own output say
+// nothing.
 func TestTestUnweightedSlowPassesBelowTheThresholdAWeightedACachedAndAForeignPackage(t *testing.T) {
 	t.Parallel()
 	slowCheck(t, "quiet", slowConfig(), slowPlan, slowLog("ok  \tm/a\t29.99s", "ok  \tother/z\t300s", "ok  \tm/heavy\t500.0s"), 0, "")
+	slowCheck(t, "a test's own output", slowConfig(), slowPlan, slowLog("--- PASS: TestX (51.00s)", "    ok  \tm/a\t51s"), 0, "")
 }
 
 // A package of a nested module cannot have a row: it is named with that reason and no row, as a failure or a warning.
@@ -286,6 +292,13 @@ func TestTestUnweightedSlowFailsClosedWhenItCannotProveCoverage(t *testing.T) {
 	slowCheck(t, "seven missing", slowConfig(), plan.String(), "ok  \tother/z\t1s\n", 2,
 		"go_test_unweighted_slow: the go test log has no summary line for 7 of 7 package(s) of the plan (truncated log?): m/p1, m/p2, m/p3, m/p4, m/p5, ...\n")
 	slowCheck(t, "empty plan", slowConfig(), "\n", slowLog(), 2, "go_test_unweighted_slow: the shard plan is empty: the guard read no package\n")
+	slowCheck(t, "zero-byte log", slowConfig(), slowPlan, "", 2,
+		"go_test_unweighted_slow: the go test log holds no package summary line: the guard saw nothing\n")
+	slowCheck(t, "build failed", slowConfig(), slowPlan, "ok  \tm/heavy\t9s\nok  \tm/c\t1s\n?   \tm/s\t[no test files]\nok  \tn/x\t1s\nFAIL\tm/a [build failed]\n", 2,
+		"go_test_unweighted_slow: the go test log has no summary line for 1 of 5 package(s) of the plan (truncated log?): m/a\n")
+	slowCheck(t, "truncated, warn tier", slowConfig(), slowPlan, "ok  \tm/a\t40s\n", 2,
+		"unweighted-slow-warning: m/a took 40s (>= 30 s, < 45 s) in this test leg and has no row in ci/go_test_weights.tsv; suggested row (measured seconds): a\t40\n"+
+			"go_test_unweighted_slow: the go test log has no summary line for 4 of 5 package(s) of the plan (truncated log?): m/c, m/heavy, m/s, n/x\n")
 }
 
 // A leg whose go test run failed (partial) keeps the slow-package diagnostic and skips the coverage proof.
@@ -296,19 +309,23 @@ func TestTestUnweightedSlowPartialSkipsTheCoverageProof(t *testing.T) {
 	slowCheck(t, "partial, slow", c, slowPlan, "FAIL\tm/c\t46.5s\n", 1,
 		"unweighted-slow-package: m/c took 46.5s (>= 30 s) in this test leg and has no row in ci/go_test_weights.tsv; add this row (measured seconds):\nc\t47\n")
 	slowCheck(t, "partial, no summary", c, slowPlan, "panic: boom\n", 0, "")
+	slowCheck(t, "partial, warn tier", c, slowPlan, "FAIL\tm/a\t31.2s\n", 0,
+		"unweighted-slow-warning: m/a took 31.2s (>= 30 s, < 45 s) in this test leg and has no row in ci/go_test_weights.tsv; suggested row (measured seconds): a\t31\n")
 	slowCheck(t, "partial, empty plan", c, "", "panic: boom\n", 2, "go_test_unweighted_slow: the shard plan is empty: the guard read no package\n")
 }
 
 // The fail threshold must be a whole number of seconds at or above the warn threshold; the defaults are 30 and 45.
 func TestTestUnweightedSlowValidatesTheFailThreshold(t *testing.T) {
 	t.Parallel()
-	for _, fail := range []string{"29", "4x", "45.5", "-50"} {
+	for _, fail := range []string{"29", "0", "4x", "45.5", "-50", "4 5"} {
 		c := slowConfig()
 		c.Failthresh = fail
 		slowCheck(t, "fail threshold "+fail, c, slowPlan, slowLog(), 2,
 			"go_test_unweighted_slow: the fail threshold '"+fail+"' must be a whole number of seconds >= the warn threshold 30\n")
 	}
 	c := slowConfig()
+	c.Failthresh = "30"
+	slowCheck(t, "fail threshold equal to the warn threshold", c, slowPlan, slowLog(), 0, "")
 	c.Thresh, c.Failthresh = "", ""
 	slowCheck(t, "defaults", c, slowPlan, slowLog("ok  \tm/a\t30s", "ok  \tm/c\t45s"), 1,
 		"unweighted-slow-warning: m/a took 30s (>= 30 s, < 45 s) in this test leg and has no row in ci/go_test_weights.tsv; suggested row (measured seconds): a\t30\n"+
@@ -348,4 +365,66 @@ func TestTestUnweightedSlowFailsAPackageWithAWarnLineAndALaterFailLine(t *testin
 	slowCheck(t, "warn then fail", slowConfig(), slowPlan, slowLog("ok  \tm/a\t31s", "FAIL\tm/a\t47.5s", "FAIL\tm/a\t60s"), 1,
 		"unweighted-slow-warning: m/a took 31s (>= 30 s, < 45 s) in this test leg and has no row in ci/go_test_weights.tsv; suggested row (measured seconds): a\t31\n"+
 			"unweighted-slow-package: m/a took 47.5s (>= 30 s) in this test leg and has no row in ci/go_test_weights.tsv; add this row (measured seconds):\na\t48\n")
+	slowCheck(t, "fail then warn", slowConfig(), slowPlan, slowLog("ok  \tm/a\t50.000s", "ok  \tm/a\t31.000s"), 1,
+		"unweighted-slow-package: m/a took 50s (>= 30 s) in this test leg and has no row in ci/go_test_weights.tsv; add this row (measured seconds):\na\t50\n")
+}
+
+// CHAOS-15209: TEST_DEFW (20 once the shard-weights artifact was read) weighs a root-module package with no row; a nested module's
+// package with no row keeps 1, and an empty Defw is 1.
+func TestTestPlanGivesTheDefaultWeightToTheRootModuleOnly(t *testing.T) {
+	t.Parallel()
+	w := tbl("w", "a\t30\n")
+	pkgs := func(m string) []string { return []string{m + "/a", m + "/b", m + "/c", m + "/d"} }
+	in := frame(".", mod, pkgs(mod)...) + frame("nested", nestedMod, pkgs(nestedMod)...)
+	differs := false
+	for count := 2; count <= 3; count++ {
+		for shard := 1; shard <= count; shard++ {
+			c := shardplan.TestPlanConfig{Shard: strconv.Itoa(shard), Count: strconv.Itoa(count), Weights: w, Defw: "20"}
+			base := shardplan.Config{Shard: c.Shard, Count: c.Count, Chain: "1", Defw: "1", Weights: w}
+			heavy := base
+			heavy.Defw = "20"
+			root := planRows(t, ".", mod, heavy, pkgs(mod)...)
+			nested := planRows(t, "nested", nestedMod, base, pkgs(nestedMod)...)
+			if r := shardplan.TestPlan(c, in); r.Code != 0 || r.Stdout != root+nested {
+				t.Errorf("shard %d/%d: exit %d, stdout:\n%s\nwant:\n%s", shard, count, r.Code, r.Stdout, root+nested)
+			}
+			light := planRows(t, ".", mod, base, pkgs(mod)...) + nested
+			c.Defw = ""
+			if r := shardplan.TestPlan(c, in); r.Code != 0 || r.Stdout != light {
+				t.Errorf("shard %d/%d, no Defw: exit %d, stdout:\n%s\nwant the plan of weight 1:\n%s", shard, count, r.Code, r.Stdout, light)
+			}
+			if root+nested != light {
+				differs = true
+			}
+		}
+	}
+	if !differs {
+		t.Fatal("the default weight changes no shard of the fixture: the cell cannot see which module reads it")
+	}
+}
+
+// CHAOS-15209: once the shard-weights artifact was read (Warnonly), a root-module package at or above the fail threshold with no
+// row warns once ("unmeasured:") and the guard passes; a nested-module package still fails, and a package that already warned in
+// the warn tier says nothing more. Warnonly "0" or "" keeps the failure.
+func TestTestUnweightedSlowWarnsOnlyForAnUnmeasuredRootPackageWhenTheArtifactIsRead(t *testing.T) {
+	t.Parallel()
+	label := weightsTSV + " (the shard-weights artifact over it)"
+	c := slowConfig()
+	c.Warnonly, c.Label = "1", label
+	slowCheck(t, "root", c, slowPlan, slowLog("ok  \tm/a\t46.6s", "FAIL\tm/a\t50s"), 0,
+		"unmeasured: m/a took 46.6s (>= 45 s) in this test leg and has no row in "+label+"; the next main push measures it\n")
+	slowCheck(t, "root and nested", c, slowPlan, slowLog("ok  \tm/c\t45s", "ok  \tn/x\t50.0s"), 1,
+		"unmeasured: m/c took 45s (>= 45 s) in this test leg and has no row in "+label+"; the next main push measures it\n"+
+			"nested-module-slow-package: n/x took 50s (>= 30 s) in module nested and has no row in "+label+"; no row can be added: the weights are keyed by root-module package only; move the test to the root module or extend the weights table to nested modules\n")
+	slowCheck(t, "warned first", c, slowPlan, slowLog("ok  \tm/c\t31s", "ok  \tm/c\t47s"), 0,
+		"unweighted-slow-warning: m/c took 31s (>= 30 s, < 45 s) in this test leg and has no row in "+label+"; suggested row (measured seconds): c\t31\n")
+	c.Partial = "1"
+	slowCheck(t, "partial", c, slowPlan, "FAIL\tm/a\t46.5s\n", 0,
+		"unmeasured: m/a took 46.5s (>= 45 s) in this test leg and has no row in "+label+"; the next main push measures it\n")
+	for _, off := range []string{"0", ""} {
+		c := slowConfig()
+		c.Warnonly = off
+		slowCheck(t, "warnonly "+strconv.Quote(off), c, slowPlan, slowLog("ok  \tm/a\t46.6s"), 1,
+			"unweighted-slow-package: m/a took 46.6s (>= 30 s) in this test leg and has no row in ci/go_test_weights.tsv; add this row (measured seconds):\na\t47\n")
+	}
 }

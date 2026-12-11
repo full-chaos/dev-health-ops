@@ -1321,8 +1321,9 @@ GO_TEST_SHARD_WALL_WARN_SECONDS="${GO_TEST_SHARD_WALL_WARN_SECONDS:-600}"
 GO_TEST_SHARD_WALL_FAIL_SECONDS="${GO_TEST_SHARD_WALL_FAIL_SECONDS:-900}"
 
 # shardplan_bin prints the path of internal/cigates/shardplan/cmd/shardplan (the shard planners: plan, cut, providersync, missing-rows,
-# unweighted-slow) built from this tree, building it once per source and Go version, as gotestfuncs_bin builds its tool. The program
-# imports the standard library and internal/cigates/shardplan only (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
+# unweighted-slow, test-plan, test-split-rows, test-unweighted-slow) built from this tree, building it once per source and Go version, as
+# gotestfuncs_bin builds its tool. The program imports the standard library and internal/cigates/shardplan only
+# (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
 SHARDPLAN_BIN=""
 shardplan_bin() {
   local source="internal/cigates/shardplan/cmd/shardplan" key target tmp
@@ -1359,8 +1360,10 @@ check_test_shard_args() {
 # check_test_shard_plan SHARD COUNT: one "module<TAB>package<TAB>key" line per package of the shard, key = import path relative
 # to the module root (the weights key); a part of a split package (ci/go_test_splits.tsv, CHAOS-13520) is one
 # "module<TAB>package<TAB>key<TAB>part<TAB>parts" line. A shard that selects no package fails: it would read green while running nothing.
+# CHAOS-15234: the lines, the plan of each module and the zero check are shardplan test-plan; bash lists the modules (go list and the
+# go-quality filter), one "#module<TAB>dir<TAB>module path" line before the packages of each.
 check_test_shard_plan() {
-  local shard="${1:-}" count="${2:-}" module_dir modpath pkg key spart sparts listing selected=0 planner
+  local shard="${1:-}" count="${2:-}" module_dir modpath listing frame="" planner
   check_test_shard_args "${shard}" "${count}"
   shardplan_bin >/dev/null
   planner="${SHARDPLAN_BIN}"
@@ -1368,25 +1371,13 @@ check_test_shard_plan() {
   for module_dir in "${MODULE_DIRS[@]}"; do
     modpath="$(test_leg_listed "go-list-m|${module_dir}" module_go "${module_dir}" list -m)" || die "go list -m failed in ${module_dir}"
     listing="$(test_leg_listed "go-list-all|${module_dir}" module_go "${module_dir}" list -mod=readonly -f '{{.ImportPath}}' ./... \
-      | quality_filter "${module_dir}" "${modpath}" \
-      | "${planner}" plan -mod "${modpath}" -shard "${shard}" -count "${count}" -weights "${GO_TEST_WEIGHTS}" -pin "${GO_TEST_PINS}" \
-          -splits "${GO_TEST_SPLITS}" -tests "${GO_TEST_SPLIT_WEIGHTS}" -tapart "$(if [ "${module_dir}" = "." ]; then printf '%s' "${GO_TEST_APART}"; fi)" \
-          -serial "${SERIAL_HEAVY_TEST_PACKAGE#"${modpath}/"}" -chain 1 -defw "$(if [ "${module_dir}" = "." ]; then printf '%s' "${TEST_DEFW:-1}"; else printf '1'; fi)")" \
+      | quality_filter "${module_dir}" "${modpath}")" \
       || die "test shard ${shard}/${count}: the package list or its split (shardplan plan) failed in ${module_dir}"
-    while IFS=$'\t' read -r pkg spart sparts; do
-      [ -n "${pkg}" ] || continue
-      key="${pkg#"${modpath}/"}"
-      [ "${pkg}" != "${modpath}" ] || key="."
-      if [ -n "${spart}" ]; then
-        printf '%s\t%s\t%s\t%s\t%s\n' "${module_dir}" "${pkg}" "${key}" "${spart}" "${sparts}"
-      else
-        printf '%s\t%s\t%s\n' "${module_dir}" "${pkg}" "${key}"
-      fi
-      selected=$((selected + 1))
-    done <<<"${listing}"
+    frame+="#module"$'\t'"${module_dir}"$'\t'"${modpath}"$'\n'"${listing}"$'\n'
   done
-  [ "${selected}" -gt 0 ] || [ "${QUALITY_FILTER_ACTIVE}" -eq 1 ] \
-    || die "test shard ${shard}/${count} selected zero packages -- the matrix is wider than the package list, so this leg would read green while running nothing"
+  printf '%s' "${frame}" | "${planner}" test-plan -shard "${shard}" -count "${count}" -weights "${GO_TEST_WEIGHTS}" -pin "${GO_TEST_PINS}" \
+    -splits "${GO_TEST_SPLITS}" -tests "${GO_TEST_SPLIT_WEIGHTS}" -tapart "${GO_TEST_APART}" -serial "${SERIAL_HEAVY_TEST_PACKAGE}" \
+    -defw "${TEST_DEFW:-1}" -filtered "${QUALITY_FILTER_ACTIVE}" || exit 2
 }
 
 # check_test_shard_wall_guard SHARD COUNT WALL_SECONDS LOGFILE: logs the shard's wall time, warns above
@@ -1422,16 +1413,20 @@ check_test_shard_wall_guard() {
 # the row to add; from 30 s (DEV_HEALTH_GO_TEST_UNWEIGHTED_SLOW_SECONDS) up to the fail threshold it only warns (::warning:: plus a
 # step-summary row, exit 0). A fail threshold below the warn threshold or not a whole number exits 2. A package with no row weighs
 # 1, so an unweighted heavy package unbalances the shards without anyone seeing it; this makes it red on the leg that ran it.
-# DEV_HEALTH_GO_UNWEIGHTED_REPORT_ONLY=1 (go-quality.yml sets it on merge_group only, CHAOS-11682) turns a named package (awk exit 1) into a
-# ::warning:: plus a step-summary line and exit 0: a package the entry did not touch must not eject it. An unusable log (awk exit 2) fails always.
+# DEV_HEALTH_GO_UNWEIGHTED_REPORT_ONLY=1 (go-quality.yml sets it on merge_group only, CHAOS-11682) turns a named package (planner exit 1) into a
+# ::warning:: plus a step-summary line and exit 0: a package the entry did not touch must not eject it. An unusable log (planner exit 2) fails
+# always. The check is shardplan test-unweighted-slow (CHAOS-15234).
 check_test_shard_unweighted_guard() {
-  local shard="${1:-}" count="${2:-}" log="${3:-}" partial="${4:-}" plan
+  local shard="${1:-}" count="${2:-}" log="${3:-}" partial="${4:-}" plan planner
   check_test_shard_args "${shard}" "${count}"
   { [ -f "${log}" ] && [ -r "${log}" ]; } || die "test-shard-unweighted-guard needs the shard's go test log as a readable file, got '${log}'"
   plan="$(check_test_shard_plan "${shard}" "${count}")"
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
   local out rc=0
-  out="$(awk -v weights="${GO_TEST_WEIGHTS}" -v thresh="${DEV_HEALTH_GO_TEST_UNWEIGHTED_SLOW_SECONDS:-30}" -v failthresh="${DEV_HEALTH_GO_TEST_UNWEIGHTED_FAIL_SECONDS:-45}" -v label="${GO_TEST_WEIGHTS#"${ROOT}/"}${SHARD_WEIGHTS_READ:+ (the shard-weights artifact over it)}" -v partial="${partial:+1}" -v warnonly="${SHARD_WEIGHTS_READ:-}" \
-    -f "${GO_TEST_UNWEIGHTED_SLOW_AWK:-${ROOT}/ci/go_test_unweighted_slow.awk}" <(printf '%s\n' "${plan}") "${log}" 2>&1)" || rc=$?
+  out="$("${planner}" test-unweighted-slow -weights "${GO_TEST_WEIGHTS}" -thresh "${DEV_HEALTH_GO_TEST_UNWEIGHTED_SLOW_SECONDS:-30}" \
+    -failthresh "${DEV_HEALTH_GO_TEST_UNWEIGHTED_FAIL_SECONDS:-45}" -label "${GO_TEST_WEIGHTS#"${ROOT}/"}${SHARD_WEIGHTS_READ:+ (the shard-weights artifact over it)}" \
+    -partial "${partial:+1}" -warnonly "${SHARD_WEIGHTS_READ:-}" <(printf '%s\n' "${plan}") "${log}" 2>&1)" || rc=$?
   local wline
   while IFS= read -r wline; do
     case "${wline}" in
@@ -1644,17 +1639,19 @@ test_split_cut_names() {
 
 # test_shard_split_names PLAN MODULE: one "package<TAB>key<TAB>name" line per test name of the split-package parts of PLAN (the
 # output of check_test_shard_plan) in MODULE. A fresh security package (ci/security_fresh_packages.txt) is not split: it runs in
-# its own -count=1 call on merge_group.
+# its own -count=1 call on merge_group. The part rows and that refusal are shardplan test-split-rows (CHAOS-15234): a first call with
+# an empty set says whether MODULE has a part (the security list is loaded, by go list, only then), the second refuses a fresh one.
 test_shard_split_names() {
-  local plan="$1" module_dir="$2" pkg key part parts name names parts_rows
-  parts_rows="$(printf '%s\n' "${plan}" | awk -F'\t' -v m="${module_dir}" '$1 == m && NF == 5 { print $2 "\t" $3 "\t" $4 "\t" $5 }')"
+  local plan="$1" module_dir="$2" pkg key part parts name names parts_rows planner
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
+  parts_rows="$(printf '%s\n' "${plan}" | "${planner}" test-split-rows -module "${module_dir}" -fresh /dev/null)" || exit 2
   [ -n "${parts_rows}" ] || return 0
   security_fresh_load
+  parts_rows="$(printf '%s\n' "${plan}" | "${planner}" test-split-rows -module "${module_dir}" -fresh <(printf '%s\n' "${SECURITY_FRESH_SET}") \
+    -freshlabel "${SECURITY_FRESH_FILE#"${ROOT}/"}")" || exit 2
   while IFS=$'\t' read -r pkg key part parts; do
     [ -n "${pkg}" ] || continue
-    if grep -Fqx -- "${pkg}" <<<"${SECURITY_FRESH_SET}"; then
-      die "split package ${key} is a fresh security package (${SECURITY_FRESH_FILE#"${ROOT}/"}); it cannot be split"
-    fi
     names="$(test_split_cut_names "${GO_TEST_SPLIT_WEIGHTS}" "${module_dir}" "${pkg}" "${key}" "${part}" "${parts}")" || exit 2
     while IFS= read -r name; do
       [ -n "${name}" ] || continue

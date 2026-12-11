@@ -36,7 +36,8 @@ func TestMain(m *testing.M) {
 // checkGoPlannerFunctions are the functions of ci/check_go.sh the families run, with what they call.
 var checkGoPlannerFunctions = []string{
 	"die", "test_leg_listed", "module_go", "auth_go", "load_quality_selection", "quality_filter", "quality_selected",
-	"check_test_shard_args", "check_test_shard_plan", "test_split_listed_names", "test_split_cut_names", "test_shard_split_names",
+	"check_test_shard_args", "check_test_shard_plan", "check_test_shard_unweighted_guard", "test_split_listed_names", "test_split_cut_names",
+	"test_shard_split_names",
 	"race_weights_rows", "race_excluded_filter", "race_leg_weight_cap", "check_race_shard_args", "race_split_part_names",
 	"race_shard_packages", "check_race_shard_plan", "go_run_name_ok", "byte_len", "go_run_name_chunks", "go_test_run_chunks",
 	"check_race_shard", "check_race_weights_text", "check_race_weights_rows", "check_providersync_race_shard", "auth_leg_args",
@@ -80,6 +81,7 @@ var plannerFamilies = []struct {
 	{"auth-plan", true, "(auth_leg_plan test 1 1) >/dev/null || true\n(auth_leg_plan race 2 3) >/dev/null || true\n(auth_leg_plan race-integration 3 4) >/dev/null || true"},
 	{"weights-rows", true, "(check_race_weights_rows) >/dev/null || true"},
 	{"test-cut", false, `test_shard_split_names "$(cat "${CELL_TEST_PLAN}")" . >/dev/null`},
+	{"test-guard", false, "printf 'ok  \\tx\\t1s\\n' >\"${TMPDIR}/test.log\"\n(check_test_shard_unweighted_guard 2 13 \"${TMPDIR}/test.log\") >/dev/null 2>&1 || true"},
 	{"auth-cut", false, `auth_leg_plan() { cat "${CELL_AUTH_PLANS}/$1"; }` + "\n(auth_leg_units race 1 3) >/dev/null || true\n(auth_leg_units race-integration 1 4) >/dev/null || true"},
 	{"providersync", false, "(check_providersync_race_shard 2 3) >/dev/null || true"},
 	{"race-leg", false, "MODULE_DIRS=(.)\n" + `race_shard_packages() { if [ -z "${5:-}" ]; then cat "${CELL_RACE_ITEMS}"; fi; }` + "\ncheck_providersync_race_shard() { :; }\ncheck_race_shard 1 1 >/dev/null"},
@@ -408,6 +410,7 @@ func sortedText(s string) string {
 type wantCall struct {
 	verb  string
 	flags map[string]string
+	stdin string
 }
 
 // expectedPlannerCalls are the calls each family makes, in call order, with the values the awk calls passed before PR2a.
@@ -419,15 +422,23 @@ func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]p
 	add := func(family, verb string, flags map[string]string) {
 		expected[family] = append(expected[family], wantCall{verb: verb, flags: flags})
 	}
-	for i := range calls["test-plan"] {
-		flags := map[string]string{"mod": repoModule, "shard": "2", "count": "13", "weights": ci["go_test_weights.tsv"], "pin": ci["go_test_pins.tsv"],
-			"splits": ci["go_test_splits.tsv"], "tests": ci["go_test_split_weights.tsv"], "tapart": ci["go_test_apart.tsv"], "serial": "internal/gqlgenguard",
-			"chain": "1", "defw": "1"}
-		if i%2 == 1 {
-			flags["mod"], flags["tapart"], flags["serial"] = nested, "", repoModule+"/internal/gqlgenguard"
+	// CHAOS-15234: the test plan is one test-plan call over the modules' listings, framed by "#module" lines.
+	testPlan := func(label string) wantCall {
+		keys := recordedLists(t)[label]
+		if label == currentWeightsLabel {
+			keys = in.currentWeightKeys(t)
 		}
-		add("test-plan", "plan", flags)
+		return wantCall{verb: "test-plan", flags: map[string]string{"shard": "2", "count": "13", "weights": ci["go_test_weights.tsv"],
+			"pin": ci["go_test_pins.tsv"], "splits": ci["go_test_splits.tsv"], "tests": ci["go_test_split_weights.tsv"], "tapart": ci["go_test_apart.tsv"],
+			"serial": repoModule + "/internal/gqlgenguard", "defw": "1", "filtered": "0"},
+			stdin: "#module\t.\t" + repoModule + "\n" + lineText(importPathsOf(keys)) + "#module\t" + nestedModuleDir + "\t" + nested + "\n" + nested + "\n"}
 	}
+	for _, c := range calls["test-plan"] {
+		expected["test-plan"] = append(expected["test-plan"], testPlan(c.label))
+	}
+	guard := wantCall{verb: "test-unweighted-slow", flags: map[string]string{"weights": ci["go_test_weights.tsv"], "thresh": "30",
+		"failthresh": "45", "label": "ci/go_test_weights.tsv", "partial": "", "warnonly": ""}}
+	expected["test-guard"] = []wantCall{testPlan(currentWeightsLabel), guard}
 	for i := range calls["race-plan"] {
 		flags := map[string]string{"mod": repoModule, "shard": "3", "count": "16", "weights": "@stream", "solo": ci["go_race_solo.tsv"], "part": "",
 			"splits": ci["go_race_splits.tsv"], "tests": ci["go_race_split_weights.tsv"], "rserial": "1", "rk": "3.5", "apart": ci["go_race_apart.tsv"],
@@ -467,7 +478,12 @@ func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]p
 		}
 	}
 	splitItems(t, ci["go_test_splits.tsv"], cut(ci["go_test_split_weights.tsv"], false))
-	expected["test-cut"], expected["@cut"] = expected["@cut"], nil
+	// The part rows: a first test-split-rows with an empty set, then one with the security set (the stub's empty one).
+	rows := []wantCall{
+		{verb: "test-split-rows", flags: map[string]string{"module": ".", "fresh": "/dev/null"}},
+		{verb: "test-split-rows", flags: map[string]string{"module": ".", "fresh": "@text:\n", "freshlabel": "/dev/null"}},
+	}
+	expected["test-cut"], expected["@cut"] = append(rows, expected["@cut"]...), nil
 	for _, kind := range [][2]string{{"auth_race_splits.tsv", "auth_race_split_weights.tsv"}, {"auth_race_integration_splits.tsv", "auth_race_integration_split_weights.tsv"}} {
 		items := splitItems(t, ci[kind[0]], func(key string, part int, parts string) string {
 			return key + "\t" + fmt.Sprintf("%04d", part) + "\t" + parts
@@ -534,6 +550,10 @@ func (in recordedInputs) wiringProblems(t *testing.T, calls map[string][]planner
 					if sortedText(readFile(t, value)) != stream {
 						problems = append(problems, fmt.Sprintf("%s: -%s is not the rows of ci/go_race_weights.d", name, flag))
 					}
+				case strings.HasPrefix(expect, "@text:"):
+					if readFile(t, value) != strings.TrimPrefix(expect, "@text:") {
+						problems = append(problems, fmt.Sprintf("%s: -%s %q does not hold %q", name, flag, value, strings.TrimPrefix(expect, "@text:")))
+					}
 				case strings.HasPrefix(expect, "@rows:"):
 					if readFile(t, value) != keyRows(strings.TrimPrefix(expect, "@rows:")) {
 						problems = append(problems, fmt.Sprintf("%s: -%s is not the rows of %s", name, flag, strings.TrimPrefix(expect, "@rows:")))
@@ -547,8 +567,11 @@ func (in recordedInputs) wiringProblems(t *testing.T, calls map[string][]planner
 					problems = append(problems, fmt.Sprintf("%s: no -%s, the site passes %q", name, flag, value))
 				}
 			}
-			if (w.verb == "unweighted-slow") != (len(rest) == 1) {
-				problems = append(problems, fmt.Sprintf("%s: %d argument(s) after the flags", name, len(rest)))
+			if want := map[string]int{"unweighted-slow": 1, "test-unweighted-slow": 2}[w.verb]; len(rest) != want {
+				problems = append(problems, fmt.Sprintf("%s: %d argument(s) after the flags, want %d", name, len(rest), want))
+			}
+			if w.stdin != "" && c.stdin != w.stdin {
+				problems = append(problems, fmt.Sprintf("%s: stdin is not the framed module listings (%d bytes, want %d)", name, len(c.stdin), len(w.stdin)))
 			}
 		}
 	}
@@ -565,9 +588,10 @@ func plannerFamilyNames() []string {
 }
 
 // TestCheckGoPlannerCallsPassTheWiredValues: every planner call ci/check_go.sh makes, captured from the script (the test plan
-// and the race plan of the root and the nested module, the auth plans, the missing-rows census of the race leg and of
-// race-weights-rows, the test, race and auth split cuts, the providersync slices, and both unweighted-slow guards), is the verb
-// its site calls with the values the awk call passed before PR2a.
+// over the framed module listings, the race plan of the root and the nested module, the auth plans, the missing-rows census of
+// the race leg and of race-weights-rows, the test split rows, the test, race and auth split cuts, the providersync slices, both
+// unweighted-slow guards of the race legs and the test-unweighted-slow guard of the test legs), is the verb its site calls with
+// the values the awk call passed before PR2a (CHAOS-15234: the test-leg verbs with the values the bash used).
 func TestCheckGoPlannerCallsPassTheWiredValues(t *testing.T) {
 	in := newRecordedInputs(t)
 	calls := in.capturePlannerCalls(t, readFile(t, in.ci["check_go.sh"]), recordedLists(t), nil)
@@ -584,7 +608,8 @@ func TestCheckGoPlannerCallsPassTheWiredValues(t *testing.T) {
 }
 
 // The planted control: a flag edited in the extracted check_go.sh text (the race plan's -rk, the nested race plan's -rcap,
-// the -cutpart of the cut the auth legs run) is a difference the recording cell names.
+// the -cutpart of the cut the auth legs run, the test plan's -filtered, -defw and frame, the security set of the test split rows,
+// the test guard's -failthresh and -warnonly) is a difference the recording cell names.
 func TestCheckGoPlannerCallsSeeAPlantedWiringEdit(t *testing.T) {
 	in := newRecordedInputs(t)
 	text := readFile(t, in.ci["check_go.sh"])
@@ -596,6 +621,12 @@ func TestCheckGoPlannerCallsSeeAPlantedWiringEdit(t *testing.T) {
 		{"race plan -rk", `-rk "${GO_RACE_BATCH_OVERLAP}"`, "-rk 1.7", "race-plan", "-rk"},
 		{"nested race plan -rcap", `else printf '0\n'; fi)"`, `else printf '7\n'; fi)"`, "race-plan", "-rcap"},
 		{"auth cut -cutpart", `-cutpart "${part}" -tests "${tests}"`, `-cutpart "${parts}" -tests "${tests}"`, "auth-cut", "-cutpart"},
+		{"test plan -filtered", `-filtered "${QUALITY_FILTER_ACTIVE}"`, "-filtered 1", "test-plan", "-filtered"},
+		{"test plan frame", `"${listing}"$'\n'`, `"${listing}"`, "test-plan", "stdin"},
+		{"test split rows -fresh", `-fresh <(printf '%s\n' "${SECURITY_FRESH_SET}")`, "-fresh /dev/null", "test-cut", "-fresh"},
+		{"test guard -failthresh", `-failthresh "${DEV_HEALTH_GO_TEST_UNWEIGHTED_FAIL_SECONDS:-45}"`, "-failthresh 46", "test-guard", "-failthresh"},
+		{"test plan -defw", `-defw "${TEST_DEFW:-1}"`, "-defw 7", "test-plan", "-defw"},
+		{"test guard -warnonly", `-warnonly "${SHARD_WEIGHTS_READ:-}"`, "-warnonly 1", "test-guard", "-warnonly"},
 	} {
 		if strings.Count(text, plant.from) != 1 {
 			t.Fatalf("%s: ci/check_go.sh holds %q %d times, not once: update this plant", plant.name, plant.from, strings.Count(text, plant.from))
@@ -614,9 +645,9 @@ func TestCheckGoPlannerCallsSeeAPlantedWiringEdit(t *testing.T) {
 	}
 }
 
-// CHAOS-15209 S3b: when the artifact was read (SHARD_WEIGHTS_READ=1) the root module's test plan weighs a package with no row
-// 20 s (a nested module keeps 1), the split cuts of the test and race legs pass the artifact-origin rows file as -lax-tests, and the
-// race part guard passes -warn-only 1. The settings are planted in the extracted check_go.sh text, as the wiring plants above.
+// CHAOS-15209 S3b: when the artifact was read (SHARD_WEIGHTS_READ=1) the test plan passes -defw 20 (test-plan gives it to the
+// root module only; a nested module keeps 1), the split cuts of the test and race legs pass the artifact-origin rows file as
+// -lax-tests, the race part guard passes -warn-only 1, and the test guard passes -warnonly 1 and the artifact label. The settings are planted in the extracted check_go.sh text, as the wiring plants above.
 func TestCheckGoPlannerCallsPassTheArtifactValuesWhenTheArtifactIsRead(t *testing.T) {
 	in := newRecordedInputs(t)
 	text := readFile(t, in.ci["check_go.sh"])
@@ -633,21 +664,34 @@ func TestCheckGoPlannerCallsPassTheArtifactValuesWhenTheArtifactIsRead(t *testin
 	}
 	lists := recordedLists(t)
 	one := map[string][]string{"main-b5b4b8b0836e": lists["main-b5b4b8b0836e"]}
-	calls := in.capturePlannerCalls(t, text, one, map[string]bool{"test-plan": true, "test-cut": true, "race-leg": true})
+	calls := in.capturePlannerCalls(t, text, one, map[string]bool{"test-plan": true, "test-cut": true, "race-leg": true, "test-guard": true})
 	for i, c := range calls["test-plan"] {
-		flags, _, err := c.flags()
-		want := "20"
-		if i%2 == 1 {
-			want = "1"
-		}
-		if err != nil || flags["defw"] != want {
-			t.Errorf("test-plan call %d: -defw %q (%v), want %q", i+1, flags["defw"], err, want)
+		if flags, _, err := c.flags(); err != nil || flags["defw"] != "20" {
+			t.Errorf("test-plan call %d: -defw %q (%v), want 20", i+1, flags["defw"], err)
 		}
 	}
-	if len(calls["test-plan"]) == 0 || len(calls["test-cut"]) == 0 || len(calls["race-leg"]) == 0 {
-		t.Fatalf("a family captured no call: test-plan %d, test-cut %d, race-leg %d", len(calls["test-plan"]), len(calls["test-cut"]), len(calls["race-leg"]))
+	if len(calls["test-plan"]) == 0 || len(calls["test-cut"]) == 0 || len(calls["race-leg"]) == 0 || len(calls["test-guard"]) == 0 {
+		t.Fatalf("a family captured no call: test-plan %d, test-cut %d, race-leg %d, test-guard %d", len(calls["test-plan"]), len(calls["test-cut"]),
+			len(calls["race-leg"]), len(calls["test-guard"]))
+	}
+	guards := 0
+	for _, c := range calls["test-guard"] {
+		if c.argv[0] != "test-unweighted-slow" {
+			continue
+		}
+		guards++
+		flags, _, err := c.flags()
+		if err != nil || flags["warnonly"] != "1" || flags["label"] != "ci/go_test_weights.tsv (the shard-weights artifact over it)" {
+			t.Errorf("test guard %v: -warnonly %q, -label %q (%v), want 1 and the artifact label", c.argv, flags["warnonly"], flags["label"], err)
+		}
+	}
+	if guards != 1 {
+		t.Errorf("the test-guard family made %d test-unweighted-slow call(s), want 1", guards)
 	}
 	for _, c := range calls["test-cut"] {
+		if c.argv[0] != "cut" {
+			continue
+		}
 		if flags, _, err := c.flags(); err != nil || flags["lax-tests"] != "/cell/test-lax.tsv" {
 			t.Errorf("test cut %v: -lax-tests %q (%v), want the artifact-origin rows file", c.argv, flags["lax-tests"], err)
 		}

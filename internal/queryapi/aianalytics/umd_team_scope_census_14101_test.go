@@ -116,6 +116,7 @@ type umdPackage struct {
 	name    string
 	values  map[string][]string
 	readers int
+	files   int
 }
 
 func readUMDPackages(root string) (map[string]umdPackage, error) {
@@ -137,6 +138,7 @@ func readUMDPackages(root string) (map[string]umdPackage, error) {
 				return nil, err
 			}
 			files = append(files, f)
+			pkg.files++
 			pkg.name = f.Name.Name
 			ast.Inspect(f, func(node ast.Node) bool {
 				if lit, ok := node.(*ast.BasicLit); ok && lit.Kind == token.STRING && strings.Contains(lit.Value, "user_metrics_daily") {
@@ -168,6 +170,64 @@ func umdRule(pkgs map[string]umdPackage) astcensus.Rule {
 			}
 			return nil
 		},
+	}
+}
+
+// umdProblems runs the rule and reports, beside its problems, a dir whose files the scan did not all read.
+func umdProblems(root string, pkgs map[string]umdPackage, rule astcensus.Rule) ([]string, error) {
+	return astcensus.CheckProblems(root, rule, nil)
+}
+
+func writeUMDTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, dir := range umdDirs {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for rel, src := range files {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestUMDCensusFailsWhenADirIsNotRead(t *testing.T) {
+	root := writeUMDTree(t, map[string]string{
+		umdDirs[0] + "/a.go": "package aianalytics\n\nconst q = \"SELECT 1 FROM user_metrics_daily\"\n",
+		umdDirs[1] + "/c.go": "package cognitiveload\n\nconst q = \"SELECT 1 FROM user_metrics_daily\"\n",
+	})
+	pkgs, err := readUMDPackages(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := umdRule(pkgs)
+	rule.MinFiles = 0
+	if problems, err := umdProblems(root, pkgs, rule); err != nil || len(problems) != 0 {
+		t.Fatalf("both dirs read: problems = %q, err = %v, want none", problems, err)
+	}
+	rule.SkipDir = func(rel string) bool { return rel != umdDirs[0] }
+	problems, err := umdProblems(root, pkgs, rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := umdDirs[1] + ": the scan read 0 of the 1 files the pre-pass parsed"
+	if len(problems) != 1 || problems[0] != want {
+		t.Fatalf("cognitiveload dropped: problems = %q, want exactly %q", problems, want)
+	}
+}
+
+func TestReadUMDPackagesRefusesTwoPackageNamesInADir(t *testing.T) {
+	root := writeUMDTree(t, map[string]string{
+		umdDirs[0] + "/a.go":      "package aianalytics\n",
+		umdDirs[0] + "/zz_gen.go": "//go:build ignore\n\npackage main\n",
+		umdDirs[1] + "/c.go":      "package cognitiveload\n",
+	})
+	_, err := readUMDPackages(root)
+	if err == nil || !strings.Contains(err.Error(), `"aianalytics"`) || !strings.Contains(err.Error(), `"main"`) {
+		t.Fatalf("err = %v, want one naming package \"aianalytics\" and package \"main\"", err)
 	}
 }
 
@@ -260,7 +320,13 @@ func TestNoAIAnalyticsOrCognitiveLoadReaderScopesUserMetricsDailyByTeamID(t *tes
 	if pkgs[umdDirs[0]].name == pkgs[umdDirs[1]].name {
 		t.Fatalf("%s and %s are both package %q: package values are keyed by package name", umdDirs[0], umdDirs[1], pkgs[umdDirs[0]].name)
 	}
-	astcensus.Check(t, root, umdRule(pkgs), nil)
+	problems, err := umdProblems(root, pkgs, umdRule(pkgs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
 }
 
 // statementClient answers the repository catalogue and the ownership reads from an ownerClient and every other

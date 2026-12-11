@@ -134,7 +134,7 @@ func TestDailyMetricsNativeFamiliesCoverEveryPortedFamily(t *testing.T) {
 	}
 	// The map conversion above is what this coverage check needs, and it is
 	// also what HIDES a duplicate: a second "work_item" entry satisfies every
-	// membership test while writeDailyMetricsNativeFamily (telemetry.go) ranges
+	// membership test while writeDailyMetricsNativeFamily (telemetry_daily_metrics.go) ranges
 	// over the SLICE, emitting two Prometheus samples for one label set. Codex
 	// r2 P3, executed: "telemetry duplicate allowlist passes map coverage: true
 	// has duplicate: true". Assert on the slice, not on its map projection.
@@ -157,7 +157,7 @@ func TestDailyMetricsNativeFamiliesCoverEveryPortedFamily(t *testing.T) {
 	if len(missing) > 0 {
 		t.Fatalf(
 			"families.json marks %v as port=\"go\" but dailyMetricsNativeFamilies "+
-				"(telemetry.go) does not list them -- every ObserveDailyMetricsNativeFamily "+
+				"(telemetry_daily_metrics.go) does not list them -- every ObserveDailyMetricsNativeFamily "+
 				"call for these families is silently refused with \"not registered\", losing "+
 				"all outcome/rows-written/duration telemetry for the family. Add each name to "+
 				"dailyMetricsNativeFamilies.",

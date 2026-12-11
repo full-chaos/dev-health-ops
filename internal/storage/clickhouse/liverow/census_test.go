@@ -92,7 +92,7 @@ var namesOnly = map[string]struct{ reader, why string }{
 		"fetchBlockedHours the same): both apply the rule in the HAVING of liveRowHaving"},
 	"internal/storage/clickhouse/liverow/liverow.go":            {"", "the reader side of the rule"},
 	"internal/testsupport/":                                     {"", "test seeds"},
-	"internal/jobruntime/telemetry.go":                          {"", "table names in telemetry labels"},
+	"internal/jobruntime/telemetry_daily_metrics.go":            {"", "table names in telemetry labels"},
 	"internal/storage/clickhouse/authorization.go":              {"", "SELECT grants of the reader role, no query"},
 	"internal/workitemcontract/manifest.go":                     {"", "table names of the work item contract manifest, no query"},
 	"internal/workersctl/verbs_metrics_daily.go":                {"", "command help text, no query"},

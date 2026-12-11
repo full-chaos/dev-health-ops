@@ -21,7 +21,7 @@ const externalSchemaVersion = "external-ingest.v1"
 
 // externalRefusal* are the refusal codes this handler emits. They are a CLOSED
 // vocabulary: jobruntime.MetricsCollector refuses to record a reason it does
-// not know (telemetry.go's externalRefusalReasons), so adding a refusal path
+// not know (telemetry_sync.go's externalRefusalReasons), so adding a refusal path
 // here without extending that list fails loudly instead of exposing a series
 // nobody declared.
 const (

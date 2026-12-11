@@ -7,6 +7,9 @@
 //	shardplan missing-rows -mod M -weights F < packages
 //	shardplan unweighted-slow [flags] JSON         ci/go_race_unweighted_slow.awk
 //	shardplan weights-merge [flags]                the shard-weights artifact of a push to main (CHAOS-15209)
+//	shardplan test-plan [flags] < framed packages  check_test_shard_plan of ci/check_go.sh
+//	shardplan test-split-rows -module D [flags] < test plan
+//	shardplan test-unweighted-slow [flags] PLAN LOG ci/go_test_unweighted_slow.awk
 //
 // A table flag names a file; a missing file reads as empty, as awk's getline reads it. The program imports the standard
 // library and shardplan only (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
@@ -28,7 +31,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge [flags]"
+const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|test-plan|test-split-rows|test-unweighted-slow [flags]"
 
 // readTable is the table a flag names: its text, or empty when the file cannot be read.
 func readTable(path string) shardplan.Table {
@@ -72,6 +75,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runUnweightedSlow(fs, args[1:], stdout, stderr)
 	case "weights-merge":
 		return runWeightsMerge(fs, args[1:], stdout, stderr)
+	case "test-plan":
+		return runTestPlan(fs, args[1:], stdin, stdout, stderr)
+	case "test-split-rows":
+		return runTestSplitRows(fs, args[1:], stdin, stdout, stderr)
+	case "test-unweighted-slow":
+		return runTestUnweightedSlow(fs, args[1:], stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "shardplan: unknown verb %q\n%s\n", verb, usage)
 	return 2

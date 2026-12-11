@@ -157,7 +157,7 @@ River and the outbox.
 | Component | Constructed at | Pool |
 | --- | --- | --- |
 | River client | `river_process.go:63` | queue-control |
-| Queue telemetry sampler | `dependencies.go:181` | queue-control |
+| Queue telemetry sampler | `worker_metrics.go` (`buildQueueTelemetry`) | queue-control |
 | Queue authorization check | `dependencies.go:157` | queue-control |
 | River schema check | `dependencies.go:164` | queue-control |
 | Outbox repository | `operational.go:78` | queue-control |
@@ -1786,7 +1786,7 @@ a `max_attempts = 3` job's entire retry budget and discard it permanently
 Two structural facts follow, and both are open:
 
 * **Readiness is evaluated at startup only.** `preclaim-readiness`
-  (`internal/workerservice/dependencies.go#preclaimReadinessComponent.Start`) correctly refuses to start a
+  (`internal/workerservice/preclaim_readiness.go#preclaimReadinessComponent.Start`) correctly refuses to start a
   worker whose pools are unreachable, and it fails closed. But it is never
   re-evaluated, so a dependency that leaves *after* admission is invisible: the
   containers stayed `Up (healthy)` with no restarts through the whole two-hour

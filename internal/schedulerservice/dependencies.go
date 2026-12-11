@@ -107,7 +107,8 @@ func openSchedulerDatabase(ctx context.Context, cfg config.Config) (schedulerDat
 // wrapSchedulerReadinessCheckWithLogging is domain_postgres/queue_postgres/
 // coordinator_postgres/river_schema's single reporting path (CHAOS-5435),
 // the scheduler's counterpart of the same-named helper in
-// internal/workerservice and internal/reconcilerservice's dependencies.go.
+// internal/workerservice/dependency_readiness.go and
+// internal/reconcilerservice/dependencies.go.
 // health.Registry never surfaces a CheckFunc's returned error anywhere
 // (registry.go: "Error text is deliberately never returned by the HTTP
 // surface"), so a scheduler readiness refusal used to reach an operator as
@@ -844,7 +845,7 @@ func buildSchedulerLoopWithSources(
 	// Refusing to construct would turn an evidence outage into a scheduler
 	// outage, and refusing to RUN would reproduce CHAOS-4124 by another
 	// route. The scheduler's loop does not gate on Registry.CheckRequired
-	// (only the worker does, internal/workerservice/dependencies.go), so a
+	// (only the worker does, internal/workerservice/preclaim_readiness.go), so a
 	// failing check here surfaces on /ready and in
 	// dev_health_runtime_check_failed while planning continues on whatever
 	// evidence exists -- the deploy goes visibly unhealthy instead of

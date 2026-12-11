@@ -66,9 +66,10 @@ type reachOpts struct {
 }
 
 // reachStub is the stand-in gh. api answers a run list like the API: the runs of the head_sha the query names (all runs
-// when STUB_IGNORE_SHA is set), cut to the page that per_page and page select; run download writes the store of a
-// downloadable run. It refuses (exit 9) any other endpoint, repository, query field or artifact name, and a query field
-// given twice, so the request the script sends is pinned field by field. Each list call's URL is logged.
+// when STUB_IGNORE_SHA is set), of every status (CHAOS-15343: a red, cancelled or still running run is listed too; the
+// artifact is the proof), cut to the page that per_page and page select; run download writes the store of a downloadable
+// run. It refuses (exit 9) any other endpoint, repository, query field (a status field too) or artifact name, and a query
+// field given twice, so the request the script sends is pinned field by field. Each list call's URL is logged.
 const reachStub = `#!/usr/bin/env bash
 set -eu
 case "$1" in
@@ -78,7 +79,7 @@ case "$1" in
     path="${2%%\?*}"
     query="${2#*\?}"
     if [ "${path}" != repos/example-org/example-repo/actions/workflows/go-quality.yml/runs ]; then echo "stub: endpoint ${path}" >&2; exit 9; fi
-    branch='' event='' status='' sha='' per='' page=1 seen=' '
+    branch='' event='' sha='' per='' page=1 seen=' '
     IFS='&' read -r -a fields <<<"${query}"
     for f in "${fields[@]}"; do
       k="${f%%=*}"
@@ -88,14 +89,13 @@ case "$1" in
       case "${k}" in
         branch) branch="${v}" ;;
         event) event="${v}" ;;
-        status) status="${v}" ;;
         head_sha) sha="${v}" ;;
         per_page) per="${v}" ;;
         page) page="${v}" ;;
         *) echo "stub: query field ${k}" >&2; exit 9 ;;
       esac
     done
-    if [ "${branch}" != main ] || [ "${event}" != push ] || [ "${status}" != success ] || [ -z "${per}" ]; then echo "stub: query ${query}" >&2; exit 9; fi
+    if [ "${branch}" != main ] || [ "${event}" != push ] || [ -z "${per}" ]; then echo "stub: query ${query}" >&2; exit 9; fi
     if [ -n "${STUB_IGNORE_SHA:-}" ]; then sha=''; fi
     first=$(( (page - 1) * per + 1 ))
     last=$(( page * per ))
@@ -237,7 +237,7 @@ func reachListCall(call, sha, page string) error {
 	if u.Path != "repos/example-org/example-repo/actions/workflows/go-quality.yml/runs" {
 		return fmt.Errorf("list call %q: endpoint %q", call, u.Path)
 	}
-	want := url.Values{"branch": {"main"}, "event": {"push"}, "status": {"success"}, "head_sha": {sha}, "per_page": {"100"}, "page": {page}}
+	want := url.Values{"branch": {"main"}, "event": {"push"}, "head_sha": {sha}, "per_page": {"100"}, "page": {page}}
 	if got := u.Query(); !reflect.DeepEqual(got, want) {
 		return fmt.Errorf("list call %q: query %v, want %v", call, got, want)
 	}
@@ -448,6 +448,18 @@ func reachFetchScenarios() []scenario {
 		reachCase("a_run_off_the_first_parent_list_is_skipped", reachOpts{ignoreSha: true, runs: func(h []string) []reachRun {
 			return []reachRun{{99, stray, true}, {10, h[1], true}}
 		}}, 0, func(h []string) (string, int) { return h[1], 10 }, ""),
+		// CHAOS-15343: the list asks for runs of every status. Run 40 of the merge base is red (another leg failed) but its
+		// plan-reads leg passed and uploaded the store: it is taken. A red run, or a run still in progress, with no store
+		// yet fails its download and the walk goes on to the next ancestor at once (no wait, no miss).
+		reachCase("a_red_run_with_the_store_is_taken", reachOpts{runs: func(h []string) []reachRun {
+			return []reachRun{{40, h[4], true}, {30, h[3], true}}
+		}}, 0, func(h []string) (string, int) { return h[4], 40 }, ""),
+		reachCase("a_red_run_without_the_store_falls_to_the_next_ancestor", reachOpts{runs: func(h []string) []reachRun {
+			return []reachRun{{40, h[4], false}, {30, h[3], true}}
+		}}, 0, func(h []string) (string, int) { return h[3], 30 }, ""),
+		reachCase("an_in_progress_run_without_the_store_falls_to_the_next_ancestor", reachOpts{runs: func(h []string) []reachRun {
+			return []reachRun{{41, h[4], false}, {30, h[3], true}}
+		}}, 0, func(h []string) (string, int) { return h[3], 30 }, ""),
 		reachCase("a_failed_download_falls_to_the_next_ancestor", reachOpts{runs: func(h []string) []reachRun {
 			return []reachRun{{30, h[3], false}, {10, h[1], true}}
 		}}, 0, func(h []string) (string, int) { return h[1], 10 }, ""),
@@ -525,6 +537,7 @@ func TestReachStoreFetchScript(t *testing.T) {
 			`mkdir -p "${out_dir}"; cp -R "${tmp}/." "${out_dir}/"; if false; then`, "an_out_dir_that_cannot_take_the_store_is_a_miss_exit_3", "want"),
 		p("the store is not copied", `! cp -R "${tmp}/." "${out_dir}/" 2>/dev/null`, `! true`, "nearest_ancestor_with_a_run_wins", "want the downloaded store"),
 		p("the list call asks for another branch", `branch=main&`, `branch=main-preview&`, "nearest_ancestor_with_a_run_wins", "want"),
+		p("the success filter is back", `event=push&head_sha`, `event=push&status=success&head_sha`, "a_red_run_with_the_store_is_taken", "want"),
 		p("the download asks for another artifact", `-n reach-store -D`, `-n wrong-name -D`, "nearest_ancestor_with_a_run_wins", "want"),
 		p("a smaller page size", `per_page=100`, `per_page=50`, "a_hit_on_the_second_page_of_the_merge_base_wins_over_the_parent", "want"),
 		p("the page bound is 11", "max_pages=10", "max_pages=11", "the_runs_of_one_commit_stop_after_ten_pages", "want"),

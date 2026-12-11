@@ -394,3 +394,33 @@ func TestArgumentParsingMatchesPythonArgparse(t *testing.T) {
 		}
 	}
 }
+
+// Python-parity exceptions of the one path helper set (CHAOS-15213 slice C1): the page of a freshness inventory entry is
+// joined the way pathlib joins it, so a trailing "/" or "/." names the file; and the suffix of a link target is the
+// 3.14 suffix, so a file named "..md" has none and the anchor of a link to it is not checked. The shipped tree has
+// neither a page written so nor a "..md" file.
+func TestCheckFreshnessJoinsAPageTheWayPathlibDoes(t *testing.T) {
+	for _, page := range []string{"guide.md/", "guide.md/."} {
+		code, stdout, stderr := freshness(t, "- page: "+page+"\n  disposition: refresh\n  owner: docs-team\n  last-reviewed: '2026-07-01'\n")
+		if code != 0 || stdout != "Documentation freshness inventory check passed\n" || stderr != "" {
+			t.Errorf("page %q: exit %d, stdout %q, stderr %q", page, code, stdout, stderr)
+		}
+	}
+	code, stdout, _ := freshness(t, "- page: guide.md\n  disposition: retire\n  replacement: replacement.md/\n  owner: docs-team\n  last-reviewed: '2026-07-01'\n")
+	if code != 0 || stdout != "Documentation freshness inventory check passed\n" {
+		t.Errorf("replacement written with a trailing slash: exit %d, stdout %q", code, stdout)
+	}
+}
+
+func TestCheckDocsLinksDoesNotCheckTheAnchorOfAFileNamedWithLeadingDots(t *testing.T) {
+	work := t.TempDir()
+	writeFiles(t, work, map[string]string{
+		"docs/..md":     "# Top\n",
+		"docs/index.md": "# Home\n\nSee [the file](..md#nope).\n",
+	})
+	t.Chdir(work)
+	code, stdout, stderr := runDocs("check-docs-links")
+	if code != 0 || strings.Contains(stdout, "missing anchor") || stderr != "" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}

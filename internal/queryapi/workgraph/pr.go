@@ -148,7 +148,7 @@ func PRCoreRowExists(ctx context.Context, client QueryClient, orgID, repoID stri
 // it now returns the FULL PullRequestDetail for a PR that exists, and nil
 // for one that doesn't (unchanged). CHAOS-4991 also registers `pr` in
 // query_route.go's digestByOperation (see registeredPrDetailDocument's own
-// doc comment there for what registration does and does not mean) --
+// doc comment in query_documents_workgraph.go for what registration does and does not mean) --
 // pr_operation_not_registered_test.go, which asserted the OPPOSITE (that
 // `pr` must stay unregistered until this port landed), is removed by that
 // same change now that its guarded condition has been met.

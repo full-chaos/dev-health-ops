@@ -757,7 +757,7 @@ var operationSpecs = map[string]OperationSpec{
 	// a permanently-stale entry on one of them.
 	"investmentBreakdown": investmentBreakdownSpec(),
 	// CHAOS-12698: acr's team-scoped and repository-scoped names for the
-	// investmentBreakdown body (query_route.go registers the same text under
+	// investmentBreakdown body (query_documents_investment.go registers the same text under
 	// each name). Same document body, same root, same request and the same
 	// declarations, so each takes investmentBreakdown's spec unchanged.
 	"investmentBreakdownTeam":       investmentBreakdownSpec(),
@@ -1302,7 +1302,7 @@ func teamWorkItemBreakdownVariables(orgID string, w Window) map[string]any {
 // It used to be shared with investmentFull, which was the bug: this
 // function's batch carries a `breakdowns` sub-request and nothing else, so
 // on investmentFull -- whose registered document
-// (query_route.go's registeredInvestmentFullDocument) also selects
+// (query_documents_investment.go's registeredInvestmentFullDocument) also selects
 // `analytics.sankey.nodes.value` / `.edges.value` -- `batch.Sankey` stayed
 // nil, `resolveSankey` never ran (resolve.go:194), and both planes
 // answered null. The first deployed-executed run correctly REFUSED the

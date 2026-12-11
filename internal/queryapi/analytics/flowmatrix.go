@@ -1079,7 +1079,7 @@ func ExecuteFlowMatrix(ctx context.Context, client QueryClient, nodesQuery, edge
 //     PIPELINE_QUEUE_TIME, TEST_SUITE_DURATION_P95, FLAG_FRICTION_DELTA,
 //     FLAG_ERROR_RATE_DELTA, FLAG_ACTIVATION_RATE, etc.) breakdown.go and
 //     timeseries.go already proved reach SQL NULL for an all-NULL group.
-//     `investmentFull` (query_route.go's registeredInvestmentFullDocument)
+//     `investmentFull` (query_documents_investment.go's registeredInvestmentFullDocument)
 //     selects `sankey { nodes { value } edges { value } }`, so this path
 //     is registered and reachable today.
 //  2. flowmatrix.go's own compileFlowMatrixInvestmentDimension (the

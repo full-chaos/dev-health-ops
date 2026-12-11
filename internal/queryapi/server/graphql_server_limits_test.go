@@ -115,7 +115,7 @@ func TestNewGraphQLServerEnforcesTheComplexityLimit(t *testing.T) {
 	// __schema is refused by the introspection clause above before
 	// complexity is even evaluated, so the over-limit probe here has to be
 	// a real, deeply-fanned executable-schema query. featureFlagTimeseries's
-	// own registered shape (query_route.go) is nowhere near the limit; build
+	// own registered shape (query_documents_featureflags.go) is nowhere near the limit; build
 	// a synthetic query against a real, repeatable field instead: aliasing
 	// __typename graphQLComplexityLimit+1 times inside one selection set
 	// gives exactly that many complexity-1 fields, deterministically over

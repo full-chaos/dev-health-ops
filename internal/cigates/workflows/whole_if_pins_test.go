@@ -7,16 +7,16 @@ import (
 
 func plantAuthPitrUpload(t *testing.T, wf yamlMap) []string {
 	t.Helper()
-	landed := false
+	var uploads []map[string]any
 	for _, raw := range authPitrSteps(wf) {
-		if st := authPitrMap(raw); st["if"] == authPitrUploadIf {
-			st["if"] = "steps.drill.outputs.scan_complete == 'true' && always()"
-			landed = true
+		if st := authPitrMap(raw); strings.HasPrefix(asString(st["uses"]), "actions/upload-artifact") {
+			uploads = append(uploads, st)
 		}
 	}
-	if !landed {
-		t.Fatalf("planted defect did not land: no step has if: %s", authPitrUploadIf)
+	if len(uploads) != 1 {
+		t.Fatalf("planted defect did not land: want exactly one actions/upload-artifact step, found %d", len(uploads))
 	}
+	uploads[0]["if"] = "steps.drill.outputs.scan_complete == 'true' && always()"
 	return authPitrDrillViolations(wf)
 }
 

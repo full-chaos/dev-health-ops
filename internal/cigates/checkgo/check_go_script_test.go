@@ -1074,7 +1074,7 @@ func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([]
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		return nil, cmdResult{}, err
 	}
-	fake := "#!/usr/bin/env bash\nif [ \"$1\" != \"run\" ] && [ \"$*\" != \"list -mod=readonly -test -json ./...\" ]; then exec \"" + realGo + "\" \"$@\"; fi\n" +
+	fake := "#!/usr/bin/env bash\nif [ \"$1\" != \"run\" ] && [ \"$*\" != \"list -mod=readonly -test -json ./...\" ] && [ \"$*\" != \"list -mod=readonly -tags=integration -test -json ./...\" ]; then exec \"" + realGo + "\" \"$@\"; fi\n" +
 		"printf '%s\\n' \"$*\" >> \"${FAKE_GO_LOG}\"\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fake), 0o755); err != nil {
 		return nil, cmdResult{}, err
@@ -1152,6 +1152,7 @@ func TestPlanReadsAssertsTheFetchedStoreOnPullRequestsOnly(t *testing.T) {
 	script := scriptPath(t, "ci/check_go.sh")
 	const prefix = "run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "
 	const golistCall = "list -mod=readonly -test -json ./..."
+	const golistIntegrationCall = "list -mod=readonly -tags=integration -test -json ./..."
 	store := []string{"PLAN_READS_STORE=@", "PLAN_READS_STORE_SHA=0123456789abcdef0123456789abcdef01234567", "PLAN_READS_MERGE_BASE=fedcba9876543210fedcba9876543210fedcba98"}
 	pr := []string{"GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/pull/1/merge"}
 	for _, c := range []struct {
@@ -1192,12 +1193,15 @@ func TestPlanReadsAssertsTheFetchedStoreOnPullRequestsOnly(t *testing.T) {
 				}
 				return
 			}
-			if len(lines) != 2 || lines[0] != golistCall {
-				t.Fatalf("go calls %q: want %q, then the plan-reads run", lines, golistCall)
+			if len(lines) != 3 || lines[0] != golistCall || lines[1] != golistIntegrationCall {
+				t.Fatalf("go calls %q: want %q, %q (CHAOS-15336: the integration links), then the plan-reads run", lines, golistCall, golistIntegrationCall)
 			}
 			want := " --reach-assert " + dir + " --reach-store-sha 0123456789abcdef0123456789abcdef01234567 --merge-base fedcba9876543210fedcba9876543210fedcba98 --golist " + work + string(filepath.Separator)
 			if !strings.Contains(run, want) || strings.Count(run, "--reach-assert") != 1 || strings.Contains(run, "--reach-store-out") {
 				t.Errorf("plan-reads run %q: want one%s<the go list file>", run, want)
+			}
+			if !strings.Contains(run, " --golist-integration "+work+string(filepath.Separator)) {
+				t.Errorf("plan-reads run %q: want --golist-integration <the integration go list file>", run)
 			}
 			if left, _ := filepath.Glob(filepath.Join(work, "dev-health-plan-reads-golist.*")); len(left) != 0 {
 				t.Errorf("the go list file was left behind: %q", left)
@@ -1222,7 +1226,7 @@ func TestPlanReadsAssertsTheFetchedStoreOnPullRequestsOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.code != 0 || len(lines) != 2 || lines[0] != golistCall || !strings.Contains(lines[1], " --golist /") {
+		if res.code != 0 || len(lines) != 3 || lines[0] != golistCall || !strings.Contains(lines[2], " --golist /") || !strings.Contains(lines[2], " --golist-integration /") {
 			t.Fatalf("exit %d, go calls %q: want the go list, then the assert with an absolute --golist path: %s", res.code, lines, failureTail(res))
 		}
 		if left, _ := filepath.Glob(filepath.Join(work, "tmp", "dev-health-plan-reads-golist.*")); len(left) != 0 {

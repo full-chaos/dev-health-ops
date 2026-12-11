@@ -3,8 +3,10 @@ package affected_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -390,4 +392,108 @@ func TestReachStoreAssertCountsTheSelectionOfEverySite(t *testing.T) {
 	if res.code != 0 || strings.Contains(res.stdout, "reach-assert: b ") || !strings.Contains(res.stdout, "program run(s)") {
 		t.Fatalf("want a computed green assert (exit 0), e selected through the stored row of b/other.go:\n%s%s", res.stdout, res.stderr)
 	}
+}
+
+// writeGoList writes a go list -test -json stand-in of the reach fixture at root: its packages, and the test binary of each
+// key of bins with the packages it links.
+func writeGoList(t *testing.T, root, file string, bins map[string][]string) {
+	t.Helper()
+	mod := map[string]string{"Path": "m"}
+	var lines []string
+	add := func(e map[string]any) {
+		raw, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(raw))
+	}
+	for _, p := range []string{"a", "b", "c", "d", "e", "f", "x", "internal/testsupport/h", "internal/cigates/affected"} {
+		add(map[string]any{"ImportPath": "m/" + p, "Dir": filepath.Join(root, p), "Module": mod})
+	}
+	add(map[string]any{"ImportPath": "m/cmd/tool", "Dir": filepath.Join(root, "cmd/tool"), "Module": mod, "Deps": []string{"m/a", "m/b"}})
+	owners := make([]string, 0, len(bins))
+	for p := range bins {
+		owners = append(owners, p)
+	}
+	sort.Strings(owners)
+	for _, p := range owners {
+		deps := []string{"m/" + p + " [m/" + p + ".test]"}
+		for _, d := range bins[p] {
+			deps = append(deps, "m/"+d)
+		}
+		add(map[string]any{"ImportPath": "m/" + p + ".test", "Deps": deps})
+	}
+	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// CHAOS-15336: the reach rows come from the integration build, so a program can reach a site only through a tagged file:
+// here d's test is //go:build integration and calls b.Name, and the head makes Name call the site Load. The untagged go
+// list does not link d to b, so the untagged links alone report d as missed (a red leg, never a narrower plan); with the
+// integration go list (--golist-integration) the assert credits a reacher that the untagged OR the integration links put
+// in the selection, here closure(Δ) of b.
+func TestReachStoreAssertCreditsTheIntegrationLinks(t *testing.T) {
+	sf := newStoreFixtureWith(t, map[string]string{"d/d_test.go": "//go:build integration\n\n" + reachTest("d", "\t_ = b.Name()\n")})
+	sf.branch(t, "tagged", map[string]string{"b/b.go": strings.Replace(storeReader, "func Name() string { return \"b\" }", "func Name() string { _, _ = Load(); return \"b\" }", 1)})
+	untagged := filepath.Join(sf.work, "golist-untagged.json")
+	integration := filepath.Join(sf.work, "golist-integration.json")
+	bins := map[string][]string{"a": nil, "b": nil, "c": {"b"}, "d": nil, "e": {"b"}, "f": {"b"}, "x": nil}
+	writeGoList(t, sf.f.root, untagged, bins)
+	bins["d"] = []string{"b"}
+	writeGoList(t, sf.f.root, integration, bins)
+	args := []string{"--reach-assert", sf.store, "--reach-store-sha", sf.s, "--golist", untagged}
+	t.Run("the_untagged_links_alone_miss_the_tagged_reacher", func(t *testing.T) {
+		res := reachRun(t, sf.f.root, reachEnv(), args...)
+		want := "reach-assert: b b.go: reacher(s) d of the head are outside the selection from the store of " + sf.s[:12]
+		if res.code != 1 || !strings.Contains(res.stdout, want) {
+			t.Fatalf("want exit 1 and %q:\n%s%s", want, res.stdout, res.stderr)
+		}
+	})
+	t.Run("the_integration_links_credit_it", func(t *testing.T) {
+		res := reachRun(t, sf.f.root, reachEnv(), append(append([]string{}, args...), "--golist-integration", integration)...)
+		if res.code != 0 || strings.Contains(res.stdout, "reach-assert: b ") || !strings.Contains(res.stdout, "program run(s)") {
+			t.Fatalf("want a computed green assert (exit 0), d credited through its integration links to b:\n%s%s", res.stdout, res.stderr)
+		}
+	})
+}
+
+// CHAOS-15336: the store of a commit stands only for a merge base on whose first-parent chain that commit is. A store of a
+// newer commit, or of a side-branch commit merged into main (an ancestor, but not a first parent), is refused: the closure
+// of every site. The check is bounded: git rev-list --first-parent <store>..<merge base> walks only the first-parent commits
+// the store commit does not hold, never all of main.
+func TestReachStoreRefusesAStoreOffTheFirstParentChain(t *testing.T) {
+	sf := newStoreFixture(t)
+	head, body := editStore(t, sf.good, func(l string) string { return l })
+	resealed := func(name, sha string) string {
+		return filepath.Dir(writeStore(t, filepath.Join(sf.work, name), reseal(head[3], sha, body)))
+	}
+	t.Run("a_store_of_a_newer_commit", func(t *testing.T) {
+		n := sf.branch(t, "ahead", map[string]string{"walked/data.txt": "data\n"})[0]
+		got, line := sf.storeVerdictOf(t, resealed("store-ahead", n), n, sf.s)
+		want := "reach store " + n[:12] + ": refused (the store commit " + n[:12] + " is not an ancestor of the merge base " + sf.s[:12] + ")"
+		if got != closureOfB || line != want {
+			t.Fatalf("got %q, line %q; want %s and %q", got, line, closureOfB, want)
+		}
+	})
+	t.Run("a_store_of_a_side_branch_commit_merged_into_main", func(t *testing.T) {
+		side := sf.branch(t, "side", map[string]string{"walked/side.txt": "side\n"})[0]
+		m1 := sf.branch(t, "main2", map[string]string{"walked/data.txt": "data\n"})[0]
+		sf.repo.git("merge", "-q", "--no-ff", "--no-edit", "-m", "merge side", "side")
+		m := sf.repo.git("rev-parse", "HEAD")
+		// The bound: from the merge the first-parent walk lists the merge and m1 and stops at S, which the side commit holds;
+		// 2 commits, whatever the history behind S.
+		walked := strings.Fields(sf.repo.git("rev-list", "--first-parent", side+".."+m))
+		if sf.repo.err != nil {
+			t.Fatal(sf.repo.err)
+		}
+		if len(walked) != 2 || walked[0] != m || walked[1] != m1 {
+			t.Fatalf("the first-parent walk %s..%s lists %q, want the merge and %s only", side[:12], m[:12], walked, m1[:12])
+		}
+		got, line := sf.storeVerdictOf(t, resealed("store-side", side), side, m)
+		want := "reach store " + side[:12] + ": refused (the store commit " + side[:12] + " is not on the first-parent chain of the merge base " + m[:12] + ")"
+		if got != closureOfB || line != want {
+			t.Fatalf("got %q, line %q; want %s and %q", got, line, closureOfB, want)
+		}
+	})
 }

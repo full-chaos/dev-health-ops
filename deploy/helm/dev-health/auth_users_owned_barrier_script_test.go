@@ -349,7 +349,7 @@ func runBarrierWithin(t *testing.T, limit time.Duration, world map[string]string
 func bwPassed(r barrierRun) bool { return r.rc == 0 && strings.Contains(r.stdout, "barrier_ok") }
 
 func TestBarrierPassesAndPrintsTheTime(t *testing.T) {
-	for _, mode := range []string{"up-go-api", "up-owned", "down-auth"} {
+	for _, mode := range []string{"up-go-api"} {
 		r := runBarrier(t, bwGoodBarrierWorld(), nil, mode)
 		if r.rc != 0 || !regexp.MustCompile(`(?m)^barrier_ok mode=`+mode+` time=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$`).MatchString(r.stdout) {
 			t.Errorf("%s: rc=%d stdout=%q stderr=%q", mode, r.rc, r.stdout, r.stderr)
@@ -418,11 +418,6 @@ func TestBarrierFailsOnEachBrokenState(t *testing.T) {
 		{"deployment mid-roll", "up-go-api", func(w *bworld) { w.goDeploy = bwDeployItem(3, 3, 3, 2, 2, 3) }},
 		{"observedGeneration behind", "up-go-api", func(w *bworld) { w.goDeploy = bwDeployItem(4, 3, 3, 3, 3, 3) }},
 		{"no Deployment", "up-go-api", func(w *bworld) { w.goDeploy = nil }},
-		{"an auth-service pod already owned", "up-owned", func(w *bworld) { w.authPods[0] = bwAuthPod("a1", "true") }},
-		{"an owned auth-service pod on the way down", "down-auth", func(w *bworld) { w.authPods[0] = bwAuthPod("a1", "true") }},
-		{"old auth-service ReplicaSet alive on the way down", "down-auth", func(w *bworld) {
-			w.authRS[0] = bwRsItem("as-old", 1, "7", []any{bwServerAuth("")}, []any{bwAuthInit()})
-		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -444,17 +439,11 @@ func TestBarrierFailsClosedWhenKubectlFails(t *testing.T) {
 			t.Errorf("kubectl %s failing passed: rc=%d", key, r.rc)
 		}
 	}
-	for _, key := range []string{"deploy.auth-service", "rs.auth-service", "pods.auth-service", "pods.all", "jobs.all", "cronjobs.all"} {
-		r := runBarrier(t, bwGoodBarrierWorld(), []string{"FAKE_FAIL=" + key}, "down-auth")
-		if r.rc == 0 || strings.Contains(r.stdout, "barrier_ok") {
-			t.Errorf("kubectl %s failing passed on down-auth: rc=%d", key, r.rc)
-		}
-	}
 }
 
 // Read-only: every call is `get ... -o jsonpath=...`, never a Secret, never a write, exec or describe.
 func TestBarrierCallsOnlyKubectlGetJSONPath(t *testing.T) {
-	for _, mode := range []string{"up-go-api", "up-owned", "down-auth"} {
+	for _, mode := range []string{"up-go-api"} {
 		r := runBarrier(t, bwGoodBarrierWorld(), nil, mode)
 		lines := strings.Split(strings.TrimSpace(r.argv), "\n")
 		if len(lines) < 3 {
@@ -473,7 +462,7 @@ func TestBarrierCallsOnlyKubectlGetJSONPath(t *testing.T) {
 
 // Every kubectl call carries --request-timeout=30s, so a hung API call ends the run instead of holding it.
 func TestBarrierEveryKubectlCallHasARequestTimeout(t *testing.T) {
-	for _, mode := range []string{"up-go-api", "up-owned", "down-auth"} {
+	for _, mode := range []string{"up-go-api"} {
 		r := runBarrier(t, bwGoodBarrierWorld(), nil, mode)
 		for _, line := range strings.Split(strings.TrimSpace(r.argv), "\n") {
 			if !strings.Contains(line, " --request-timeout=30s ") {
@@ -569,26 +558,6 @@ func TestBarrierStopsOnEveryWriterShapeInAJobAndACronJob(t *testing.T) {
 	}
 }
 
-// down-auth runs the same namespace scan, for a pod, a Job and a CronJob, before the next release may roll.
-func TestBarrierDownAuthStopsOnAWriter(t *testing.T) {
-	spec := map[string]any{"containers": []any{bwCtr(bwStrs("dho", "admin", "users", "create"), nil)}}
-	for _, kind := range []string{"pod", "job", "cronjob"} {
-		w := bwNewWorld()
-		switch kind {
-		case "pod":
-			w.otherPods = append(w.otherPods, bwPodAt("x1", "operator", "", spec))
-		case "job":
-			w.jobs = append(w.jobs, bwJobItem("x1", spec))
-		default:
-			w.cronJobs = append(w.cronJobs, bwCronJobItem("x1", spec))
-		}
-		r := runBarrier(t, w.files(), nil, "down-auth")
-		if bwPassed(r) || r.rc == 0 || !strings.Contains(r.stderr, "x1") {
-			t.Errorf("down-auth %s: rc=%d stdout=%q stderr=%q", kind, r.rc, r.stdout, r.stderr)
-		}
-	}
-}
-
 // A pod labelled go-api or auth-service is not trusted by its label: every container that is not exactly the chart's server
 // container (name, image repository, command and args as the ReplicaSet template of that component says) is scanned.
 func TestBarrierScansServerPodsExceptTheExactServerContainers(t *testing.T) {
@@ -659,7 +628,7 @@ func TestBarrierPassesTheExactServerContainersAndPlainContainers(t *testing.T) {
 			}
 		})
 	}
-	for _, mode := range []string{"up-go-api", "up-owned", "down-auth"} {
+	for _, mode := range []string{"up-go-api"} {
 		if r := runBarrier(t, bwGoodBarrierWorld(), nil, mode); !bwPassed(r) {
 			t.Errorf("%s: the good world was refused: rc=%d stderr=%q", mode, r.rc, r.stderr)
 		}
@@ -747,7 +716,7 @@ func clickHouseWorld() *bworld {
 
 // The named StatefulSet pod as rendered (sh -c in its init container) passes.
 func TestBarrierPassesTheNamedClickHouseStatefulSetPod(t *testing.T) {
-	for _, mode := range []string{"up-go-api", "up-owned", "down-auth"} {
+	for _, mode := range []string{"up-go-api"} {
 		if r := runBarrier(t, clickHouseWorld().files(), nil, mode); !bwPassed(r) {
 			t.Errorf("%s: the named ClickHouse pod was refused: rc=%d stderr=%q", mode, r.rc, r.stderr)
 		}

@@ -8,8 +8,9 @@ import (
 	"os"
 	"strings"
 	"syscall"
-	"unicode"
 	"unicode/utf8"
+
+	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
 
 // a1PySpace is Python's str \s as a Go regexp class (Go's own is ASCII): exactly the code points where str.isspace() is
@@ -144,7 +145,7 @@ func a1Repr(s string) string {
 			b.WriteString(`\t`)
 		case r < 0x20 || r == 0x7f:
 			fmt.Fprintf(&b, `\x%02x`, r)
-		case r < 0x7f || unicode.IsPrint(r):
+		case r < 0x7f || pythonparity.IsPrintable(r):
 			b.WriteRune(r)
 		case r < 0x100:
 			fmt.Fprintf(&b, `\x%02x`, r)

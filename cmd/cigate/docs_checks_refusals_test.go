@@ -26,7 +26,7 @@ type dcRow struct {
 	out   string
 }
 
-const dcRefusalRows = 91
+const dcRefusalRows = 90
 
 func dcPage(body string) string { return "<html><body>" + body + "</body></html>\n" }
 
@@ -103,15 +103,14 @@ func dcRefusalTable() []dcRow {
 		{name: "search index missing", ref: "S164-166 print ERROR search index not found, return 1", files: map[string]string{"q.json": dcOKQuery}, args: dcSearchArgs, rc: 1, err: "search index not found: site/search/search_index.json"},
 		{name: "search index is a directory", ref: "S164 is_file() false for a directory", files: map[string]string{"site/search/search_index.json/x": "1", "q.json": dcOKQuery}, args: dcSearchArgs, rc: 1, err: "search index not found"},
 		{name: "search index not UTF-8", ref: "S105,171 read_text: UnicodeDecodeError (a ValueError) -> ERROR, return 1", files: dcSearchFiles("{\"docs\": \"\xff\"}", dcOKQuery), args: dcSearchArgs, rc: 1, err: "ERROR:"},
-		{name: "search index is not JSON", ref: "S105,171 json.loads: JSONDecodeError -> ERROR, return 1", files: dcSearchFiles("not json", dcOKQuery), args: dcSearchArgs, rc: 1, err: "ERROR: Expecting value"},
+		{name: "search index is not JSON", ref: "S105,171 json.loads: JSONDecodeError -> ERROR, return 1", files: dcSearchFiles("not json", dcOKQuery), args: dcSearchArgs, rc: 1, err: "ERROR: invalid character"},
 		{name: "search index empty file", ref: "S105,171 json.loads: JSONDecodeError (empty)", files: dcSearchFiles("", dcOKQuery), args: dcSearchArgs, rc: 1, err: "ERROR: Expecting value"},
 		{name: "search index BOM", ref: "S105,171 json.loads: JSONDecodeError (a BOM is not whitespace)", files: dcSearchFiles("\ufeff"+dcIndexJSON, dcOKQuery), args: dcSearchArgs, rc: 1, err: "ERROR:"},
 		{name: "search index extra data", ref: "S105,171 json.loads: JSONDecodeError Extra data", files: dcSearchFiles(dcIndexJSON+" x", dcOKQuery), args: dcSearchArgs, rc: 1, err: "ERROR: Extra data"},
-		{name: "search index raw control character", ref: "S105,171 json.loads: JSONDecodeError Invalid control character", files: dcSearchFiles("{\"docs\": [{\"location\": \"a\tb\"}]}", dcOKQuery), args: dcSearchArgs, rc: 1, err: "ERROR: Invalid control character"},
+		{name: "search index raw control character", ref: "S105,171 json.loads: JSONDecodeError Invalid control character", files: dcSearchFiles("{\"docs\": [{\"location\": \"a\tb\"}]}", dcOKQuery), args: dcSearchArgs, rc: 1, err: "in string"},
 		{name: "search index trailing comma", ref: "S105,171 json.loads: JSONDecodeError", files: dcSearchFiles(`{"docs": [],}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "ERROR:"},
 		{name: "search index single quotes", ref: "S105,171 json.loads: JSONDecodeError", files: dcSearchFiles(`{'docs': []}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "ERROR:"},
 		{name: "search index leading zero number", ref: "S105,171 json.loads: JSONDecodeError (Extra data after 0)", files: dcSearchFiles(`{"docs": [], "n": 01}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "ERROR:"},
-		{name: "search index lone surrogate escape", ref: "S105 STRICTER: Python kept a lone surrogate in the str", files: dcSearchFiles(`{"docs": [{"location": "a/", "title": "\ud800"}]}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "lone surrogate"},
 		{name: "search index nested too deep", ref: "S105 STRICTER: Python raised RecursionError near 990 levels, Go refuses above 500", files: dcSearchFiles(`{"docs": [], "x": `+strings.Repeat("[", 600)+strings.Repeat("]", 600)+`}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "nesting deeper"},
 		{name: "search index is a list", ref: "S106 payload.get on a list: AttributeError (uncaught)", files: dcSearchFiles(`[1]`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "AttributeError"},
 		{name: "search index docs is not a list", ref: "S107-108 raise ValueError: search index has no docs array", files: dcSearchFiles(`{"docs": {}}`, dcOKQuery), args: dcSearchArgs, rc: 1, err: "search index has no docs array"},
@@ -144,9 +143,9 @@ func dcRefusalTable() []dcRow {
 		dcCase("search max_rank is a word", "S134,171 int('abc') raises ValueError -> ERROR, return 1", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": "abc"}]}`, "max_rank must be a number"),
 		dcCase("search max_rank is a list", "S134 int([1]) raises TypeError (uncaught)", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": [1]}]}`, "TypeError"),
 		dcCase("search max_rank is an object", "S134 int({...}) raises TypeError (uncaught)", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": {"a": 1}}]}`, "TypeError"),
-		dcCase("search max_rank is NaN", "S134,171 int(nan) raises ValueError -> ERROR, return 1", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": NaN}]}`, "cannot convert float NaN"),
-		dcCase("search max_rank is infinity", "S134 int(inf) raises OverflowError (uncaught)", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": Infinity}]}`, "OverflowError"),
-		dcCase("search max_rank is negative infinity", "S134 int(-inf) raises OverflowError (uncaught)", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": -Infinity}]}`, "OverflowError"),
+		dcCase("search max_rank is NaN", "S134,171 json.loads read NaN; the one JSON reader refuses it (CHAOS-15213 slice C2)", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": NaN}]}`, "ERROR: invalid character"),
+		dcCase("search max_rank is infinity", "S134 json.loads read Infinity; the one JSON reader refuses it (CHAOS-15213 slice C2)", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": Infinity}]}`, "ERROR: invalid character"),
+		dcCase("search max_rank is negative infinity", "S134 json.loads read -Infinity; the one JSON reader refuses it (CHAOS-15213 slice C2)", `{"queries": [{"query": "alpha", "expected": "/a/", "max_rank": -Infinity}]}`, "ERROR: invalid character"),
 		{name: "search failing query reported", ref: "S205-209 print ERROR failures, return 1", files: dcSearchFiles(`{"docs": [{"location": "a/", "title": "A", "text": "alpha"}, {"location": "b/", "title": "B", "text": "beta"}]}`, `{"queries": [{"query": "alpha", "expected": "/b/", "max_rank": 1}]}`), args: dcSearchArgs, rc: 1, out: "expected /b/ at rank <= 1, found 2; top=/a/"},
 		{name: "search report parent is a file", ref: "S175 Path.mkdir(parents=True, exist_ok=True): FileExistsError", files: map[string]string{"site/search/search_index.json": dcIndexJSON, "q.json": dcOKQuery, "blocked": "x"}, args: []string{"docs", "check-docs-search", "--site-dir", "site", "--queries", "q.json", "--report", "blocked/r.tsv"}, rc: 1, err: "Error"},
 		{name: "search report is a directory", ref: "S177 Path.open('w'): IsADirectoryError", files: map[string]string{"site/search/search_index.json": dcIndexJSON, "q.json": dcOKQuery, "rdir/x": "1"}, args: []string{"docs", "check-docs-search", "--site-dir", "site", "--queries", "q.json", "--report", "rdir"}, rc: 1, err: "IsADirectoryError"},

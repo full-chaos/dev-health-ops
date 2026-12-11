@@ -230,9 +230,9 @@ The Go verb refuses these (exit 1, no stdout, one stderr line `cigate: refused (
 
 | input | Python 3.14.7 (and 3.12.3) |
 | --- | --- |
-| a JSON string with a lone surrogate (`\ud800`) in a field the TSV writes | rc 1, `UnicodeEncodeError` |
-| the same in a key nothing writes | rc 0 |
-| JSON nested deeper than 200 | rc 0 (its limit is higher) |
+| a JSON string with a lone surrogate (`\ud800`) in a field the TSV writes | rc 1, `UnicodeEncodeError` (now: the field reads as U+FFFD and the snapshot is stale: rc 1, `ValueError`) |
+| the same in a key nothing writes | rc 0 (unchanged) |
+| JSON nested deeper than 200 | rc 0 (unchanged; deeper than 500 is refused) |
 | `publication_classification` / `artifact_type` values of mixed types (None next to str) | rc 1, `TypeError: '<' not supported ...` |
 | two or more numeric (bool/int/float) classification or artifact-type values | sorts them; rc 0 when the snapshots match |
 | `rows` a str, an empty str, or an object; a row given as a list of pairs | iterates it (`dict()` of the items); rc 0 or rc 1 by shape |
@@ -280,8 +280,7 @@ Each row is in the refusal table `cmd/cigate/docs_checks_refusals_test.go` (96 r
   negative number, `"-a b"`, `--site-dir=-x`), no empty value (`Path("")` is `.` in Python). Exit code 2 and a usage line; the text differs from argparse's.
 - A bracketed netloc (`//[::1]/x`): validated as an IP address by the one URL splitter of every docs check (CHAOS-15213 slice C1); a valid one passes as a link to another site, an unclosed or invalid one is refused with the Python text. Before the merge of the two splitters the link and search checks refused every bracketed netloc (STRICTER).
   (an unclosed or stray bracket is Python's own `Invalid IPv6 URL`).
-- JSON: a lone surrogate escape (`"\ud800"`) is refused (the Python str keeps it); nesting deeper than 500 is refused (Python raises
-  `RecursionError` near 990); the error text of a malformed file is Go's, not `JSONDecodeError`'s, with the same exit code. NaN, Infinity and -Infinity are accepted as Python does.
+- JSON (one reader for the search checks and validate-inventory-review since CHAOS-15213 slice C2, built on encoding/json): NaN, Infinity, -Infinity and a float beyond the float range are refused (Python read nan and inf); a lone surrogate escape reads as U+FFFD (the Python str keeps it); nesting deeper than 500 is refused (Python raises `RecursionError` near 990); an integer literal of more than 4300 digits is refused; the error text of a malformed file is encoding/json's, not `JSONDecodeError`'s, with the same exit code; a repeated key keeps its first position and its last value, as in Python.
 - Search fields: `location`, `title`, `text`, `query`, `expected` must be strings (Python took `str()` of a truthy number, list or object);
   `max_rank` as a non-empty string is refused (Python parsed it with `int()`). Falsy values still mean the default as in Python.
 - Page names that are not UTF-8 and a named pipe named `*.html` are refused (Python listed the first and blocked on the second).

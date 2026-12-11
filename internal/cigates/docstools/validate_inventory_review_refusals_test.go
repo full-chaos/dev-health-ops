@@ -90,6 +90,43 @@ func TestValidateInventoryUnreadableInputs(t *testing.T) {
 	}
 }
 
+// The JSON reader of the inventory is the one of the search check (encoding/json, CHAOS-15213 slice C2): a lone
+// surrogate escape reads as U+FFFD and nesting up to 500 levels is read, as in Python; nesting deeper than 500 and a
+// NaN are refused.
+func TestValidateInventoryJSONReader(t *testing.T) {
+	base := func(t *testing.T) string { ivLiveTree(t); return mustRead(t, ivGenerated) }
+	for _, c := range []struct {
+		name, want string
+		code       int
+		edit       func(s string) string
+	}{
+		{"lone surrogate in a written field", "Committed snapshot is stale", 1, func(s string) string {
+			return strings.Replace(s, "plain note", `plain \ud800 note`, 1)
+		}},
+		{"lone surrogate in an unwritten key", "Validated 4 factual ops rows", 0, func(s string) string {
+			return strings.Replace(s, `"counts": {}`, `"counts": {"x": "\ud800"}`, 1)
+		}},
+		{"nesting of 300 levels", "Validated 4 factual ops rows", 0, func(s string) string {
+			return strings.Replace(s, `"counts": {}`, `"counts": `+strings.Repeat("[", 300)+strings.Repeat("]", 300), 1)
+		}},
+		{"nesting deeper than 500", "JSON nesting deeper than 500 is refused", 1, func(s string) string {
+			return strings.Replace(s, `"counts": {}`, `"counts": `+strings.Repeat("[", 600)+strings.Repeat("]", 600), 1)
+		}},
+		{"NaN in an unwritten key", "JSONDecodeError", 1, func(s string) string {
+			return strings.Replace(s, `"counts": {}`, `"counts": {"x": NaN}`, 1)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			run := runCigate(t)
+			ivSetJSON(t, c.edit(base(t)))
+			code, stdout, stderr := run("validate-inventory-review")
+			if code != c.code || !strings.Contains(stdout+stderr, c.want) {
+				t.Errorf("rc %d stdout %q stderr %q; want rc %d holding %q", code, stdout, stderr, c.code, c.want)
+			}
+		})
+	}
+}
+
 // Shapes the port refuses although Python went on (or refused with a different message); README "Stricter than
 // Python". Each refuses with exit 1, no stdout and one stricter-refusal line on stderr.
 func TestValidateInventoryStricterThanPython(t *testing.T) {
@@ -98,15 +135,6 @@ func TestValidateInventoryStricterThanPython(t *testing.T) {
 		name, python string
 		edit         func(t *testing.T, text string)
 	}{
-		{"lone surrogate in a written field", "rc 1, UnicodeEncodeError", func(t *testing.T, s string) {
-			ivSetJSON(t, strings.Replace(s, "plain note", `plain \ud800 note`, 1))
-		}},
-		{"lone surrogate in an unwritten key", "rc 0", func(t *testing.T, s string) {
-			ivSetJSON(t, strings.Replace(s, `"counts": {}`, `"counts": {"x": "\ud800"}`, 1))
-		}},
-		{"nesting deeper than 200", "rc 0", func(t *testing.T, s string) {
-			ivSetJSON(t, strings.Replace(s, `"counts": {}`, `"counts": `+strings.Repeat("[", 300)+strings.Repeat("]", 300), 1))
-		}},
 		{"classification None next to str", "rc 1, TypeError: '<' not supported between instances of 'NoneType' and 'str'", func(t *testing.T, s string) {
 			ivSetJSON(t, strings.Replace(s, `"publication_classification": "excluded-internal"`, `"publication_classification": null`, 1))
 		}},

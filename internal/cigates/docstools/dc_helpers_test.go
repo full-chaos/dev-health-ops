@@ -232,25 +232,50 @@ func TestHelperNormalizeURLMatchesPython(t *testing.T) {
 	}
 }
 
-var dcSurrogateRepr = regexp.MustCompile(`\\\\ud[89a-f][0-9a-f]{2}`)
+var (
+	dcSurrogateRepr = regexp.MustCompile(`\\\\ud[89a-f][0-9a-f]{2}`)
+	dcNaNOrInfRepr  = regexp.MustCompile(`\b-?(nan|inf)\b`)
+)
 
+// The recorded json.loads rows against the one JSON reader (encoding/json, CHAOS-15213 slice C2). Pinned differences:
+// NaN, Infinity, -Infinity and a float literal beyond the float range are refused (Python read them as nan or inf), and
+// a lone surrogate escape reads as U+FFFD (Python kept the surrogate). Nesting deeper than 500 is refused.
 func TestHelperJSONLoadsMatchesPython(t *testing.T) {
+	refused, replaced := 0, 0
 	for _, r := range helperRows(t, "jsonloads") {
 		in := r.str(t, r.In)
 		v, err := dcParseJSON(in)
-		// Refused on purpose (README, "Stricter than Python"): a lone surrogate escape and nesting deeper than 500.
-		stricter := dcSurrogateRepr.MatchString(string(r.Out)) || strings.Count(in, "[") > dcJSONMaxDepth
-		switch {
-		case r.Err != nil:
+		if r.Err != nil {
 			if err == nil {
 				t.Errorf("json %.60q: Python raised %s, Go gave %s", in, *r.Err, v.repr())
 			}
-		case stricter && err != nil:
-		case err != nil:
-			t.Errorf("json %.60q: Go refused (%v), Python gave %.60s", in, err, r.str(t, r.Out))
-		case v.repr() != r.str(t, r.Out):
-			t.Errorf("json %.60q: Go %.60s, Python %.60s", in, v.repr(), r.str(t, r.Out))
+			continue
 		}
+		want := r.str(t, r.Out)
+		switch {
+		case strings.Count(in, "[") > dcJSONMaxDepth:
+			if err == nil {
+				t.Errorf("json %.60q: nesting deeper than %d was read", in, dcJSONMaxDepth)
+			}
+		case dcNaNOrInfRepr.MatchString(want):
+			refused++
+			if err == nil {
+				t.Errorf("json %.60q: Python gave %.60s, Go read it as %s", in, want, v.repr())
+			}
+		case err != nil:
+			t.Errorf("json %.60q: Go refused (%v), Python gave %.60s", in, err, want)
+		default:
+			if dcSurrogateRepr.MatchString(string(r.Out)) {
+				replaced++
+				want = regexp.MustCompile(`\\ud[89a-f][0-9a-f]{2}`).ReplaceAllString(want, "\ufffd")
+			}
+			if v.repr() != want {
+				t.Errorf("json %.60q: Go %.60s, Python %.60s", in, v.repr(), want)
+			}
+		}
+	}
+	if refused != 9 || replaced != 4 {
+		t.Errorf("%d rows refused and %d rows with a replaced surrogate; pinned 9 and 4", refused, replaced)
 	}
 }
 
@@ -408,5 +433,83 @@ func TestURLSplitPlantedInputsKeepTheirVerdict(t *testing.T) {
 		if got := puUnquote(r.in); got != r.unquote {
 			t.Errorf("unquote(%q) = %q, want %q", r.in, got, r.unquote)
 		}
+	}
+}
+
+// The two real JSON inputs of the docs checks read as before (CHAOS-15213 slice C2): the committed inventory (row_count
+// equals the rows, each row an object whose string fields are strings or null) and the search acceptance queries.
+func TestJSONReaderReadsTheRealDocsInputs(t *testing.T) {
+	root := repoRootForDocs(t)
+	text, err := a1ReadText(filepath.Join(root, "docs-data", "inventory", "documentation-inventory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := dcParseJSON(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, ok := inv.get("row_count")
+	if !ok || count.kind != dcJInt {
+		t.Fatalf("row_count %v", count)
+	}
+	rows, ok := inv.get("rows")
+	if !ok || rows.kind != dcJArray {
+		t.Fatalf("rows %v", rows)
+	}
+	if int64(len(rows.arr)) != count.i.Int64() || len(rows.arr) < 100 {
+		t.Errorf("%d rows, row_count %v", len(rows.arr), count.i)
+	}
+	for i, r := range rows.arr {
+		if r.kind != dcJObject {
+			t.Fatalf("row %d is a %s", i, r.typeName())
+		}
+		for _, f := range []string{"source_repo", "source_path", "artifact_type", "publication_classification"} {
+			if v, ok := r.get(f); !ok || v.kind != dcJString {
+				t.Errorf("row %d: %s is not a string", i, f)
+			}
+		}
+	}
+	text, err = a1ReadText(filepath.Join(root, "docs-data", "search-acceptance.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	queries, err := dcParseJSON(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, ok := queries.get("queries")
+	if !ok || list.kind != dcJArray || len(list.arr) == 0 {
+		t.Fatalf("queries %v", list)
+	}
+	for i, q := range list.arr {
+		for _, f := range []string{"query", "expected"} {
+			if v, ok := q.get(f); !ok || v.kind != dcJString || v.s == "" {
+				t.Errorf("query %d: %s is not a non-empty string", i, f)
+			}
+		}
+	}
+}
+
+// repr() of a str escapes every code point CPython 3.14 does not print, including the ones Go's Unicode 17 table prints
+// (U+1AD0 and U+088F were added after 3.14's table): a string inside a JSON list or object reaches the TSV cells and
+// the notes of validate-inventory-review through this repr.
+func TestReprEscapesCodePointsPythonDoesNotPrint(t *testing.T) {
+	for _, c := range [][2]string{
+		{"\u1ad0", `'\u1ad0'`},
+		{"a\u088fb", `'a\u088fb'`},
+		{"\u00e9\u4e2d", "'\u00e9\u4e2d'"},
+		{"\u00a0", `'\xa0'`},
+		{"\U0001f600", "'\U0001f600'"},
+	} {
+		if got := a1Repr(c[0]); got != c[1] {
+			t.Errorf("a1Repr(%+q) = %s, want %s", c[0], got, c[1])
+		}
+	}
+	v, err := dcParseJSON(`{"notes": ["\u1ad0", {"k": "\u1ad0"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := v.repr(), `{'notes': ['\u1ad0', {'k': '\u1ad0'}]}`; got != want {
+		t.Errorf("repr = %s, want %s", got, want)
 	}
 }

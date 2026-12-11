@@ -10,7 +10,7 @@ import (
 // the link). filepath.Join, Dir, Clean and Abs clean ".." lexically, which made the tree walk, the report parent and
 // the walk below a linked site directory differ from Python. os.Getwd is banned everywhere (it returns the logical $PWD, Python's os.getcwd the physical one).
 func TestDocsChecksCleanNoUserPath(t *testing.T) {
-	for _, name := range []string{"a1_pyhelp.go", "dc_args.go", "dc_links.go", "dc_pyhelp.go", "dc_pyjson.go", "dc_search.go"} {
+	for _, name := range []string{"a1_pyhelp.go", "dc_args.go", "dc_links.go", "dc_pyhelp.go", "dc_json.go", "dc_search.go"} {
 		raw, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

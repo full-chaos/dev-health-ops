@@ -45,18 +45,25 @@ func decodeDocs(t *testing.T, raw []byte) []yamlMap {
 
 // authPostgresProbeViolations checks the readiness probe of the postgres container of the auth-postgres Deployment (the one the proof waits on).
 func authPostgresProbeViolations(docs []yamlMap) []string {
-	var command []any
+	var deployments []yamlMap
 	for _, doc := range docs {
-		if doc["kind"] != "Deployment" || asString(asMap(doc["metadata"])["name"]) != "auth-postgres" {
-			continue
-		}
-		podSpec := asMap(asMap(asMap(doc["spec"])["template"])["spec"])
-		for _, c := range asList(podSpec["containers"]) {
-			if asMap(c)["name"] == "postgres" {
-				command = asList(asMap(asMap(asMap(c)["readinessProbe"])["exec"])["command"])
-			}
+		if doc["kind"] == "Deployment" && asString(asMap(doc["metadata"])["name"]) == "auth-postgres" {
+			deployments = append(deployments, doc)
 		}
 	}
+	if len(deployments) != 1 {
+		return []string{fmt.Sprintf("found %d Deployments named auth-postgres, want exactly 1", len(deployments))}
+	}
+	var postgres []yamlMap
+	for _, c := range asList(asMap(asMap(asMap(deployments[0]["spec"])["template"])["spec"])["containers"]) {
+		if asMap(c)["name"] == "postgres" {
+			postgres = append(postgres, asMap(c))
+		}
+	}
+	if len(postgres) != 1 {
+		return []string{fmt.Sprintf("found %d containers named postgres in auth-postgres, want exactly 1", len(postgres))}
+	}
+	command := asList(asMap(asMap(postgres[0]["readinessProbe"])["exec"])["command"])
 	if len(command) == 0 || command[0] != "pg_isready" {
 		return []string{"the proof's postgres container has no pg_isready readiness probe"}
 	}
@@ -75,6 +82,8 @@ func TestAuthK8sProofPostgresProbeGuardFiresPerPlantedDefect(t *testing.T) {
 	for _, tc := range []struct{ name, manifest, want string }{
 		{"pg_isready only a later argument, no -h of its own", fmt.Sprintf(head, "auth-postgres") + probe("[sh, -c, pg_isready, --, -h, 127.0.0.1]"), "no pg_isready readiness probe"},
 		{"auth-postgres has no probe, a later Deployment has one", fmt.Sprintf(head, "auth-postgres") + "---\n" + fmt.Sprintf(head, "auth-postgres-secondary") + probe("[pg_isready, -h, 127.0.0.1]"), "no pg_isready readiness probe"},
+		{"two auth-postgres Deployments, the second with a renamed container and no probe", fmt.Sprintf(head, "auth-postgres") + probe("[pg_isready, -h, 127.0.0.1]") + "---\n" + strings.Replace(fmt.Sprintf(head, "auth-postgres"), "name: postgres", "name: sidecar", 1), "2 Deployments named auth-postgres"},
+		{"one Deployment with two postgres containers", fmt.Sprintf(head, "auth-postgres") + probe("[pg_isready, -h, 127.0.0.1]") + "        - name: postgres\n", "2 containers named postgres"},
 		{"-h without the loopback address", fmt.Sprintf(head, "auth-postgres") + probe("[pg_isready, -h, -U, 127.0.0.1]"), "uses the unix socket"},
 	} {
 		got := strings.Join(authPostgresProbeViolations(decodeDocs(t, []byte(tc.manifest))), "\n")

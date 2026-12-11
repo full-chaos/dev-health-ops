@@ -1,8 +1,10 @@
 package workflows_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,20 +34,54 @@ func TestGoAPIToolsRuntimeStageInstallsCACertificates(t *testing.T) {
 	}
 }
 
-// caBundleTestLine is a whole shell line that runs `test -s` (or -f) on the bundle inside the built image.
-var caBundleTestLine = regexp.MustCompile(`^\s*docker run .*--entrypoint test\s+\S+\s+-[sf]\s+/etc/ssl/certs/ca-certificates\.crt\s*$`)
+const (
+	caBuildStep  = "Check CA bundle in the built image"
+	caRetryStep  = "Retry check CA bundle in the built image after a failed first try"
+	caAssertStep = "Assert CA bundle exists"
+)
 
-// dockerImagesChecksCABundle reports whether go-api-tools-build has the step "Assert CA bundle exists" and that step
-// runs a file test of the bundle in the built image; a step that only names the path does not count.
-func dockerImagesChecksCABundle(doc yamlMap) bool {
-	for _, step := range stepsOf(jobsOf(doc)["go-api-tools-build"]) {
-		if asString(step["name"]) != "Assert CA bundle exists" {
-			continue
+func caStepNamed(steps []yamlMap, name string) yamlMap {
+	for _, step := range steps {
+		if asString(step["name"]) == name {
+			return step
 		}
-		for _, line := range strings.Split(asString(step["run"]), "\n") {
-			if caBundleTestLine.MatchString(line) {
-				return true
-			}
+	}
+	return nil
+}
+
+// caBuildTag is the image tag a check step loads into the local daemon; empty when the step does not load.
+func caBuildTag(step yamlMap) string {
+	with := asMap(step["with"])
+	if step == nil || fmt.Sprint(with["load"]) != "true" {
+		return ""
+	}
+	return asString(with["tags"])
+}
+
+// dockerImagesChecksCABundle reports whether go-api-tools-build asserts the CA bundle in the image its two check steps
+// build: the assert step runs exactly `docker run --rm --entrypoint test <image> (-s|-f) <bundle>`, under the build step's
+// if, without continue-on-error.
+func dockerImagesChecksCABundle(doc yamlMap) bool {
+	steps := stepsOf(jobsOf(doc)["go-api-tools-build"])
+	build, retry, assert := caStepNamed(steps, caBuildStep), caStepNamed(steps, caRetryStep), caStepNamed(steps, caAssertStep)
+	if build == nil || retry == nil || assert == nil {
+		return false
+	}
+	image := caBuildTag(build)
+	if image == "" || caBuildTag(retry) != image {
+		return false
+	}
+	if v, set := assert["continue-on-error"]; set && fmt.Sprint(v) != "false" {
+		return false
+	}
+	if _, set := assert["if"]; set && !ifSame(asString(assert["if"]), asString(build["if"])) {
+		return false
+	}
+	for _, line := range strings.Split(asString(assert["run"]), "\n") {
+		words, ok := shlexSplit(line)
+		if ok && len(words) == 8 && slices.Equal(words[:5], []string{"docker", "run", "--rm", "--entrypoint", "test"}) &&
+			words[5] == image && (words[6] == "-s" || words[6] == "-f") && words[7] == "/etc/ssl/certs/ca-certificates.crt" {
+			return true
 		}
 	}
 	return false
@@ -58,8 +94,28 @@ func TestDockerImagesWorkflowChecksTheCABundleInTheBuiltImage(t *testing.T) {
 	}
 }
 
+func caStep(steps []any, name string) yamlMap {
+	for _, s := range steps {
+		if asString(asMap(s)["name"]) == name {
+			return asMap(s)
+		}
+	}
+	return nil
+}
+
+// The run line is read as shell words: a quoted bundle path is the same check.
+func TestDockerImagesCABundleGuardAcceptsAQuotedBundlePath(t *testing.T) {
+	doc := loadWf(t, rootOf(t), "docker-images.yml")
+	step := caStep(asList(asMap(jobsOf(doc)["go-api-tools-build"])["steps"]), "Assert CA bundle exists")
+	step["run"] = "docker run --rm --entrypoint test ghcr.io/full-chaos/go-api-tools-ca-check:local -s '/etc/ssl/certs/ca-certificates.crt'"
+	if !dockerImagesChecksCABundle(doc) {
+		t.Fatal("the guard refused a CA bundle check whose path is single-quoted")
+	}
+}
+
 func TestDockerImagesCABundleGuardFiresPerPlantedDefect(t *testing.T) {
 	const assertStep = "Assert CA bundle exists"
+	const retryStep = "Retry check CA bundle in the built image after a failed first try"
 	for _, tc := range []struct {
 		name string
 		edit func(steps []any) []any
@@ -89,6 +145,22 @@ func TestDockerImagesCABundleGuardFiresPerPlantedDefect(t *testing.T) {
 					asMap(s)["run"] = "docker run --rm --entrypoint test ghcr.io/full-chaos/go-api-tools-ca-check:local -s /etc/ssl/certs/other.crt # /etc/ssl/certs/ca-certificates.crt"
 				}
 			}
+			return steps
+		}},
+		{"the assert step checks another image", func(steps []any) []any {
+			caStep(steps, assertStep)["run"] = "docker run --rm --entrypoint test alpine:3 -s /etc/ssl/certs/ca-certificates.crt"
+			return steps
+		}},
+		{"the assert step is skipped by an if that is never true", func(steps []any) []any {
+			caStep(steps, assertStep)["if"] = "${{ false }}"
+			return steps
+		}},
+		{"the assert step sets continue-on-error", func(steps []any) []any {
+			caStep(steps, assertStep)["continue-on-error"] = true
+			return steps
+		}},
+		{"the retry step tags another image", func(steps []any) []any {
+			asMap(caStep(steps, retryStep)["with"])["tags"] = "ghcr.io/full-chaos/go-api-tools-ca-check:other"
 			return steps
 		}},
 	} {

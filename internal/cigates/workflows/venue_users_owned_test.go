@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/platform/usersownedswitch"
 )
 
 // CHAOS-13356 (PR-V of CHAOS-13351): every venue and CI leg runs with users owned by auth-service, as prod does
@@ -216,7 +218,11 @@ func TestEveryVenueGoAPIStartSetsUsersOwned(t *testing.T) {
 // composeUsersOwned reports whether the parsed environment of a compose service defaults AUTH_USERS_OWNED to true.
 func composeUsersOwned(env map[string]*string) bool {
 	v := env["AUTH_USERS_OWNED"]
-	return v != nil && *v == "true"
+	if v == nil {
+		return false
+	}
+	lookup := func(string) (string, bool) { return expandDefaults(*v, nil), true }
+	return usersownedswitch.Parse(lookup) == usersownedswitch.ClassOwned
 }
 
 func withKey(env map[string]*string, key, value string) map[string]*string {
@@ -355,6 +361,8 @@ func TestComposeUsersOwnedParsesLikeComposeAndTheRuntime(t *testing.T) {
 		{"default without a colon is true", `${AUTH_USERS_OWNED-true}`, true},
 		{"colon default is true", `${AUTH_USERS_OWNED:-true}`, true},
 		{"literal quotes in the value are not true: the runtime rejects them", `'"true"'`, false},
+		{"a default with a trailing space is owned: the runtime trims", `${AUTH_USERS_OWNED:-true }`, true},
+		{"upper case TRUE is owned: the runtime lower-cases", `"TRUE"`, true},
 	} {
 		path := filepath.Join(t.TempDir(), "compose.yml")
 		if err := os.WriteFile(path, []byte("services:\n  auth-service:\n    environment:\n      AUTH_USERS_OWNED: "+tc.value+"\n"), 0o644); err != nil {

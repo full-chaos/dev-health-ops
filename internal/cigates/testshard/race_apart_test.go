@@ -2,12 +2,13 @@ package testshard_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
 )
 
 // CHAOS-13958: three heavy packages in one race batch ran 1.2-2.0x their time alone (race leg 13: 881, 1037, 1280 s). The race
@@ -174,8 +175,8 @@ func TestTheRacePlanWithoutApartRowsStacksHeavyPackages(t *testing.T) {
 	t.Logf("%d legs, no apart rows: %v", oldPlanLegs, d)
 }
 
-// raceApartAwk runs ci/go_race_shard.awk (rserial, apart) on packages m/<name> with the given rows.
-func raceApartAwk(t *testing.T, shard, count int, pkgs []string, weights, splits, apart string, extra ...string) (string, string, error) {
+// raceApartFixturePlan runs the race plan (rserial, apart) on packages m/<name> with the given rows.
+func raceApartFixturePlan(t *testing.T, shard, count int, pkgs []string, weights, splits, apart string, extra ...string) shardplan.Result {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name, text string) string {
@@ -185,24 +186,18 @@ func raceApartAwk(t *testing.T, shard, count int, pkgs []string, weights, splits
 		}
 		return p
 	}
-	cmd := exec.Command("awk", "-v", "mod=m", "-v", "shard="+strconv.Itoa(shard), "-v", "count="+strconv.Itoa(count),
-		"-v", "weights="+write("w.tsv", weights), "-v", "splits="+write("s.tsv", splits), "-v", "rserial=1", "-v", "rk=1.5",
-		"-v", "apart="+write("a.tsv", apart))
-	// extra: "solo=<rows>" or "pin=<rows>": a table written to a file and passed as that variable.
+	vars := map[string]string{"mod": "m", "shard": strconv.Itoa(shard), "count": strconv.Itoa(count),
+		"weights": write("w.tsv", weights), "splits": write("s.tsv", splits), "rserial": "1", "rk": "1.5", "apart": write("a.tsv", apart)}
+	// extra: "solo=<rows>" or "pin=<rows>": a table written to a file and passed as that setting.
 	for _, e := range extra {
 		k, rows, _ := strings.Cut(e, "=")
-		cmd.Args = append(cmd.Args, "-v", k+"="+write(k+".tsv", rows))
+		vars[k] = write(k+".tsv", rows)
 	}
-	cmd.Args = append(cmd.Args, "-f", filepath.Join(repoRoot(t), "ci", "go_race_shard.awk"))
 	in := ""
 	for _, p := range pkgs {
 		in += "m/" + p + "\n"
 	}
-	cmd.Stdin = strings.NewReader(in)
-	var out, errb strings.Builder
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	err := cmd.Run()
-	return out.String(), errb.String(), err
+	return planRun(t, vars, in)
 }
 
 func TestTheRacePlanRefusesABadApartRowAndWarnsWhenNoLegIsFree(t *testing.T) {
@@ -229,20 +224,21 @@ func TestTheRacePlanRefusesABadApartRowAndWarnsWhenNoLegIsFree(t *testing.T) {
 		{"pinned heavy not planned", "heavy\tr\t500\n", "heavy r is solo or pinned"},
 	} {
 		// q is solo and r pinned, and neither is in this run's packages: the row is refused when the file is read.
-		_, errs, err := raceApartAwk(t, 1, 2, pkgs, weights+"q\t50\nr\t50\n", splits, c.apart, "solo=q\tx\n", "pin=r\tx\n")
-		if err == nil || !strings.Contains(errs, c.want) {
-			t.Errorf("%s: want a refusal %q, got err %v\n%s", c.name, c.want, err, errs)
+		r := raceApartFixturePlan(t, 1, 2, pkgs, weights+"q\t50\nr\t50\n", splits, c.apart, "solo=q\tx\n", "pin=r\tx\n")
+		if r.Code == 0 || !strings.Contains(r.Stderr, c.want) {
+			t.Errorf("%s: want a refusal %q, got exit %d\n%s", c.name, c.want, r.Code, r.Stderr)
 		}
 	}
 	// Three heavy packages on two legs: one leg takes two, and that leg says so.
 	var warns []string
 	place := map[string]int{}
 	for k := 1; k <= 2; k++ {
-		out, errs, err := raceApartAwk(t, k, 2, pkgs, weights, splits, "heavy\ta\t500\nheavy\tb\t400\nheavy\tc\t300\n")
-		if err != nil {
-			t.Fatalf("leg %d: %v\n%s", k, err, errs)
+		r := raceApartFixturePlan(t, k, 2, pkgs, weights, splits, "heavy\ta\t500\nheavy\tb\t400\nheavy\tc\t300\n")
+		if r.Code != 0 {
+			t.Fatalf("leg %d: %v", k, planErr(r))
 		}
-		for _, l := range strings.Split(strings.TrimSpace(errs), "\n") {
+		out := r.Stdout
+		for _, l := range strings.Split(strings.TrimSpace(r.Stderr), "\n") {
 			if l != "" {
 				warns = append(warns, l)
 			}
@@ -259,11 +255,11 @@ func TestTheRacePlanRefusesABadApartRowAndWarnsWhenNoLegIsFree(t *testing.T) {
 	for _, num := range []string{"1", "01"} {
 		var partLeg, heavyLeg int
 		for k := 1; k <= 3; k++ {
-			out, errs, err := raceApartAwk(t, k, 3, pkgs, weights, splits, "heavy\ta\t500\npart\ts\t"+num+"\n")
-			if err != nil {
-				t.Fatalf("part %s, leg %d: %v\n%s", num, k, err, errs)
+			r := raceApartFixturePlan(t, k, 3, pkgs, weights, splits, "heavy\ta\t500\npart\ts\t"+num+"\n")
+			if r.Code != 0 {
+				t.Fatalf("part %s, leg %d: %v", num, k, planErr(r))
 			}
-			for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+			for _, l := range strings.Split(strings.TrimSpace(r.Stdout), "\n") {
 				f := strings.Split(l, "\t")
 				if f[0] == "m/a" {
 					heavyLeg = k

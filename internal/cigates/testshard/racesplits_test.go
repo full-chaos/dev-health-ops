@@ -7,17 +7,18 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
 )
 
 // CHAOS-13833: a race leg runs a package of ci/go_race_splits.tsv as PARTS parts of its top-level test names, cut by
-// ci/go_race_split_weights.tsv with the cutter of the test legs (ci/go_race_shard.awk names mode, restpart = the last part).
+// ci/go_race_split_weights.tsv with the cutter of the test legs (shardplan cut, restpart = the last part).
 // These cells hold the tables whole and the cut exact: every top-level test of the -race build in exactly one part, a test with
 // no row red here (and, unmeasured, in the last part at run time, never dropped), the two heaviest tests in different parts, and
 // the anchored -run pattern of each part matching its own names only.
@@ -133,19 +134,16 @@ func testFuncName(d ast.Decl) (string, bool) {
 	return fd.Name.Name, true
 }
 
-// raceSplitCut runs the race legs' cut (ci/go_race_shard.awk names mode with restpart = parts) over the listed names: part -> names.
-func raceSplitCut(t *testing.T, root, key string, parts int, listed []string, weights string) map[int][]string {
+// raceSplitCut runs the race legs' cut (shardplan cut with restpart = parts) over the listed names: part -> names.
+func raceSplitCut(t *testing.T, key string, parts int, listed []string, weights string) map[int][]string {
 	t.Helper()
-	cmd := exec.Command("awk", "-v", "cutkey="+key, "-v", "cutparts="+strconv.Itoa(parts), "-v", "restpart="+strconv.Itoa(parts),
-		"-v", "tests="+weights, "-f", filepath.Join(root, "ci", "go_race_shard.awk"))
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	cmd.Stdin = strings.NewReader(strings.Join(listed, "\n") + "\n")
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("the race cut of %s: %v", key, err)
+	r := planRun(t, map[string]string{"cutkey": key, "cutparts": strconv.Itoa(parts), "restpart": strconv.Itoa(parts), "tests": weights},
+		strings.Join(listed, "\n")+"\n")
+	if r.Code != 0 {
+		t.Fatalf("the race cut of %s: %v", key, planErr(r))
 	}
 	cut := map[int][]string{}
-	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, l := range strings.Split(strings.TrimSpace(r.Stdout), "\n") {
 		name, p, ok := strings.Cut(l, "\t")
 		n, err := strconv.Atoi(p)
 		if !ok || err != nil {
@@ -299,7 +297,7 @@ func TestEveryRaceSplitTestRunsInExactlyOnePart(t *testing.T) {
 		if len(listed) < parts {
 			t.Fatalf("%s: %d listed test(s) for %d parts", key, len(listed), parts)
 		}
-		cut := raceSplitCut(t, root, key, parts, listed, weights)
+		cut := raceSplitCut(t, key, parts, listed, weights)
 		if d := raceSplitDefects(key, parts, listed, cut, tab.rows[key], anchoredPartPattern); len(d) > 0 {
 			t.Errorf("%d defect(s):\n%s", len(d), strings.Join(d, "\n"))
 		}
@@ -326,7 +324,7 @@ func TestTheRaceSplitGuardPlantedDefectsAreCaught(t *testing.T) {
 	listed := raceListedTests(t, root, key)
 	copyCut := func() map[int][]string {
 		c := map[int][]string{}
-		for p, ns := range raceSplitCut(t, root, key, parts, listed, weights) {
+		for p, ns := range raceSplitCut(t, key, parts, listed, weights) {
 			c[p] = append([]string{}, ns...)
 		}
 		return c
@@ -352,7 +350,7 @@ func TestTheRaceSplitGuardPlantedDefectsAreCaught(t *testing.T) {
 	// a new test with no row: red here, and the cut puts it in the last part (never dropped)
 	const planted = "TestZZPlantedNewTestWithNoRow"
 	withNew := append(append([]string{}, listed...), planted)
-	c = raceSplitCut(t, root, key, parts, withNew, weights)
+	c = raceSplitCut(t, key, parts, withNew, weights)
 	last := false
 	for _, n := range c[parts] {
 		if n == planted {
@@ -428,12 +426,7 @@ func shellFunc(src, name string) (string, bool) {
 // CHAOS-14277: a top-level test of 45 s or more with no row fails its race part; 30 s up to 45 s warns (rc 0) with the exact split-table row.
 func TestASlowTestWithNoRowFailsItsRacePart(t *testing.T) {
 	t.Parallel()
-	root := repoRoot(t)
-	dir := t.TempDir()
-	weights := filepath.Join(dir, "weights.tsv")
-	if err := os.WriteFile(weights, []byte("TestMeasured\t40\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	weights := shardplan.Table{Path: "weights.tsv", Text: "TestMeasured\t40\n"}
 	ev := func(test string, secs float64) string {
 		return fmt.Sprintf(`{"Action":"run","Package":"p","Test":%q}`+"\n"+`{"Action":"pass","Package":"p","Test":%q,"Elapsed":%g}`+"\n", test, test, secs)
 	}
@@ -450,33 +443,14 @@ func TestASlowTestWithNoRowFailsItsRacePart(t *testing.T) {
 		{"an unmeasured test of 45 s", ev("TestNew", 45), "", "45", 1},
 		{"a bad fail threshold", ev("TestNew", 1), "", "20", 2},
 	} {
-		f := filepath.Join(dir, strings.ReplaceAll(c.name, " ", "_")+".json")
-		if err := os.WriteFile(f, []byte(c.events), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		sum := filepath.Join(dir, strings.ReplaceAll(c.name, " ", "_")+".md")
-		awkFile := filepath.Join(root, "ci", "go_race_unweighted_slow.awk")
-		if env := os.Getenv("GO_RACE_UNWEIGHTED_SLOW_AWK"); env != "" {
-			awkFile = env
-		}
-		cmd := exec.Command("awk", "-v", "weights="+weights, "-v", "thresh=30", "-v", "failthresh="+c.failthresh, "-v", "summary="+sum,
-			"-v", "rowprefix=internal/x\t", "-v", "rowunit=s", "-v", "label=race split", "-f", awkFile, f)
-		var se strings.Builder
-		cmd.Stderr = &se
-		err := cmd.Run()
-		code := 0
-		if ee, ok := err.(*exec.ExitError); ok {
-			code = ee.ExitCode()
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		if code != c.want {
-			t.Errorf("%s: the guard exited %d, want %d: %s", c.name, code, c.want, se.String())
+		r, sum := shardplan.UnweightedSlow(shardplan.SlowConfig{Weights: weights, Thresh: "30", Failthresh: c.failthresh,
+			Rowprefix: "internal/x\t", Rowunit: "s", Label: "race split"}, c.events)
+		if r.Code != c.want {
+			t.Errorf("%s: the guard exited %d, want %d: %s", c.name, r.Code, c.want, r.Stderr)
 		}
 		if c.row != "" {
-			b, _ := os.ReadFile(sum)
-			if !strings.Contains(se.String(), "::warning::unweighted-slow-warning: TestNew") || !strings.Contains(se.String(), "\n"+c.row+"\n") || !strings.Contains(string(b), "add this row:\n"+c.row+"\n") {
-				t.Errorf("%s: warning or exact row %q missing\nstderr: %s\nsummary: %s", c.name, c.row, se.String(), b)
+			if !strings.Contains(r.Stderr, "::warning::unweighted-slow-warning: TestNew") || !strings.Contains(r.Stderr, "\n"+c.row+"\n") || !strings.Contains(sum, "add this row:\n"+c.row+"\n") {
+				t.Errorf("%s: warning or exact row %q missing\nstderr: %s\nsummary: %s", c.name, c.row, r.Stderr, sum)
 			}
 		}
 	}

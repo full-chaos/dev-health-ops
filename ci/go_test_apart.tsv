@@ -1,4 +1,4 @@
-# Split test packages ci/go_race_shard.awk (tapart=, chain=1) keeps apart in the non-race test legs (CHAOS-14334, CHAOS-14513): no test shard holds
+# Split test packages shardplan plan (-tapart, -chain 1) keeps apart in the non-race test legs (CHAOS-14334, CHAOS-14513): no test shard holds
 # parts of two of them. Format: package<TAB>reason. Key = import path relative to the root module; each row names a split package
 # (ci/go_test_splits.tsv). They shell out to ci/check_go.sh and run beside each other slower than the plan models: test shard 6/13
 # held parts of testshard, checkgo, splitshards and racescope (a chain of 815-935 s on 2026-11-22, over the 900 s cap).

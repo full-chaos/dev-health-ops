@@ -15,7 +15,7 @@ import (
 
 // CHAOS-13693: the auth race and race-integration legs cut a split package's test names as the go-quality test legs do
 // (CHAOS-13668): by their own tests tables (ci/auth_race_split_weights.tsv, ci/auth_race_integration_split_weights.tsv) through
-// the names mode of ci/go_race_shard.awk, so adding or removing an unmeasured test moves no other test. The auth plan is
+// the cut of shardplan (its names mode), so adding or removing an unmeasured test moves no other test. The auth plan is
 // unchanged (a part weighs ceil(W / parts)); a stale, short, stray or missing table fails the auth leg loudly, and no race or
 // test-leg plan reads the auth tables. A change to any auth split or weight table selects the auth legs.
 

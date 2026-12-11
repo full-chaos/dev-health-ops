@@ -145,7 +145,7 @@ func checkGo(t *testing.T, args []string, stream []string, rc int, weights strin
 	return run{so.String(), se.String(), runErr, code, filepath.Join(dir, "json"), lines(log), lines(testLog)}
 }
 
-// CHAOS-13833: a race table row that ci/go_race_shard.awk refuses fails the race leg and the race plan before any go test runs
+// CHAOS-13833: a race table row that the race plan (shardplan) refuses fails the race leg and the race plan before any go test runs
 // (the plan was read from a process substitution, which drops the planner's exit status: the leg planned nothing and passed).
 func TestARefusedRaceSplitTableRowFailsTheLegAndThePlanBeforeAnyTest(t *testing.T) {
 	t.Parallel()

@@ -1,7 +1,7 @@
 # CHAOS-13833: the measured top-level tests of the race split packages of ci/go_race_splits.tsv: package<TAB>TestName<TAB>seconds.
-# A race leg cuts a split package's names into its parts by these rows (ci/go_race_shard.awk cut(), the cutter of the test legs): a
+# A race leg cuts a split package's names into its parts by these rows (shardplan cut, the cutter of the test legs): a
 # measured name longest first onto the lightest part; a listed name with no row goes to the LAST part (restpart), never dropped,
-# and a top-level test of 30 s or more with no row fails its race leg (ci/go_race_unweighted_slow.awk).
+# and a top-level test of 30 s or more with no row fails its race leg (shardplan unweighted-slow).
 # Value rule (CHAOS-8135, as ci/go_race_weights.d): the largest hosted race-leg elapsed of the test (go-test-timings-race-K-of-N
 # artifacts), rounded up, at least 1. Every top-level test the -race listing reports has a row (internal/cigates/testshard pins it).
 # A test added with its row before any hosted race run measured it takes its local race time, rounded up (the 5 race-split cells: 1-2 s).
@@ -623,21 +623,21 @@ internal/cigates/testshard	TestProvidersyncEveryTestIsInExactlyOneRaceShard	1
 internal/cigates/testshard	TestProvidersyncFailingPackageRaceRunFailsTheLegAfterAGreenSlice	7
 internal/cigates/testshard	TestProvidersyncFailingSliceFailsTheLegAndStopsIt	10
 internal/cigates/testshard	TestProvidersyncNonTestNameInTheRaceListingFailsBeforeAnyTestRuns	5
-internal/cigates/testshard	TestProvidersyncPlantedAwkIgnoringWeightsOrWeighingUnlistedZeroIsCaught	1
 internal/cigates/testshard	TestProvidersyncPlantedFailureGuardsSeeAGreenLegWhenNothingFails	11
-internal/cigates/testshard	TestProvidersyncPlantedLegSliceDiffersFromTheExpectedSliceUnderAnotherAwk	11
+internal/cigates/testshard	TestProvidersyncPlantedLegSliceDiffersFromTheExpectedSliceUnderAnotherSlicer	11
 internal/cigates/testshard	TestProvidersyncPlantedListingWithoutExtraNameIsAccepted	7
-internal/cigates/testshard	TestProvidersyncPlantedLostTestAwkIsTheOnlyDifferenceFromTheRealAwk	7
+internal/cigates/testshard	TestProvidersyncPlantedLostTestSlicerIsTheOnlyDifferenceFromTheRealSlicer	7
 internal/cigates/testshard	TestProvidersyncPlantedPartitionGuardFailsOnLostDuplicatedOrEmptyShard	1
 internal/cigates/testshard	TestProvidersyncPlantedRaceLegWithRealWeightsPassesTheShardCheck	9
-internal/cigates/testshard	TestProvidersyncPlantedSwapAwkKeepsEveryShardNonEmptyAndTheCount	1
+internal/cigates/testshard	TestProvidersyncPlantedSlicerIgnoringWeightsOrWeighingUnlistedZeroIsCaught	1
+internal/cigates/testshard	TestProvidersyncPlantedSwapSlicerKeepsEveryShardNonEmptyAndTheCount	1
 internal/cigates/testshard	TestProvidersyncPlantedWeightsGuardFailsOnUnsortedMissingDuplicateAndUnbalanced	1
 internal/cigates/testshard	TestProvidersyncRaceLegWhoseShardsDoNotPartitionFailsBeforeAnyTestRuns	6
 internal/cigates/testshard	TestProvidersyncRaceListingIsTheDerivedNamesOfTheRealFiles	4
 internal/cigates/testshard	TestProvidersyncRaceWeightsNameRealTestsAndBalance	1
-internal/cigates/testshard	TestProvidersyncShardAwkBalancesByWeightAndWeighsAnUnlistedTest	1
-internal/cigates/testshard	TestProvidersyncShardAwkThatLosesATestFailsTheLegAtThePartitionCheck	6
-internal/cigates/testshard	TestProvidersyncShardAwkThatSwapsATestFailsAtTheSetCompare	9
+internal/cigates/testshard	TestProvidersyncSlicerBalancesByWeightAndWeighsAnUnlistedTest	1
+internal/cigates/testshard	TestProvidersyncSlicerThatLosesATestFailsTheLegAtThePartitionCheck	6
+internal/cigates/testshard	TestProvidersyncSlicerThatSwapsATestFailsAtTheSetCompare	9
 internal/cigates/testshard	TestRaceShardsPartitionPlantedDefectsAreCaught	1
 internal/cigates/testshard	TestRaceShardsPartitionThePackageListAndBalance	6
 internal/cigates/testshard	TestRaceVerbSlicesPartitionTheRealPackages	17
@@ -657,7 +657,7 @@ internal/cigates/testshard	TestTheCensusParserRefusesADuplicateRowBeforeItEnters
 internal/cigates/testshard	TestTheCensusParserRefusesMalformedLinesNamingTheLine	1
 internal/cigates/testshard	TestTheChainAwarePlanPutsTheChainedPartsApart	1
 internal/cigates/testshard	TestTheChainAwarePlanRefusesASoloFile	1
-internal/cigates/testshard	TestTheChainPlanPlantedMutantsAreCaught	1
+internal/cigates/testshard	TestTheChainPlanKeepsEachChainRuleUnderItsLimit	1
 internal/cigates/testshard	TestTheFailThresholdIsValidated	57
 internal/cigates/testshard	TestTheFreshKnobIsRefusedOnAHostedLikeRunner	2
 internal/cigates/testshard	TestTheFreshKnobPutsCountOneOnEveryGoTestOfTheTestAndRaceLegs	78
@@ -673,8 +673,8 @@ internal/cigates/testshard	TestTheLogConverterKeepsALongLineWholeWhenAnotherPack
 internal/cigates/testshard	TestTheLogConverterKeepsANonJSONLineBetweenTheLinesAroundIt	1
 internal/cigates/testshard	TestTheLogConverterKeepsEveryLineOfEveryPackageWholeAndInOrder	1
 internal/cigates/testshard	TestTheLogConverterKeepsTwoInterleavedLongLinesWhole	1
-internal/cigates/testshard	TestTheMissingRowAwkAcceptsTheRealTable	3
-internal/cigates/testshard	TestTheMissingRowAwkPlantedRemovedRowAndEmptyInputs	1
+internal/cigates/testshard	TestTheMissingRowCensusAcceptsTheRealTable	3
+internal/cigates/testshard	TestTheMissingRowCensusPlantedRemovedRowAndEmptyInputs	1
 internal/cigates/testshard	TestThePackagesMeasuredHeavyOnMainHaveRows	1
 internal/cigates/testshard	TestThePinnedHeavyPackagesLandOnDistinctShards	4
 internal/cigates/testshard	TestTheRaceAndAuthLegPlansDoNotReadTheSplitWeights	23
@@ -698,11 +698,9 @@ internal/cigates/testshard	TestTheSecurityAndPlainCallsTakeCountOneOnlyFromGoTes
 internal/cigates/testshard	TestTheSecurityListIsASupersetOfAuthPackages	1
 internal/cigates/testshard	TestTheSecurityListKeepsEveryAcpTree	1
 internal/cigates/testshard	TestTheShardPartitionHoldsWhateverTheWeightsSay	1
-internal/cigates/testshard	TestTheShardPartitionPlantedAwkMutantsAreCaught	1
 internal/cigates/testshard	TestTheShardedTestLegNamesEveryGoTestTimeout	1
 internal/cigates/testshard	TestTheShippedRaceLegsCoverEveryRacePackageOnce	175
 internal/cigates/testshard	TestTheSplitCutMatchesItsGoMirror	1
-internal/cigates/testshard	TestTheSplitCutPlantedMutantsAreCaught	1
 internal/cigates/testshard	TestTheSplitSendsSecurityPackagesToTheFreshCallOnly	6
 internal/cigates/testshard	TestTheSplitWeightsTableIsClean	1
 internal/cigates/testshard	TestTheStandInGoListCacheKeysOnDirectoryEnvironmentAndArguments	1

@@ -1,6 +1,6 @@
 # Measured tests of the auth race split packages of ci/auth_race_splits.tsv (CHAOS-13693): package<TAB>TestName<TAB>seconds. An
 # auth race leg (check_go.sh auth race-leg) cuts a split package's `go test -race -list` names into its parts by these rows
-# (ci/go_race_shard.awk cut(), as ci/go_test_split_weights.tsv for the test legs): a measured name longest first onto the lightest
+# (shardplan cut, as ci/go_test_split_weights.tsv for the test legs): a measured name longest first onto the lightest
 # part, any other name by a hash of its own name, so adding or removing an unmeasured test moves no other test. The auth plan does
 # not read the rows for weights: a part weighs ceil(W / parts) as before (W = the package row of ci/go_race_weights.d).
 # seconds = round(W * median over runs of e/E): e = the test's top-level elapsed, E = the summed top-level elapsed of the package's

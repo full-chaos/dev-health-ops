@@ -1,5 +1,5 @@
 # Measured tests of the split packages of ci/go_test_splits.tsv (CHAOS-13668): package<TAB>TestName<TAB>seconds. A go-quality test
-# leg cuts a split package's names into its parts by these rows (ci/go_race_shard.awk cut()): a measured name longest first onto the
+# leg cuts a split package's names into its parts by these rows (shardplan cut): a measured name longest first onto the
 # lightest part, any other name by a hash of its own name, so adding or removing an unmeasured test moves no other test. The plan
 # weighs a part by its rows plus an even share of what the rows leave of the package row in ci/go_test_weights.tsv.
 # A row is the LARGER of the warm and the cold value (CHAOS-13730). Both are round(W * e/E): e = the test's top-level elapsed (cold: the
@@ -355,12 +355,12 @@ internal/cigates/testshard	TestProvidersyncEachRaceLegRunsExactlyItsOwnSlice	7
 internal/cigates/testshard	TestProvidersyncFailingPackageRaceRunFailsTheLegAfterAGreenSlice	2
 internal/cigates/testshard	TestProvidersyncFailingSliceFailsTheLegAndStopsIt	2
 internal/cigates/testshard	TestProvidersyncPlantedFailureGuardsSeeAGreenLegWhenNothingFails	2
-internal/cigates/testshard	TestProvidersyncPlantedLegSliceDiffersFromTheExpectedSliceUnderAnotherAwk	2
+internal/cigates/testshard	TestProvidersyncPlantedLegSliceDiffersFromTheExpectedSliceUnderAnotherSlicer	2
 internal/cigates/testshard	TestProvidersyncPlantedListingWithoutExtraNameIsAccepted	2
-internal/cigates/testshard	TestProvidersyncPlantedLostTestAwkIsTheOnlyDifferenceFromTheRealAwk	5
+internal/cigates/testshard	TestProvidersyncPlantedLostTestSlicerIsTheOnlyDifferenceFromTheRealSlicer	5
 internal/cigates/testshard	TestProvidersyncPlantedRaceLegWithRealWeightsPassesTheShardCheck	2
 internal/cigates/testshard	TestProvidersyncRaceLegWhoseShardsDoNotPartitionFailsBeforeAnyTestRuns	2
-internal/cigates/testshard	TestProvidersyncShardAwkThatLosesATestFailsTheLegAtThePartitionCheck	2
+internal/cigates/testshard	TestProvidersyncSlicerThatLosesATestFailsTheLegAtThePartitionCheck	2
 internal/cigates/testshard	TestRaceVerbSlicesPartitionTheRealPackages	2
 internal/cigates/testshard	TestRaceVerbSlicesPlantedDefectsAreCaught	3
 internal/cigates/testshard	TestReportModeNamesANestedModulePackageWithoutFailing	4

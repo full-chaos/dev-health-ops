@@ -1,6 +1,6 @@
 # CHAOS-13520: the unit-test packages too long for one five-minute go-quality test leg run as PARTS parts of their test names.
 #
-# Format: package<TAB>parts (parts >= 2), sorted by package (C locale). ci/go_race_shard.awk places each part like a package, at
+# Format: package<TAB>parts (parts >= 2), sorted by package (C locale). shardplan plan places each part like a package, at
 # the weight its test rows give it (ci/go_test_split_weights.tsv, CHAOS-13668); check_go.sh lists the package's names with
 # `go test -list` (the leg's own build) and cuts them by those rows (a measured name longest first onto the lightest part, any
 # other name by a hash of its name), then runs a part's names through -run beside the shard's other packages (a package with

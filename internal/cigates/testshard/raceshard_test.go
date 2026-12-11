@@ -3,7 +3,6 @@ package testshard_test
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -14,15 +13,10 @@ import (
 )
 
 // Go port of sections 2 (race shards) and 3 (leg logs) of tests/tooling/test_go_quality_legs.py. They drive the real
-// ci/check_go.sh, ci/go_race_shard.awk and ci/go_race_weights.tsv. Every guard has an analysis function that takes plain
-// data, so a ...Planted... companion can feed the same function a defect and show it fails.
+// ci/check_go.sh, the race plan (internal/cigates/shardplan) and ci/go_race_weights.d. Every guard has an analysis function
+// that takes plain data, so a ...Planted... companion can feed the same function a defect and show it fails.
 
 const raceshardDefaultWeight = 2
-
-func raceshardPath(t *testing.T, rel string) string {
-	t.Helper()
-	return filepath.Join(repoRoot(t), rel)
-}
 
 // raceshardParseWeights parses a weights table text (package<TAB>seconds rows) into rows in file order.
 func raceshardParseWeights(text string) (order []string, weights map[string]int) {
@@ -48,17 +42,15 @@ func raceshardRealWeights(t *testing.T) map[string]int {
 	return w
 }
 
-// raceshardAwk runs the shard awk (awkFile) over pkgs for shard k of count.
-func raceshardAwk(t *testing.T, awkFile, mod string, pkgs []string, k, count int, weightsFile string) []string {
+// raceshardPlan runs the race plan over pkgs for shard k of count.
+func raceshardPlan(t *testing.T, mod string, pkgs []string, k, count int, weightsFile string) []string {
 	t.Helper()
-	cmd := exec.Command("awk", "-v", "mod="+mod, "-v", fmt.Sprintf("shard=%d", k), "-v", fmt.Sprintf("count=%d", count),
-		"-v", "weights="+weightsFile, "-f", awkFile)
-	cmd.Stdin = strings.NewReader(strings.Join(pkgs, "\n") + "\n")
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("awk shard %d/%d: %v", k, count, err)
+	r := planRun(t, map[string]string{"mod": mod, "shard": strconv.Itoa(k), "count": strconv.Itoa(count), "weights": weightsFile},
+		strings.Join(pkgs, "\n")+"\n")
+	if r.Code != 0 {
+		t.Fatalf("plan shard %d/%d: %v", k, count, planErr(r))
 	}
-	return strings.Fields(string(out))
+	return strings.Fields(r.Stdout)
 }
 
 func raceshardSlices(t *testing.T, mod string, pkgs []string, count int) [][]string {
@@ -66,7 +58,7 @@ func raceshardSlices(t *testing.T, mod string, pkgs []string, count int) [][]str
 	var s [][]string
 	merged := raceweightsRealMerged(t)
 	for k := 1; k <= count; k++ {
-		s = append(s, raceshardAwk(t, raceshardPath(t, "ci/go_race_shard.awk"), mod, pkgs, k, count, merged))
+		s = append(s, raceshardPlan(t, mod, pkgs, k, count, merged))
 	}
 	return s
 }
@@ -287,9 +279,9 @@ func TestTheRaceWeightsTablePlantedDefectsAreCaught(t *testing.T) {
 	}
 }
 
-// raceshardHoldsDefect runs the awk named by awkFile over 23 synthetic packages under hostile weights and returns a defect
-// text when the slices of any count are not an exact partition.
-func raceshardHoldsDefect(t *testing.T, awkFile string) string {
+// raceshardHoldsDefect plans 23 synthetic packages under hostile weights and returns a defect text when the slices of any
+// count are not an exact partition.
+func raceshardHoldsDefect(t *testing.T) string {
 	t.Helper()
 	var pkgs []string
 	for i := 0; i < 23; i++ {
@@ -302,7 +294,7 @@ func raceshardHoldsDefect(t *testing.T, awkFile string) string {
 	for _, count := range []int{1, 2, 4, 7} {
 		var got []string
 		for k := 1; k <= count; k++ {
-			got = append(got, raceshardAwk(t, awkFile, "m", pkgs, k, count, weird)...)
+			got = append(got, raceshardPlan(t, "m", pkgs, k, count, weird)...)
 		}
 		sort.Strings(got)
 		want := append([]string{}, pkgs...)
@@ -316,33 +308,8 @@ func raceshardHoldsDefect(t *testing.T, awkFile string) string {
 
 func TestTheShardPartitionHoldsWhateverTheWeightsSay(t *testing.T) {
 	t.Parallel()
-	if d := raceshardHoldsDefect(t, raceshardPath(t, "ci/go_race_shard.awk")); d != "" {
+	if d := raceshardHoldsDefect(t); d != "" {
 		t.Error(d)
-	}
-}
-
-func TestTheShardPartitionPlantedAwkMutantsAreCaught(t *testing.T) {
-	t.Parallel()
-	b, err := os.ReadFile(raceshardPath(t, "ci/go_race_shard.awk"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The pin pass and the split pass each hold this line; a mutant replaces every copy, so it lands on the pass that runs.
-	const keep = "if (best == shard) keep[k] = 1"
-	if !strings.Contains(string(b), keep) {
-		t.Fatalf("awk no longer contains %q: update the planted mutants", keep)
-	}
-	for name, repl := range map[string]string{
-		"drops a package":      "if (best == shard && k % 5 != 0) keep[k] = 1",
-		"duplicates a package": "if (best == shard || k == 1) keep[k] = 1",
-	} {
-		mutant := filepath.Join(t.TempDir(), "mutant.awk")
-		if err := os.WriteFile(mutant, []byte(strings.ReplaceAll(string(b), keep, repl)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if raceshardHoldsDefect(t, mutant) == "" {
-			t.Errorf("mutant that %s was not caught", name)
-		}
 	}
 }
 
@@ -545,14 +512,14 @@ func TestARaceSliceThatSelectsNothingFailsLoudly(t *testing.T) {
 
 func TestARaceSliceThatSelectsNothingPlantedControlSelectsSomething(t *testing.T) {
 	t.Parallel()
-	// Planted contrast: the awk gives shard 5000 of 5001 no package, so it is exactly the input the guard exists for;
-	// a real shard of the same awk is non-empty, so the guard is not an unconditional failure.
+	// Planted contrast: the plan gives shard 5000 of 5001 no package, so it is exactly the input the guard exists for;
+	// a real shard of the same plan is non-empty, so the guard is not an unconditional failure.
 	mod, pkgs := raceshardGoList(t)
-	awk, w := raceshardPath(t, "ci/go_race_shard.awk"), raceweightsRealMerged(t)
-	if got := raceshardAwk(t, awk, mod, pkgs, 5000, 5001, w); len(got) != 0 {
+	w := raceweightsRealMerged(t)
+	if got := raceshardPlan(t, mod, pkgs, 5000, 5001, w); len(got) != 0 {
 		t.Errorf("shard 5000/5001 should select nothing, got %d", len(got))
 	}
-	if got := raceshardAwk(t, awk, mod, pkgs, 1, 2, w); len(got) == 0 {
+	if got := raceshardPlan(t, mod, pkgs, 1, 2, w); len(got) == 0 {
 		t.Error("shard 1/2 selected nothing")
 	}
 }

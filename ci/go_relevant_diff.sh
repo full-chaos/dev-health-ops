@@ -29,7 +29,20 @@
 # invalid-but-present BASE_SHA now fails this script outright (exit
 # non-zero) so the CALLER's own existing failure path takes over and fails
 # OPEN to relevant=true, never a silent, incorrect narrowing.
+#
+# --print-base (CHAOS-15338): print the full sha of the base the range starts at and diff nothing. ci/pr_effective_base.sh
+# runs it, so the planner build, the reach store lookup and --merge-base use the base this diff uses (one rule).
 set -euo pipefail
+
+mode="diff"
+case "$#:${1:-}" in
+  0:) ;;
+  1:--print-base) mode="base" ;;
+  *)
+    echo "usage: go_relevant_diff.sh [--print-base]" >&2
+    exit 2
+    ;;
+esac
 
 ZERO_SHA="0000000000000000000000000000000000000000"
 
@@ -58,6 +71,15 @@ else
   # BASE_SHA from `github.event.before` now. Compare against the previous
   # commit.
   range="HEAD^...HEAD"
+fi
+
+if [ "${mode}" = base ]; then
+  if [ -n "${BASE_SHA:-}" ]; then
+    git rev-parse --verify "${BASE_SHA}^{commit}"
+  else
+    git rev-parse --verify 'HEAD^^{commit}'
+  fi
+  exit 0
 fi
 
 echo "diff range: ${range}" >&2

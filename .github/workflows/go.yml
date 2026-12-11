@@ -239,6 +239,8 @@ on:
       # executed or read by internal/cigates (CHAOS-10178): the diff producer, the affected-package selector, the venue
       # run reader and the venue workflow whose step names that reader filters on
       - 'ci/go_relevant_diff.sh'
+      - 'ci/pr_effective_base.sh'
+      - 'ci/reach_store_receipt.sh'
       - 'ci/integration_pr_scope.sh'
       - 'ci/check_golden_drift.sh'
       - 'ci/last-venue-run.sh'
@@ -561,7 +563,9 @@ jobs:
             full "could not list the integration packages"
           elif ! go list -mod=readonly -tags=integration -test -json ./... > "${RUNNER_TEMP}/golist.json"; then
             full "go list failed"
-          elif ! mb="$(git merge-base "${BASE_SHA}" HEAD)" \
+          # CHAOS-15338: one pull request base (ci/pr_effective_base.sh, the base of the changed list) for the planner build,
+          # the store lookup and --merge-base.
+          elif ! mb="$(bash ci/pr_effective_base.sh)" \
             || ! git worktree add --detach "${RUNNER_TEMP}/planbase" "${mb}" \
             || ! go -C "${RUNNER_TEMP}/planbase" build -trimpath -mod=readonly -o "${RUNNER_TEMP}/cigate-base" ./cmd/cigate; then
             full "could not build the planner at the merge base"
@@ -573,7 +577,7 @@ jobs:
             fetch_rc=0
             fetched="$(bash ci/reach_store_fetch.sh "${mb}" "${RUNNER_TEMP}/reach-store")" || fetch_rc=$?
             case "${fetch_rc}" in
-              0) read -r tag sha _ <<<"${fetched}"; [ "${tag}" = reach-store ] || sha="" ;;
+              0) sha="$(bash ci/reach_store_receipt.sh "${fetched}")" || sha="" ;;
               3) ;;
               *) echo "::warning title=REACH STORE FETCH FAILED::the plan selects the closure of every code-scope site" ;;
             esac

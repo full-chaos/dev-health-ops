@@ -2330,6 +2330,12 @@ check_plan_reads() {
   elif [ -n "${PLAN_READS_STORE:-}" ] && [ -n "${PLAN_READS_STORE_SHA:-}" ] && [ -n "${PLAN_READS_MERGE_BASE:-}" ] \
     && [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
     golist="$(mktemp "${TMPDIR:-/tmp}/dev-health-plan-reads-golist.XXXXXX")" || die "check_plan_reads: no temp file for go list -test -json"
+    # CHAOS-15338: a relative TMPDIR names a directory of this shell's working directory; the go list below runs after the
+    # cd to ROOT, so the path is made absolute first.
+    case "${golist}" in
+      /*) ;;
+      *) golist="${PWD}/${golist}" ;;
+    esac
     if ! (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -mod=readonly -test -json ./... >"${golist}"); then
       rm -f "${golist}"
       die "check_plan_reads: go list -mod=readonly -test -json ./... failed"

@@ -53,7 +53,7 @@ var pinnedTableFiles = map[string]censusPin{
 		"reader rule applied: newest-row subquery then the live-row filter, the outer query names flake and case counts (CHAOS-14294 and CHAOS-14285 re-pins: repetitiveStatement and titleToilStatement changed, no testops read; CHAOS-14286 re-pin: the newest-row ORDER BY gains a content-hash tiebreak after computed_at, same columns, same rule; CHAOS-14355 re-pin: loadImpactRowsForOpportunities picks one ai_impact_metrics_daily version, no testops read changed; CHAOS-14844 re-pin: flakyStatement also sums the report completeness counts of the same days, no pass-rate read)"},
 	"internal/queryapi/analytics/testopsownership.go": {"5cde81358f88a0856c0b8fe628a1e52f1c49ffd745190bf2b2d7aa5eeafc015b",
 		"not a reader: table name switch"},
-	"internal/queryapi/analytics/timeseries.go": {"6cc24a03a93e2431d0cad314b70a2e10813347b842152682461291bfc5b583cc",
+	"internal/queryapi/analytics/timeseries.go": {"9e9e6ae097b54a008816c71e2b9b05b2afb59b881f744e035f70658dc5f65e47",
 		"not a reader: natural key map; the newest-row source leaves out a retired day (live-row filter) (CHAOS-14845 re-pin: the TEST_* series also sum the report completeness counts of the same rows, no pass-rate read)"},
 	"internal/queryapi/analytics/validate.go": {"a0c4719e7e88ce1cc4e83357b8bcb07723fa934d443399502dc5eb3aae846e3f",
 		"not a reader: routes a measure to the table, the column rule lives elsewhere"},

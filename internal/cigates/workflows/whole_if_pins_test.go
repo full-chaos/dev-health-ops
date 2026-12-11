@@ -91,8 +91,11 @@ func TestWholeIfPinsReadTermsNotText(t *testing.T) {
 			wf := readAuthPitrDrillWorkflow(t)
 			for _, raw := range authPitrSteps(wf) {
 				if st := authPitrMap(raw); strings.HasPrefix(asString(st["uses"]), "actions/upload-artifact") {
-					st["if"] = "${{ (steps.drill.outputs.scan_complete == 'true') && always() }}"
+					st["if"] = "(steps.drill.outputs.scan_complete == 'true') && always()"
 				}
+			}
+			if v := authPitrDrillViolations(wf); len(v) != 0 {
+				t.Fatalf("the guard refuses the respelled upload if: %v", v)
 			}
 			return plantAuthPitrUpload(t, wf)
 		}},

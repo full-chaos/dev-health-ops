@@ -425,3 +425,98 @@ func TestTheUnweightedGuardReadsSummaryLinesThatCarryACoverageField(t *testing.T
 		t.Errorf("only the slow package may be named (the fast ones carry a coverage field too), got %d:\n%s", n, errs)
 	}
 }
+
+// CHAOS-15209 S3b: with the shard-weights artifact read (DEV_HEALTH_SHARD_WEIGHTS_DIR, the unpacked artifact), the plan weighs a
+// package by its artifact row and a slow package with no row anywhere only warns ("unmeasured"); with no artifact the guard
+// and the plan are what they were.
+
+// artifactDir writes an unpacked shard-weights artifact (v1/ tables, synthetic rows "key<TAB>weight<TAB>age<TAB>values").
+func artifactDir(t *testing.T, pkgRows string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, rows := range map[string]string{"test-packages.tsv": pkgRows, "test-tests.tsv": "", "race-tests.tsv": ""} {
+		if err := os.WriteFile(filepath.Join(dir, "v1", name), []byte("# shard-weights v1 (synthetic)\n"+rows), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestTheTestPlanWeighsAPackageByTheArtifactTable(t *testing.T) {
+	t.Parallel()
+	pkg, key := unweightedPackage(t, guardShard, shardCount)
+	noPins := filepath.Join(t.TempDir(), "pins.tsv")
+	if err := os.WriteFile(noPins, []byte("# no pin: the weights alone place the packages\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := func(env []string) string {
+		out, errs, err := checkGo(t, append(env, "GO_TEST_PINS="+noPins), "test-shard-plan", "1", "2")
+		if err != nil {
+			t.Fatalf("test-shard-plan 1 2: %v\n%s", err, errs)
+		}
+		for _, l := range strings.Split(out, "\n") {
+			if f := strings.Split(l, "\t"); len(f) >= 3 && f[0] == "." {
+				return f[1]
+			}
+		}
+		return ""
+	}
+	if got := first(nil); got == pkg {
+		t.Fatalf("%s is the first package of shard 1/2 with no artifact: the cell proves nothing", pkg)
+	}
+	if got := first([]string{"DEV_HEALTH_SHARD_WEIGHTS_DIR=" + artifactDir(t, key+"\t5000\t0\t5000.00\n")}); got != pkg {
+		t.Errorf("shard 1/2 starts with %s, want %s: its artifact row (5000 s) is the heaviest weight of the plan", got, pkg)
+	}
+}
+
+func TestAnUnmeasuredSlowPackageWarnsAndPassesWhenTheArtifactIsRead(t *testing.T) {
+	t.Parallel()
+	mod, _ := goList(t)
+	weighted := map[string]bool{}
+	for _, r := range weightRows(t) {
+		weighted[r.pkg] = true
+	}
+	env := []string{"DEV_HEALTH_SHARD_WEIGHTS_DIR=" + artifactDir(t, "some/other/package\t5\t0\t5.00\n")}
+	// The artifact moves the weights of the plan (a package with no row weighs 20), so the leg's log is built from the plan under it.
+	planOut, planErrs, planErr := checkGo(t, env, "test-shard-plan", fmt.Sprint(guardShard), fmt.Sprint(shardCount))
+	if planErr != nil {
+		t.Fatalf("test-shard-plan under the artifact: %v\n%s", planErr, planErrs)
+	}
+	var pkg string
+	var b strings.Builder
+	seen := map[string]bool{}
+	for _, l := range strings.Split(planOut, "\n") {
+		f := strings.Split(l, "\t")
+		if (len(f) != 3 && len(f) != 5) || seen[f[1]] {
+			continue
+		}
+		seen[f[1]] = true
+		if pkg == "" && f[0] == "." && !weighted[keyOf(mod, f[1])] {
+			pkg = f[1]
+		}
+	}
+	if pkg == "" {
+		t.Fatalf("shard %d/%d under the artifact holds no root package without a weights row", guardShard, shardCount)
+	}
+	for _, l := range strings.Split(planOut, "\n") {
+		if f := strings.Split(l, "\t"); (len(f) == 3 || len(f) == 5) && seen[f[1]] {
+			seen[f[1]] = false
+			tm := "0.010s"
+			if f[1] == pkg {
+				tm = "68.000s"
+			}
+			fmt.Fprintf(&b, "ok  \t%s\t%s\n", f[1], tm)
+		}
+	}
+	errs, err := unweightedGuard(t, env, guardShard, b.String())
+	if err != nil || !strings.Contains(errs, "unmeasured: "+pkg) {
+		t.Errorf("a package of 68 s with no row anywhere, the artifact read: err=%v, want exit 0 and an unmeasured line\n%s", err, errs)
+	}
+	plain, _ := unweightedPackage(t, guardShard, shardCount)
+	if errs, err := unweightedGuard(t, nil, guardShard, coverLog(t, guardShard, shardCount, map[string]string{plain: "68.000s"})); err == nil || !strings.Contains(errs, "unweighted-slow-package: "+plain) {
+		t.Errorf("the same slow package with no artifact: err=%v, want the hard fail of today\n%s", err, errs)
+	}
+}

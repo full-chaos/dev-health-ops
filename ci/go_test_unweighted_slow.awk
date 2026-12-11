@@ -9,6 +9,8 @@
 # Headroom: from thresh up to (not including) failthresh (default 45) a package with no row only WARNS (one "unweighted-slow-warning:"
 # line carrying the suggested row, exit stays 0), so a package near the line does not flip red by runner load; failthresh and above
 # fails as before. failthresh must be a whole number >= thresh, else exit 2 (fail closed).
+# warnonly=1 (CHAOS-15209: the shard-weights artifact was read; the next main push measures a package with no row): a root-module package
+# at or above failthresh only WARNS ("unmeasured:" line, exit stays 0). A nested-module package keeps its refusal.
 # partial=1 (a leg whose go test run already failed: its log is cut short) keeps only the slow-package diagnostic and skips the
 # coverage proof. A package of a nested module cannot be given a row (the weights are keyed by root-module package and the table
 # test refuses any other key), so it is named with that reason and no row.
@@ -52,6 +54,12 @@ $1 ~ /^(ok|FAIL)[ ]*$/ && ($2 in key) && $3 ~ /^[0-9]+(\.[0-9]+)?s$/ {
         printf "nested-module-slow-warning: %s took %ss (>= %s s, < %s s) in module %s and has no row in %s; no row can be added: the weights are keyed by root-module package only\n", $2, sec, thresh, failthresh, modof[$2], label > "/dev/stderr"
       else
         printf "unweighted-slow-warning: %s took %ss (>= %s s, < %s s) in this test leg and has no row in %s; suggested row (measured seconds): %s\t%d\n", $2, sec, thresh, failthresh, label, key[$2], int(sec + 0.5) > "/dev/stderr"
+      next
+    }
+    if (warnonly + 0 && modof[$2] == ".") {
+      if ($2 in warned) next
+      warned[$2] = 1
+      printf "unmeasured: %s took %ss (>= %s s) in this test leg and has no row in %s; the next main push measures it\n", $2, sec, failthresh, label > "/dev/stderr"
       next
     }
     named[$2] = 1

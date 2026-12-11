@@ -1301,6 +1301,15 @@ GO_TEST_SPLIT_WEIGHTS="${GO_TEST_SPLIT_WEIGHTS:-${ROOT}/ci/go_test_split_weights
 # ci/go_test_apart.tsv (CHAOS-14334): split packages whose parts the test plan keeps off the shards of each other's parts
 # (shardplan plan -tapart).
 GO_TEST_APART="${GO_TEST_APART:-${ROOT}/ci/go_test_apart.tsv}"
+# CHAOS-15209 S3b: shard_weights_init (below) reads the shard-weights artifact a main push wrote, when DEV_HEALTH_SHARD_WEIGHTS_DIR (the
+# unpacked artifact) or DEV_HEALTH_SHARD_WEIGHTS_B64 (the plan job's hand-off, ci/shard_weights_handoff.sh) is set, and points the three
+# weights tables above at its overlay on the committed rows. Then SHARD_WEIGHTS_READ is 1; a root-module package with no row anywhere weighs
+# TEST_DEFW (20, else 1); GO_TEST_LAX and GO_RACE_LAX name the artifact-origin split rows that a cut ignores when their test is gone; the
+# unweighted-slow guards warn ("unmeasured") instead of failing. With no artifact all four stay as they are here.
+SHARD_WEIGHTS_READ=""
+TEST_DEFW=1
+GO_TEST_LAX=""
+GO_RACE_LAX=""
 # CHAOS-13664: the test-leg split is chain-aware (shardplan plan -chain 1). check_test_shard runs the split-package jobs one
 # after another beside one go test of the shard's other packages, then the serial package alone, so a leg's wall is about
 # max(chain, rest / 2) + serial (+6..+34 s over the 50 legs of 5 main runs); the split places the chain and the serial package
@@ -1362,7 +1371,7 @@ check_test_shard_plan() {
       | quality_filter "${module_dir}" "${modpath}" \
       | "${planner}" plan -mod "${modpath}" -shard "${shard}" -count "${count}" -weights "${GO_TEST_WEIGHTS}" -pin "${GO_TEST_PINS}" \
           -splits "${GO_TEST_SPLITS}" -tests "${GO_TEST_SPLIT_WEIGHTS}" -tapart "$(if [ "${module_dir}" = "." ]; then printf '%s' "${GO_TEST_APART}"; fi)" \
-          -serial "${SERIAL_HEAVY_TEST_PACKAGE#"${modpath}/"}" -chain 1 -defw 1)" \
+          -serial "${SERIAL_HEAVY_TEST_PACKAGE#"${modpath}/"}" -chain 1 -defw "$(if [ "${module_dir}" = "." ]; then printf '%s' "${TEST_DEFW:-1}"; else printf '1'; fi)")" \
       || die "test shard ${shard}/${count}: the package list or its split (shardplan plan) failed in ${module_dir}"
     while IFS=$'\t' read -r pkg spart sparts; do
       [ -n "${pkg}" ] || continue
@@ -1421,7 +1430,7 @@ check_test_shard_unweighted_guard() {
   { [ -f "${log}" ] && [ -r "${log}" ]; } || die "test-shard-unweighted-guard needs the shard's go test log as a readable file, got '${log}'"
   plan="$(check_test_shard_plan "${shard}" "${count}")"
   local out rc=0
-  out="$(awk -v weights="${GO_TEST_WEIGHTS}" -v thresh="${DEV_HEALTH_GO_TEST_UNWEIGHTED_SLOW_SECONDS:-30}" -v failthresh="${DEV_HEALTH_GO_TEST_UNWEIGHTED_FAIL_SECONDS:-45}" -v label="${GO_TEST_WEIGHTS#"${ROOT}/"}" -v partial="${partial:+1}" \
+  out="$(awk -v weights="${GO_TEST_WEIGHTS}" -v thresh="${DEV_HEALTH_GO_TEST_UNWEIGHTED_SLOW_SECONDS:-30}" -v failthresh="${DEV_HEALTH_GO_TEST_UNWEIGHTED_FAIL_SECONDS:-45}" -v label="${GO_TEST_WEIGHTS#"${ROOT}/"}${SHARD_WEIGHTS_READ:+ (the shard-weights artifact over it)}" -v partial="${partial:+1}" -v warnonly="${SHARD_WEIGHTS_READ:-}" \
     -f "${GO_TEST_UNWEIGHTED_SLOW_AWK:-${ROOT}/ci/go_test_unweighted_slow.awk}" <(printf '%s\n' "${plan}") "${log}" 2>&1)" || rc=$?
   local wline
   while IFS= read -r wline; do
@@ -1430,6 +1439,11 @@ check_test_shard_unweighted_guard() {
         printf '::warning::%s\n' "${wline}" >&2
         if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
           printf 'unweighted-slow warning (add the row in a pull request): %s\n' "${wline}" >> "${GITHUB_STEP_SUMMARY}" || true
+        fi ;;
+      unmeasured:*)
+        printf '::warning::%s\n' "${wline}" >&2
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          printf '%s\n' "${wline}" >> "${GITHUB_STEP_SUMMARY}" || true
         fi ;;
     esac
   done <<< "${out}"
@@ -1618,12 +1632,13 @@ test_split_listed_names() {
 # test `go test -list` no longer reports, or KEY has fewer rows than parts. Callers: the go-quality test legs
 # (ci/go_test_split_weights.tsv, no flag) and the auth race / race-integration legs (their own tables and flags, auth_leg_units).
 test_split_cut_names() {
-  local tests="$1" module_dir="$2" pkg="$3" key="$4" part="$5" parts="$6" names planner
+  local tests="$1" module_dir="$2" pkg="$3" key="$4" part="$5" parts="$6" names planner lax=""
   shift 6
   names="$(test_split_listed_names "${module_dir}" "${pkg}" "${parts}" "$@")" || exit 2
   shardplan_bin >/dev/null
   planner="${SHARDPLAN_BIN}"
-  printf '%s\n' "${names}" | "${planner}" cut -cutkey "${key}" -cutparts "${parts}" -cutpart "${part}" -tests "${tests}" \
+  [ "${tests}" != "${GO_TEST_SPLIT_WEIGHTS}" ] || lax="${GO_TEST_LAX}"
+  printf '%s\n' "${names}" | "${planner}" cut -cutkey "${key}" -cutparts "${parts}" -cutpart "${part}" -tests "${tests}" ${lax:+-lax-tests "${lax}"} \
     || die "split package ${key}: its parts cannot be cut by ${tests#"${ROOT}/"}"
 }
 
@@ -2048,7 +2063,7 @@ race_split_part_names() {
   shardplan_bin >/dev/null
   planner="${SHARDPLAN_BIN}"
   printf '%s\n' "${names}" | "${planner}" cut -cutkey "${key}" -cutparts "${parts}" -cutpart "${part}" -restpart "${parts}" \
-    -tests "${GO_RACE_SPLIT_WEIGHTS}" \
+    -tests "${GO_RACE_SPLIT_WEIGHTS}" ${GO_RACE_LAX:+-lax-tests "${GO_RACE_LAX}"} \
     || die "race split package ${key}: its parts cannot be cut by ${GO_RACE_SPLIT_WEIGHTS#"${ROOT}/"}"
 }
 
@@ -2189,8 +2204,11 @@ check_race_shard() {
         cd "${ROOT}/${module_dir}"
         go_test_run_chunks "${pkg}" "${chunks}" go_test_leg "${racelog}" "${partjson}" -race -timeout "${DEV_HEALTH_GO_RACE_TEST_TIMEOUT:-10m}"
       ) || { cat -- "${partjson}" >>"${legjson}"; rm -f -- "${racelog}" "${partjson}"; return 1; }
+      split_label="${GO_RACE_SPLIT_WEIGHTS#"${ROOT}/"}"
+      [ -z "${SHARD_WEIGHTS_READ:-}" ] || split_label="the shard-weights artifact over ci/go_race_split_weights.tsv"
       "${planner}" unweighted-slow -weights <(awk -F'\t' -v k="${key}" '!/^#/ && $1 == k { print $2 "\t" $3 }' "${GO_RACE_SPLIT_WEIGHTS}") \
-        -thresh "${DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS:-30}" -failthresh "${DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS:-45}" -summary "${GITHUB_STEP_SUMMARY:-}" -rowprefix "${key}"$'\t' -rowunit s -label "${GO_RACE_SPLIT_WEIGHTS#"${ROOT}/"} (${key})" \
+        -thresh "${DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS:-30}" -failthresh "${DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS:-45}" -summary "${GITHUB_STEP_SUMMARY:-}" -rowprefix "${key}"$'\t' -rowunit s -label "${split_label} (${key})" \
+        ${SHARD_WEIGHTS_READ:+-warn-only 1} \
         "${partjson}" \
         || { cat -- "${partjson}" >>"${legjson}"; rm -f -- "${racelog}" "${partjson}"; return 1; }
       cat -- "${partjson}" >>"${legjson}" || die "cannot append the race part's go test -json to ${legjson}"
@@ -5961,8 +5979,41 @@ check_auth() {
   esac
 }
 
+# shard_weights_init (CHAOS-15209 S3b): see the settings after GO_TEST_APART. The plan job hands the artifact to a leg as
+# DEV_HEALTH_SHARD_WEIGHTS_B64 (+ _SHA256, _RECEIPT): a digest that differs fails the leg. An artifact that does not read
+# (shardplan weights-effective exits 2) leaves every table and setting as it was: the committed tables plan the leg, with a warning.
+# A table a caller set by environment (GO_TEST_WEIGHTS and the others) is kept.
+shard_weights_init() {
+  local dir="${DEV_HEALTH_SHARD_WEIGHTS_DIR:-}" eff rc=0
+  if [ -z "${dir}" ] && [ -n "${DEV_HEALTH_SHARD_WEIGHTS_B64:-}" ]; then
+    dir="$(mktemp -d "${TMPDIR:-/tmp}/dev-health-shard-weights.XXXXXX")" || die "no temp directory for the shard weights"
+    bash "${ROOT}/ci/shard_weights_handoff.sh" unpack "${dir}" >&2 || die "the shard weights of the plan job failed their digest check"
+  fi
+  [ -n "${dir}" ] || return 0
+  shardplan_bin >/dev/null
+  eff="$(mktemp -d "${TMPDIR:-/tmp}/dev-health-shard-weights-effective.XXXXXX")" || die "no temp directory for the effective shard weights"
+  "${SHARDPLAN_BIN}" weights-effective -artifact "${dir}" -test-weights "${GO_TEST_WEIGHTS}" -test-split-weights "${GO_TEST_SPLIT_WEIGHTS}" \
+    -race-split-weights "${GO_RACE_SPLIT_WEIGHTS}" -splits "${GO_TEST_SPLITS}" -rsplits "${GO_RACE_SPLITS}" -out "${eff}" >&2 || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    printf '::warning title=SHARD WEIGHTS UNREADABLE::shardplan weights-effective exited %s; the committed weights plan this leg\n' "${rc}" >&2
+    return 0
+  fi
+  [ "${GO_TEST_WEIGHTS}" != "${ROOT}/ci/go_test_weights.tsv" ] || GO_TEST_WEIGHTS="${eff}/test-weights.tsv"
+  if [ "${GO_TEST_SPLIT_WEIGHTS}" = "${ROOT}/ci/go_test_split_weights.tsv" ]; then
+    GO_TEST_SPLIT_WEIGHTS="${eff}/test-split-weights.tsv"
+    GO_TEST_LAX="${eff}/test-artifact-tests.tsv"
+  fi
+  if [ "${GO_RACE_SPLIT_WEIGHTS}" = "${ROOT}/ci/go_race_split_weights.tsv" ]; then
+    GO_RACE_SPLIT_WEIGHTS="${eff}/race-split-weights.tsv"
+    GO_RACE_LAX="${eff}/race-artifact-tests.tsv"
+  fi
+  SHARD_WEIGHTS_READ=1
+  TEST_DEFW=20
+}
+
 discover_modules
 print_modules
+shard_weights_init
 
 case "${1:-all}" in
   auth)

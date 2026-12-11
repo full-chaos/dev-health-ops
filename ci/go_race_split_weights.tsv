@@ -1,3 +1,4 @@
+# CHAOS-15209: CI plans from the shard-weights artifact of a main push first (ci/shard_weights_handoff.sh, shardplan weights-effective); the rows below are the fallback when no artifact was read, and for a key it lacks.
 # CHAOS-13833: the measured top-level tests of the race split packages of ci/go_race_splits.tsv: package<TAB>TestName<TAB>seconds.
 # A race leg cuts a split package's names into its parts by these rows (shardplan cut, the cutter of the test legs): a
 # measured name longest first onto the lightest part; a listed name with no row goes to the LAST part (restpart), never dropped,
@@ -22,6 +23,7 @@
 # TestTheTestPlanWithoutApartRowsPutsApartPackagesOnOneShard (CHAOS-14334): their local -race times, 4.97, 0.07 and 4.21 s, rounded up.
 # internal/cigates/scripts TestPrEffectiveBaseScript and TestReachStoreReceiptParser (CHAOS-15338): their local -race times, 1.80 and 0.13 s, rounded up.
 # internal/cigates/scripts TestShardWeightsFetchScript (CHAOS-15209): its local -race time, 0.55 s, rounded up.
+# internal/cigates/scripts TestShardWeightsHandoff* and internal/cigates/testshard TestTheTestPlanWeighsAPackageByTheArtifactTable, TestAnUnmeasuredSlowPackageWarnsAndPassesWhenTheArtifactIsRead (CHAOS-15209): their local runs, 0.57-0.76 s and 8.5 and 14.8 s, rounded up and given headroom for -race.
 # Sorted (LC_ALL=C) by package, then test.
 internal/api/policy	TestACellThatIsOffAsksNothingAndKeepsTheLegacyAnswer	1
 internal/api/policy	TestAClassRowCannotNameTheAcceptAheadReasonButAStarRowCovers	1
@@ -521,6 +523,9 @@ internal/cigates/scripts	TestRunStartStampIsAUTCISO8601Stamp	1
 internal/cigates/scripts	TestRunnersTakeTheirRunStartFromTheStampFunction	1
 internal/cigates/scripts	TestSeedIdentityIsIdempotentAndWritesTheMembershipRaw	1
 internal/cigates/scripts	TestShardWeightsFetchScript	1
+internal/cigates/scripts	TestShardWeightsHandoffPackOfAMissOrAnErrorWritesEmptyOutputs	2
+internal/cigates/scripts	TestShardWeightsHandoffPackUnpackRoundTripsTheThreeTables	2
+internal/cigates/scripts	TestShardWeightsHandoffUnpackFailsOnAChangedByte	2
 internal/cigates/scripts	TestTheAuthK8sProofFailsWhenNoPodOfTheCurrentReplicaSetIsReady	3
 internal/cigates/scripts	TestTheAuthK8sProofFailsWhenTheDebugContainerNeverRuns	2
 internal/cigates/scripts	TestTheAuthK8sProofListsOnlyReadyPodsOfTheCurrentReplicaSet	1
@@ -567,6 +572,7 @@ internal/cigates/testshard	TestAWarnTierNestedModulePackageIsNamedWithoutARow	12
 internal/cigates/testshard	TestAddingOneUnmeasuredTestMovesNoOtherAuthLegName	22
 internal/cigates/testshard	TestAddingOneUnmeasuredTestMovesNoOtherTest	1
 internal/cigates/testshard	TestAnAuthPackagesMemberMissingFromTheListIsReported	1
+internal/cigates/testshard	TestAnUnmeasuredSlowPackageWarnsAndPassesWhenTheArtifactIsRead	20
 internal/cigates/testshard	TestAnUnweightedPackageBetween30And45SecondsWarnsAndPasses	34
 internal/cigates/testshard	TestAnUnweightedPackageOf45SecondsFailsTheShardAndPrintsItsRow	30
 internal/cigates/testshard	TestBadLegArgumentsFail	10
@@ -713,6 +719,7 @@ internal/cigates/testshard	TestTheSuiteCatalogLegRowStatesTheLegCounts	1
 internal/cigates/testshard	TestTheSumOnlySplitChainsTwoPartsOnOneShardAndFailsTheWallModel	1
 internal/cigates/testshard	TestTheTestLegSurvivesAnotherPackagesSummaryInsideALongLine	36
 internal/cigates/testshard	TestTheTestLegTimeoutsComeFromTheCigatesHelper	1
+internal/cigates/testshard	TestTheTestPlanWeighsAPackageByTheArtifactTable	12
 internal/cigates/testshard	TestTheTestPlanWithoutApartRowsPutsApartPackagesOnOneShard	5
 internal/cigates/testshard	TestTheTestShardsAtTheLegCountHoldEveryRowOnce	12
 internal/cigates/testshard	TestTheTestWeightsTableIsClean	6

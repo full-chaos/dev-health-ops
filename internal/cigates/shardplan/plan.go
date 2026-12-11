@@ -53,6 +53,7 @@ type Config struct {
 	Tests    Table
 	Apart    Table
 	Tapart   Table
+	LaxTests Table
 }
 
 const planPrefix = "go_race_shard.awk: "
@@ -402,6 +403,7 @@ func (p *planner) names(input string) error {
 		listed[line] = true
 		lname = append(lname, line)
 	}
+	p.dropLaxRows(c.Cutkey, listed)
 	rowNames := p.tname[c.Cutkey]
 	if float64(len(rowNames)) < np {
 		return errors.New("split package " + c.Cutkey + " has " + itoa(len(rowNames)) + " test row(s) in " + c.Tests.Path + ", fewer than its " + NumString(np) + " parts")
@@ -421,6 +423,30 @@ func (p *planner) names(input string) error {
 		}
 	}
 	return nil
+}
+
+// dropLaxRows removes the rows of key that name a test go test -list no longer reports and that c.LaxTests marks as read from
+// the shard-weights artifact (weights-effective): a pull request cannot edit an artifact row, so it must not fail the cut. A
+// committed row of a gone test stays an error.
+func (p *planner) dropLaxRows(key string, listed map[string]bool) {
+	lax := map[string]bool{}
+	for _, f := range rows(p.c.LaxTests) {
+		if len(f) >= 2 && f[0] == key {
+			lax[f[1]] = true
+		}
+	}
+	if len(lax) == 0 {
+		return
+	}
+	var kept []string
+	for _, name := range p.tname[key] {
+		if lax[name] && !listed[name] {
+			delete(p.trow, nameKey{key, name})
+			continue
+		}
+		kept = append(kept, name)
+	}
+	p.tname[key] = kept
 }
 
 // records turns every input line (an empty one too, as the script's main rule sees it) into its items: one per package,

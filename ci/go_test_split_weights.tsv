@@ -1,3 +1,4 @@
+# CHAOS-15209: CI plans from the shard-weights artifact of a main push first (ci/shard_weights_handoff.sh, shardplan weights-effective); the rows below are the fallback when no artifact was read, and for a key it lacks.
 # Measured tests of the split packages of ci/go_test_splits.tsv (CHAOS-13668): package<TAB>TestName<TAB>seconds. A go-quality test
 # leg cuts a split package's names into its parts by these rows (shardplan cut): a measured name longest first onto the
 # lightest part, any other name by a hash of its own name, so adding or removing an unmeasured test moves no other test. The plan

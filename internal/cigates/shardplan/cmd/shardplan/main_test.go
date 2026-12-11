@@ -224,3 +224,66 @@ func TestAWrongCallExitsTwo(t *testing.T) {
 		}
 	}
 }
+
+// CHAOS-15209 S3b: weights-effective reads the v1/ tables of -artifact and the committed tables and writes the effective
+// tables under -out; an artifact that does not read exits 2 and writes nothing. The flags -lax-tests (cut) and -warn-only
+// (unweighted-slow) reach their ports.
+func TestTheWeightsEffectiveVerbWritesTheOverlayAndRefusesAnUnreadableArtifact(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	art := filepath.Join(dir, "art", "v1")
+	if err := os.MkdirAll(art, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	head := "# shard-weights v1 (synthetic)\n"
+	writeFile(t, art, shardplan.TestPackagesTable, head+"x\t500\t0\t500.00\n")
+	writeFile(t, art, shardplan.TestTestsTable, head+"s\tTestA\t9\t0\t9.00\n")
+	writeFile(t, art, shardplan.RaceTestsTable, head)
+	tw := writeFile(t, dir, "tw.tsv", "x\t40\ny\t30\n")
+	sp := writeFile(t, dir, "sp.tsv", "s\t2\n")
+	out := filepath.Join(dir, "out")
+	args := []string{"weights-effective", "-artifact", filepath.Join(dir, "art"), "-test-weights", tw, "-splits", sp, "-out", out}
+	if _, errs, code := runVerb(t, "", args...); code != 0 {
+		t.Fatalf("weights-effective: exit %d, stderr %q", code, errs)
+	}
+	got, err := os.ReadFile(filepath.Join(out, shardplan.EffectiveTestWeights))
+	if err != nil || !strings.Contains(string(got), "\nx\t500\n") || !strings.Contains(string(got), "\ny\t30\n") {
+		t.Errorf("%s: %q (%v), want the artifact row of x over the committed 40 and the committed y", shardplan.EffectiveTestWeights, got, err)
+	}
+	got, err = os.ReadFile(filepath.Join(out, shardplan.EffectiveTestArtifactTests))
+	if err != nil || string(got) != "s\tTestA\t9\n" {
+		t.Errorf("%s: %q (%v), want the artifact-origin split row", shardplan.EffectiveTestArtifactTests, got, err)
+	}
+	writeFile(t, art, shardplan.TestPackagesTable, head+"x\tabc\t0\t5.00\n")
+	bad := filepath.Join(dir, "bad")
+	if _, errs, code := runVerb(t, "", "weights-effective", "-artifact", filepath.Join(dir, "art"), "-test-weights", tw, "-out", bad); code != 2 || errs == "" {
+		t.Errorf("an unreadable artifact: exit %d, stderr %q; want exit 2 and a message", code, errs)
+	}
+	if _, err := os.Stat(bad); !os.IsNotExist(err) {
+		t.Errorf("an unreadable artifact wrote %s (%v)", bad, err)
+	}
+	if _, errs, code := runVerb(t, "", "weights-effective", "-out", bad); code != 2 || errs == "" {
+		t.Errorf("no -artifact: exit %d, stderr %q; want exit 2", code, errs)
+	}
+}
+
+func TestTheLaxTestsAndWarnOnlyFlagsReachTheirPorts(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ts := writeFile(t, dir, "ts.tsv", "a\tTestX\t3\na\tTestY\t4\na\tTestGone\t2\n")
+	lax := writeFile(t, dir, "lax.tsv", "a\tTestGone\t2\n")
+	if _, errs, code := runVerb(t, "TestX\nTestY\n", "cut", "-cutkey", "a", "-cutparts", "2", "-tests", ts); code != 2 || !strings.Contains(errs, "no longer reports") {
+		t.Errorf("cut without -lax-tests: exit %d, stderr %q; want exit 2", code, errs)
+	}
+	if out, errs, code := runVerb(t, "TestX\nTestY\n", "cut", "-cutkey", "a", "-cutparts", "2", "-tests", ts, "-lax-tests", lax); code != 0 || out == "" {
+		t.Errorf("cut with -lax-tests: exit %d, stdout %q, stderr %q; want exit 0", code, out, errs)
+	}
+	w := writeFile(t, dir, "w.tsv", "TestOther\t5\n")
+	stream := writeFile(t, dir, "s.json", `{"Action":"pass","Test":"TestSlow","Elapsed":50}`+"\n")
+	if _, errs, code := runVerb(t, "", "unweighted-slow", "-weights", w, stream); code != 1 || !strings.Contains(errs, "unweighted-slow-test: TestSlow") {
+		t.Errorf("unweighted-slow: exit %d, stderr %q; want the hard fail", code, errs)
+	}
+	if _, errs, code := runVerb(t, "", "unweighted-slow", "-weights", w, "-warn-only", "1", stream); code != 0 || !strings.Contains(errs, "unmeasured: TestSlow") {
+		t.Errorf("unweighted-slow -warn-only 1: exit %d, stderr %q; want exit 0 and unmeasured", code, errs)
+	}
+}

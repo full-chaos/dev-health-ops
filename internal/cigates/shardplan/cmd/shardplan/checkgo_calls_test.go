@@ -49,6 +49,7 @@ var checkGoPlannerSettings = []string{
 	"GO_TEST_SPLIT_WEIGHTS", "GO_TEST_APART", "GO_RACE_WEIGHTS_DIR", "GO_RACE_SOLO", "GO_RACE_SPLITS", "GO_RACE_SPLIT_WEIGHTS",
 	"GO_RACE_SERIAL_WEIGHTING", "GO_RACE_BATCH_OVERLAP", "GO_RACE_APART", "GO_RACE_EXCLUDED_PACKAGES", "AUTH_RACE_SPLITS",
 	"AUTH_RACE_SPLIT_WEIGHTS", "AUTH_RACE_INTEGRATION_WEIGHTS", "AUTH_RACE_INTEGRATION_SPLITS", "AUTH_RACE_INTEGRATION_SPLIT_WEIGHTS",
+	"SHARD_WEIGHTS_READ", "TEST_DEFW", "GO_TEST_LAX", "GO_RACE_LAX",
 }
 
 // plannerStubs replace what the families do not test: the planner build (the recording stand-in instead), the security
@@ -609,6 +610,59 @@ func TestCheckGoPlannerCallsSeeAPlantedWiringEdit(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s: the cell saw no %s difference in the %s calls of the planted check_go.sh", plant.name, plant.flag, plant.family)
+		}
+	}
+}
+
+// CHAOS-15209 S3b: when the artifact was read (SHARD_WEIGHTS_READ=1) the root module's test plan weighs a package with no row
+// 20 s (a nested module keeps 1), the split cuts of the test and race legs pass the artifact-origin rows file as -lax-tests, and the
+// race part guard passes -warn-only 1. The settings are planted in the extracted check_go.sh text, as the wiring plants above.
+func TestCheckGoPlannerCallsPassTheArtifactValuesWhenTheArtifactIsRead(t *testing.T) {
+	in := newRecordedInputs(t)
+	text := readFile(t, in.ci["check_go.sh"])
+	for from, to := range map[string]string{
+		"\nSHARD_WEIGHTS_READ=\"\"\n": "\nSHARD_WEIGHTS_READ=1\n",
+		"\nTEST_DEFW=1\n":             "\nTEST_DEFW=20\n",
+		"\nGO_TEST_LAX=\"\"\n":        "\nGO_TEST_LAX=/cell/test-lax.tsv\n",
+		"\nGO_RACE_LAX=\"\"\n":        "\nGO_RACE_LAX=/cell/race-lax.tsv\n",
+	} {
+		if strings.Count(text, from) != 1 {
+			t.Fatalf("ci/check_go.sh holds the line %q %d times, not once", strings.TrimSpace(from), strings.Count(text, from))
+		}
+		text = strings.Replace(text, from, to, 1)
+	}
+	lists := recordedLists(t)
+	one := map[string][]string{"main-b5b4b8b0836e": lists["main-b5b4b8b0836e"]}
+	calls := in.capturePlannerCalls(t, text, one, map[string]bool{"test-plan": true, "test-cut": true, "race-leg": true})
+	for i, c := range calls["test-plan"] {
+		flags, _, err := c.flags()
+		want := "20"
+		if i%2 == 1 {
+			want = "1"
+		}
+		if err != nil || flags["defw"] != want {
+			t.Errorf("test-plan call %d: -defw %q (%v), want %q", i+1, flags["defw"], err, want)
+		}
+	}
+	if len(calls["test-plan"]) == 0 || len(calls["test-cut"]) == 0 || len(calls["race-leg"]) == 0 {
+		t.Fatalf("a family captured no call: test-plan %d, test-cut %d, race-leg %d", len(calls["test-plan"]), len(calls["test-cut"]), len(calls["race-leg"]))
+	}
+	for _, c := range calls["test-cut"] {
+		if flags, _, err := c.flags(); err != nil || flags["lax-tests"] != "/cell/test-lax.tsv" {
+			t.Errorf("test cut %v: -lax-tests %q (%v), want the artifact-origin rows file", c.argv, flags["lax-tests"], err)
+		}
+	}
+	for _, c := range calls["race-leg"] {
+		flags, _, err := c.flags()
+		switch c.argv[0] {
+		case "cut":
+			if err != nil || flags["lax-tests"] != "/cell/race-lax.tsv" {
+				t.Errorf("race cut %v: -lax-tests %q (%v), want the artifact-origin rows file", c.argv, flags["lax-tests"], err)
+			}
+		case "unweighted-slow":
+			if err != nil || flags["warn-only"] != "1" {
+				t.Errorf("race part guard %v: -warn-only %q (%v), want 1", c.argv, flags["warn-only"], err)
+			}
 		}
 	}
 }

@@ -95,7 +95,7 @@ var namesOnly = map[string]struct{ reader, why string }{
 	"internal/jobruntime/telemetry.go":                          {"", "table names in telemetry labels"},
 	"internal/storage/clickhouse/authorization.go":              {"", "SELECT grants of the reader role, no query"},
 	"internal/workitemcontract/manifest.go":                     {"", "table names of the work item contract manifest, no query"},
-	"internal/workersctl/main.go":                               {"", "command help text, no query"},
+	"internal/workersctl/verbs_metrics_daily.go":                {"", "command help text, no query"},
 	"internal/queryapi/graph/generated.go":                      {"", "generated schema text, no query"},
 	"internal/queryapi/sankey/builders.go":                      {"", "schema probes (which tables and columns exist), no row read"},
 	"internal/queryapi/analytics/catalog.go":                    {"", "the alias of the source it selects; the reads are the two source variables of timeseries.go"},

@@ -76,8 +76,8 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 	var artTest, artRace strings.Builder
 	out[EffectiveTestSplitWeights] = overlay(c.TestSplitWeights, 2, parsed[TestTestsTable], false, splitKeys(c.Splits))
 	out[EffectiveRaceSplitWeights] = overlay(c.RaceSplitWeights, 2, parsed[RaceTestsTable], true, splitKeys(c.Rsplits))
-	artifactOnly(&artTest, parsed[TestTestsTable], false, splitKeys(c.Splits))
-	artifactOnly(&artRace, parsed[RaceTestsTable], true, splitKeys(c.Rsplits))
+	artifactOnly(&artTest, parsed[TestTestsTable], false, splitKeys(c.Splits), committedKeys(c.TestSplitWeights, 2))
+	artifactOnly(&artRace, parsed[RaceTestsTable], true, splitKeys(c.Rsplits), committedKeys(c.RaceSplitWeights, 2))
 	out[EffectiveTestArtifactTests] = artTest.String()
 	out[EffectiveRaceArtifactTests] = artRace.String()
 	return out, Result{}
@@ -99,8 +99,23 @@ func artifactRows(rows map[string]weightsRow, race bool, split map[string]bool) 
 	return out
 }
 
-func artifactOnly(b *strings.Builder, rows map[string]weightsRow, race bool, split map[string]bool) {
+// committedKeys is the set of keys (the first keyFields columns) the committed table holds.
+func committedKeys(t Table, keyFields int) map[string]bool {
+	keys := map[string]bool{}
+	for _, f := range rows(t) {
+		if len(f) >= keyFields+1 {
+			keys[strings.Join(f[:keyFields], "\t")] = true
+		}
+	}
+	return keys
+}
+
+// artifactOnly writes the artifact rows whose key the committed table lacks: only those may be forgiven by -lax-tests.
+func artifactOnly(b *strings.Builder, rows map[string]weightsRow, race bool, split map[string]bool, committed map[string]bool) {
 	for _, line := range artifactRows(rows, race, split) {
+		if committed[line[:strings.LastIndex(line, "\t")]] {
+			continue
+		}
 		b.WriteString(line + "\n")
 	}
 }

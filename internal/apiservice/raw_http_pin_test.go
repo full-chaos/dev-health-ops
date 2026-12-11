@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -249,12 +250,36 @@ func TestConnectionScenariosPin(t *testing.T) {
 	}
 	if write {
 		t.Cleanup(func() {
+			if problem := scenarioWriteProblem(len(golden.Scenarios), results, t.Failed()); problem != "" {
+				t.Errorf("the pin is not written: %s", problem)
+				return
+			}
 			for i := range golden.Scenarios {
 				golden.Scenarios[i].Expect = results[i]
 			}
 			writeRawPin(t, golden)
 		})
 	}
+}
+
+// scenarioWriteProblem is "" when a write run may rewrite the pin: every scenario reported a non-empty result
+// and nothing failed. A -run filter leaves the skipped scenarios empty; a failed scenario leaves a result that
+// is not the Go answer.
+func scenarioWriteProblem(scenarios int, results [][]string, failed bool) string {
+	switch {
+	case scenarios == 0:
+		return "no scenarios"
+	case failed:
+		return "a scenario failed"
+	case len(results) != scenarios:
+		return fmt.Sprintf("%d results for %d scenarios", len(results), scenarios)
+	}
+	for i, result := range results {
+		if len(result) == 0 {
+			return fmt.Sprintf("scenario %d reported no result (a -run filter?)", i)
+		}
+	}
+	return ""
 }
 
 func runScenario(t *testing.T, address string, steps [][2]any) []string {

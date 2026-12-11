@@ -106,6 +106,9 @@ func transportHandlers(t *testing.T, golden transportPin) map[string]http.Handle
 // carries none). DHO_PIN_WRITE=1 rewrites the pin from the Go answers.
 func TestTransportPin(t *testing.T) {
 	golden := loadTransportPin(t)
+	if problem := transportAxesProblem(golden); problem != "" {
+		t.Fatalf("the pin is not the matrix written in transport_pin_axes_test.go: %s", problem)
+	}
 
 	// The matrix is complete: every combination of the axes appears exactly
 	// once, so a trimmed pin cannot pass by covering less.

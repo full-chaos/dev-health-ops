@@ -20,6 +20,7 @@ var authProxySwitches = []authProxySwitch{
 	{"orgProvisioning", orgProvisioningEnv, "4", true},
 	{"impersonation", impersonationEnv, "4", false},
 	{"serviceAccountKeys", serviceAccountKeysEnv, "4", true},
+	{"oauth", oauthEnv, "2", false},
 }
 
 const (

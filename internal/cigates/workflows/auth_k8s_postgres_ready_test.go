@@ -75,6 +75,8 @@ func TestAuthK8sProofPostgresProbeGuardFiresPerPlantedDefect(t *testing.T) {
 	for _, tc := range []struct{ name, manifest, want string }{
 		{"pg_isready only a later argument, no -h of its own", fmt.Sprintf(head, "auth-postgres") + probe("[sh, -c, pg_isready, --, -h, 127.0.0.1]"), "no pg_isready readiness probe"},
 		{"auth-postgres has no probe, a later Deployment has one", fmt.Sprintf(head, "auth-postgres") + "---\n" + fmt.Sprintf(head, "auth-postgres-secondary") + probe("[pg_isready, -h, 127.0.0.1]"), "no pg_isready readiness probe"},
+		{"two auth-postgres Deployments, the second with a renamed container and no probe", fmt.Sprintf(head, "auth-postgres") + probe("[pg_isready, -h, 127.0.0.1]") + "---\n" + strings.Replace(fmt.Sprintf(head, "auth-postgres"), "name: postgres", "name: sidecar", 1), "2 Deployments named auth-postgres"},
+		{"one Deployment with two postgres containers", fmt.Sprintf(head, "auth-postgres") + probe("[pg_isready, -h, 127.0.0.1]") + "        - name: postgres\n", "2 containers named postgres"},
 		{"-h without the loopback address", fmt.Sprintf(head, "auth-postgres") + probe("[pg_isready, -h, -U, 127.0.0.1]"), "uses the unix socket"},
 	} {
 		got := strings.Join(authPostgresProbeViolations(decodeDocs(t, []byte(tc.manifest))), "\n")

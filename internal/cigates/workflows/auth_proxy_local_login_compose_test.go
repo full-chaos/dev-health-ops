@@ -196,6 +196,10 @@ func TestSessionsOnlyCensusRefusesAPlantedSessionsOnlyService(t *testing.T) {
 		"a mirror":                  {"services:\n  query-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \"true\"\n", false},
 		"a pass-through":            {"services:\n  go-api:\n    environment:\n      - AUTH_PROXY_SESSIONS\n", false},
 		"sessions off":              {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \"false\"\n", false},
+		"sessions 1 is on":          {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \"1\"\n", true},
+		"sessions on is on":         {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \"on\"\n", true},
+		"sessions blank is off":     {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \" \"\n", false},
+		"local login on":            {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_SESSIONS: \"true\"\n      AUTH_PROXY_LOCAL_LOGIN: \"on\"\n", false},
 		"override drops local only": {"services:\n  go-api:\n    environment:\n      AUTH_PROXY_LOCAL_LOGIN: \"false\"\n", true},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -58,8 +58,28 @@ func TestDockerImagesWorkflowChecksTheCABundleInTheBuiltImage(t *testing.T) {
 	}
 }
 
+func caStep(steps []any, name string) yamlMap {
+	for _, s := range steps {
+		if asString(asMap(s)["name"]) == name {
+			return asMap(s)
+		}
+	}
+	return nil
+}
+
+// The run line is read as shell words: a quoted bundle path is the same check.
+func TestDockerImagesCABundleGuardAcceptsAQuotedBundlePath(t *testing.T) {
+	doc := loadWf(t, rootOf(t), "docker-images.yml")
+	step := caStep(asList(asMap(jobsOf(doc)["go-api-tools-build"])["steps"]), "Assert CA bundle exists")
+	step["run"] = "docker run --rm --entrypoint test ghcr.io/full-chaos/go-api-tools-ca-check:local -s '/etc/ssl/certs/ca-certificates.crt'"
+	if !dockerImagesChecksCABundle(doc) {
+		t.Fatal("the guard refused a CA bundle check whose path is single-quoted")
+	}
+}
+
 func TestDockerImagesCABundleGuardFiresPerPlantedDefect(t *testing.T) {
 	const assertStep = "Assert CA bundle exists"
+	const retryStep = "Retry check CA bundle in the built image after a failed first try"
 	for _, tc := range []struct {
 		name string
 		edit func(steps []any) []any
@@ -89,6 +109,22 @@ func TestDockerImagesCABundleGuardFiresPerPlantedDefect(t *testing.T) {
 					asMap(s)["run"] = "docker run --rm --entrypoint test ghcr.io/full-chaos/go-api-tools-ca-check:local -s /etc/ssl/certs/other.crt # /etc/ssl/certs/ca-certificates.crt"
 				}
 			}
+			return steps
+		}},
+		{"the assert step checks another image", func(steps []any) []any {
+			caStep(steps, assertStep)["run"] = "docker run --rm --entrypoint test alpine:3 -s /etc/ssl/certs/ca-certificates.crt"
+			return steps
+		}},
+		{"the assert step is skipped by an if that is never true", func(steps []any) []any {
+			caStep(steps, assertStep)["if"] = "${{ false }}"
+			return steps
+		}},
+		{"the assert step sets continue-on-error", func(steps []any) []any {
+			caStep(steps, assertStep)["continue-on-error"] = true
+			return steps
+		}},
+		{"the retry step tags another image", func(steps []any) []any {
+			asMap(caStep(steps, retryStep)["with"])["tags"] = "ghcr.io/full-chaos/go-api-tools-ca-check:other"
 			return steps
 		}},
 	} {

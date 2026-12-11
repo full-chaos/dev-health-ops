@@ -355,6 +355,8 @@ func TestComposeUsersOwnedParsesLikeComposeAndTheRuntime(t *testing.T) {
 		{"default without a colon is true", `${AUTH_USERS_OWNED-true}`, true},
 		{"colon default is true", `${AUTH_USERS_OWNED:-true}`, true},
 		{"literal quotes in the value are not true: the runtime rejects them", `'"true"'`, false},
+		{"a default with a trailing space is owned: the runtime trims", `${AUTH_USERS_OWNED:-true }`, true},
+		{"upper case TRUE is owned: the runtime lower-cases", `"TRUE"`, true},
 	} {
 		path := filepath.Join(t.TempDir(), "compose.yml")
 		if err := os.WriteFile(path, []byte("services:\n  auth-service:\n    environment:\n      AUTH_USERS_OWNED: "+tc.value+"\n"), 0o644); err != nil {

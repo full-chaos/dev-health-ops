@@ -1,34 +1,63 @@
 package pepgate
 
 import (
-	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"os/exec"
+	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
-// legacySites is the closed list of production call sites of pepgate.Legacy, one entry per enclosing function with
-// its call count. Gate.Authorize builds it when a route is not enforced (two returns: nil gate, cell off) and for an
-// enforced row asked with no organization (one return: only a superuser passes with none, product rule 1);
-// Gate.AuthorizeOperation for a GraphQL operation it does not decide (the legacy closure) and for the roots of a decided
-// operation that are not enforced;
-// legacyClaims builds it for an accepted caller the PDP does not decide (HS256 and edge tokens); withLegacyScope for
-// every accepted caller of a GraphQL ingress; OperationOrgGuard moves it to the org a superuser names. A new site, or a
-// second call in a listed function, fails here.
-var legacySites = map[string]int{
-	"internal/queryapi/graph/operation_org_guard.go OperationOrgGuard.InterceptOperation": 1,
-	"internal/queryapi/pdp/operation.go Gate.AuthorizeOperation":                          2,
-	"internal/queryapi/pdp/pdp.go Gate.Authorize":                                         3,
-	"internal/queryapi/server/ingress_scope.go withLegacyScope":                           1,
-	"internal/queryapi/server/rest_access.go legacyClaims":                                1,
+const legacyKind = "call pepgate.Legacy"
+
+// legacyRule counts the production calls of pepgate.Legacy under internal, outside the pepgate package.
+var legacyRule = astcensus.Rule{
+	Dirs:     []string{"internal"},
+	Skip:     func(rel string) bool { return strings.HasPrefix(rel, "internal/queryapi/pepgate/") },
+	MinFiles: 2500,
+	Match:    matchLegacyCall,
+}
+
+func matchLegacyCall(f *ast.File, stack []ast.Node) []string {
+	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Legacy" {
+		return nil
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	if local := astcensus.ImportName(f, importPath); local == "" || pkg.Name != local {
+		return nil
+	}
+	return []string{legacyKind}
+}
+
+// legacySites is the closed list of production call sites of pepgate.Legacy, one row per enclosing function with its call
+// count. A new site, or a second call in a listed function, fails here.
+var legacySites = map[string]astcensus.Row{
+	astcensus.Key("internal/queryapi/graph/operation_org_guard.go", "OperationOrgGuard.InterceptOperation", legacyKind): {
+		Count: 1, Why: "moves the legacy scope to the org a superuser names",
+	},
+	astcensus.Key("internal/queryapi/pdp/operation.go", "Gate.AuthorizeOperation", legacyKind): {
+		Count: 2, Why: "a GraphQL operation the gate does not decide (the legacy closure) and the roots of a decided operation that are not enforced",
+	},
+	astcensus.Key("internal/queryapi/pdp/pdp.go", "Gate.Authorize", legacyKind): {
+		Count: 3, Why: "a route not enforced (nil gate, cell off) and an enforced row asked with no organization (only a superuser passes, product rule 1)",
+	},
+	astcensus.Key("internal/queryapi/server/ingress_scope.go", "withLegacyScope", legacyKind): {
+		Count: 1, Why: "every accepted caller of a GraphQL ingress",
+	},
+	astcensus.Key("internal/queryapi/server/rest_access.go", "legacyClaims", legacyKind): {
+		Count: 1, Why: "an accepted caller the PDP does not decide (HS256 and edge tokens)",
+	},
 }
 
 func TestLegacyScopeIsBuiltAtTheListedSitesOnly(t *testing.T) {
@@ -37,76 +66,27 @@ func TestLegacyScopeIsBuiltAtTheListedSitesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	trackRepoHere(t)
-	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--", "internal/*.go").Output()
+	astcensus.Check(t, root, legacyRule, legacySites)
+}
+
+func TestLegacyCensusNamesAPlantedSite(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "package x\n\nimport \"" + importPath + "\"\n\nfunc Planted() { pepgate.Legacy() }\n"
+	if err := os.WriteFile(filepath.Join(root, "internal", "x", "x.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := legacyRule
+	rule.Dirs = []string{"internal/x"}
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
 	if err != nil {
-		t.Fatalf("git ls-files: %v", err)
+		t.Fatal(err)
 	}
-	got := map[string]int{}
-	fset := token.NewFileSet()
-	for _, rel := range strings.Split(string(out), "\x00") {
-		if rel == "" || strings.HasSuffix(rel, "_test.go") || strings.HasPrefix(rel, "internal/queryapi/pepgate/") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, filepath.Join(root, rel), nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatalf("parse %s: %v", rel, err)
-		}
-		local := ""
-		for _, spec := range file.Imports {
-			if path, _ := strconv.Unquote(spec.Path.Value); path == importPath {
-				local = "pepgate"
-				if spec.Name != nil {
-					local = spec.Name.Name
-				}
-			}
-		}
-		if local == "" {
-			continue
-		}
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			name := fn.Name.Name
-			if fn.Recv != nil && len(fn.Recv.List) == 1 {
-				recv := fn.Recv.List[0].Type
-				if star, ok := recv.(*ast.StarExpr); ok {
-					recv = star.X
-				}
-				if id, ok := recv.(*ast.Ident); ok {
-					name = id.Name + "." + name
-				}
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Legacy" {
-					if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == local {
-						got[rel+" "+name]++
-					}
-				}
-				return true
-			})
-		}
-	}
-	keys := map[string]bool{}
-	for k := range got {
-		keys[k] = true
-	}
-	for k := range legacySites {
-		keys[k] = true
-	}
-	var sorted []string
-	for k := range keys {
-		sorted = append(sorted, k)
-	}
-	sort.Strings(sorted)
-	for _, k := range sorted {
-		if got[k] != legacySites[k] {
-			t.Errorf("pepgate.Legacy calls at %s = %s, listed %s", k, fmt.Sprint(got[k]), fmt.Sprint(legacySites[k]))
-		}
+	key := astcensus.Key("internal/x/x.go", "Planted", legacyKind)
+	if len(problems) != 1 || !strings.Contains(problems[0], key) {
+		t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
 	}
 }

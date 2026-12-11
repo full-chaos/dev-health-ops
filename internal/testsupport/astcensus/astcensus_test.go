@@ -1,0 +1,221 @@
+package astcensus
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func plant(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, text := range files {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func matchCalls(f *ast.File, stack []ast.Node) []string {
+	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	return []string{"call " + id.Name + "." + sel.Sel.Name}
+}
+
+func scanOf(t *testing.T, files map[string]string, r Rule) (map[string]int, int) {
+	t.Helper()
+	root := plant(t, files)
+	if r.Match == nil {
+		r.Match = matchCalls
+	}
+	found, n, err := Scan(root, r)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	return found, n
+}
+
+func wantCount(t *testing.T, found map[string]int, key string, want int) {
+	t.Helper()
+	if got := found[key]; got != want {
+		t.Errorf("found[%q] = %d, want %d (found %v)", key, got, want, found)
+	}
+}
+
+func parseSrc(t *testing.T, src string) *ast.File {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestScanKeysASiteByFileAndFunction(t *testing.T) {
+	found, _ := scanOf(t, map[string]string{"a/a.go": "package a\n\nfunc F() { pkg.F() }\n\ntype T struct{}\n\nfunc (t *T) M() { pkg.F() }\n\nfunc G() {\n\tfn := func() { pkg.F() }\n\tfn()\n}\n"}, Rule{Dirs: []string{"a"}})
+	wantCount(t, found, Key("a/a.go", "F", "call pkg.F"), 1)
+	wantCount(t, found, Key("a/a.go", "T.M", "call pkg.F"), 1)
+	wantCount(t, found, Key("a/a.go", "G", "call pkg.F"), 1)
+}
+
+func TestScanKeysAPackageLevelSiteAsDecl(t *testing.T) {
+	found, _ := scanOf(t, map[string]string{"a/a.go": "package a\n\nvar x = pkg.F()\n"}, Rule{Dirs: []string{"a"}})
+	wantCount(t, found, Key("a/a.go", "<decl>", "call pkg.F"), 1)
+}
+
+func TestScanCountsTwoCallsInOneFunction(t *testing.T) {
+	found, _ := scanOf(t, map[string]string{"a/a.go": "package a\n\nfunc F() {\n\tpkg.F()\n\tpkg.F()\n}\n"}, Rule{Dirs: []string{"a"}})
+	wantCount(t, found, Key("a/a.go", "F", "call pkg.F"), 2)
+}
+
+func TestScanSkipsTestFilesAndTestdata(t *testing.T) {
+	found, n := scanOf(t, map[string]string{
+		"a/a.go":            "package a\n\nfunc F() { pkg.F() }\n",
+		"a/a_test.go":       "package a\n\nfunc TestF() { pkg.F() }\n",
+		"a/testdata/b/b.go": "package b\n\nfunc F() { pkg.F() }\n",
+	}, Rule{Dirs: []string{"a"}})
+	wantCount(t, found, Key("a/a.go", "F", "call pkg.F"), 1)
+	wantCount(t, found, Key("a/a_test.go", "TestF", "call pkg.F"), 0)
+	wantCount(t, found, Key("a/testdata/b/b.go", "F", "call pkg.F"), 0)
+	if n != 1 {
+		t.Errorf("files = %d, want 1", n)
+	}
+}
+
+func TestScanAppliesSkip(t *testing.T) {
+	found, n := scanOf(t, map[string]string{
+		"a/a.go":   "package a\n\nfunc F() { pkg.F() }\n",
+		"a/gen.go": "package a\n\nfunc G() { pkg.F() }\n",
+	}, Rule{Dirs: []string{"a"}, Skip: func(rel string) bool { return strings.HasSuffix(rel, "gen.go") }})
+	wantCount(t, found, Key("a/a.go", "F", "call pkg.F"), 1)
+	wantCount(t, found, Key("a/gen.go", "G", "call pkg.F"), 0)
+	if n != 1 {
+		t.Errorf("files = %d, want 1", n)
+	}
+}
+
+func TestMatchSeesTheAncestorStack(t *testing.T) {
+	calls := 0
+	rootIsFile := true
+	deepEnough := true
+	match := func(f *ast.File, stack []ast.Node) []string {
+		if len(stack) == 0 {
+			return nil
+		}
+		if _, ok := stack[len(stack)-1].(*ast.CallExpr); !ok {
+			return nil
+		}
+		calls++
+		if _, ok := stack[0].(*ast.File); !ok {
+			rootIsFile = false
+		}
+		if len(stack) < 3 {
+			deepEnough = false
+		}
+		return nil
+	}
+	scanOf(t, map[string]string{"a/a.go": "package a\n\nfunc F() { pkg.F() }\n"}, Rule{Dirs: []string{"a"}, Match: match})
+	if calls == 0 {
+		t.Fatal("Match saw no call")
+	}
+	if !rootIsFile {
+		t.Error("stack[0] is not the *ast.File")
+	}
+	if !deepEnough {
+		t.Error("stack has fewer than 3 nodes at a call")
+	}
+}
+
+func TestProblemsReportsAnUnlistedSite(t *testing.T) {
+	got := Problems(map[string]int{"a.go F|k": 1}, map[string]Row{})
+	if len(got) != 1 || !strings.Contains(got[0], "a.go F|k") {
+		t.Errorf("Problems = %q, want one line naming a.go F|k", got)
+	}
+}
+
+func TestProblemsReportsACountDrift(t *testing.T) {
+	got := Problems(map[string]int{"a.go F|k": 2}, map[string]Row{"a.go F|k": {Count: 1, Why: "reason"}})
+	if len(got) != 1 || !strings.Contains(got[0], "a.go F|k") {
+		t.Errorf("Problems = %q, want one line naming a.go F|k", got)
+	}
+}
+
+func TestProblemsReportsAStaleRow(t *testing.T) {
+	got := Problems(map[string]int{}, map[string]Row{"a.go F|k": {Count: 1, Why: "reason"}})
+	if len(got) != 1 || !strings.Contains(got[0], "a.go F|k") {
+		t.Errorf("Problems = %q, want one line naming a.go F|k", got)
+	}
+}
+
+func TestProblemsReportsARowWithNoReason(t *testing.T) {
+	got := Problems(map[string]int{"a.go F|k": 1}, map[string]Row{"a.go F|k": {Count: 1, Why: "  "}})
+	if len(got) != 1 || !strings.Contains(got[0], "a.go F|k") {
+		t.Errorf("Problems = %q, want one line naming a.go F|k", got)
+	}
+}
+
+func TestProblemsIsEmptyWhenRowsMatch(t *testing.T) {
+	got := Problems(map[string]int{"a.go F|k": 1}, map[string]Row{"a.go F|k": {Count: 1, Why: "reason"}})
+	if len(got) != 0 {
+		t.Errorf("Problems = %q, want none", got)
+	}
+}
+
+func TestCheckProblemsRefusesAScanUnderMinFiles(t *testing.T) {
+	root := plant(t, map[string]string{"a/a.go": "package a\n\nfunc F() {}\n"})
+	got, err := CheckProblems(root, Rule{Dirs: []string{"a"}, MinFiles: 2, Match: matchCalls}, map[string]Row{})
+	if err != nil {
+		t.Fatalf("CheckProblems: %v", err)
+	}
+	if len(got) != 1 {
+		t.Errorf("CheckProblems = %q, want one line for the file floor", got)
+	}
+}
+
+func TestFuncNameNamesMethodsByReceiver(t *testing.T) {
+	f := parseSrc(t, "package a\n\ntype T struct{}\n\ntype G[K any] struct{}\n\nfunc Plain() {}\n\nfunc (T) V() {}\n\nfunc (*T) P() {}\n\nfunc (g G[K]) Gen() {}\n\nfunc (g *G[K]) GenP() {}\n")
+	want := []string{"Plain", "T.V", "T.P", "G.Gen", "G.GenP"}
+	got := map[string]bool{}
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok {
+			got[FuncName(fn)] = true
+		}
+	}
+	for _, name := range want {
+		if !got[name] {
+			t.Errorf("FuncName never returned %q (got %v)", name, got)
+		}
+	}
+}
+
+func TestImportNameReadsTheLocalName(t *testing.T) {
+	f := parseSrc(t, "package a\n\nimport (\n\tal \"example.com/x/aliased\"\n\t\"example.com/x/plain\"\n)\n")
+	for path, want := range map[string]string{
+		"example.com/x/aliased": "al",
+		"example.com/x/plain":   "plain",
+		"example.com/x/absent":  "",
+	} {
+		if got := ImportName(f, path); got != want {
+			t.Errorf("ImportName(%q) = %q, want %q", path, got, want)
+		}
+	}
+}

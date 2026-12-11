@@ -68,7 +68,7 @@ func TestWeightsMergeTakesTheMedianOfTheLastFiveTestValuesAndTheMaxOfTheRaceValu
 func TestWeightsMergeCarriesAnUnmeasuredKeyForwardAndDropsItPastTheMaxAge(t *testing.T) {
 	t.Parallel()
 	out := mergeWeights(t, shardplan.WeightsConfig{
-		Mod: mod,
+		Mod:  mod,
 		Prev: map[string]string{shardplan.TestPackagesTable: "b\t7\t3\t7.00\nc\t9\t" + strconv.Itoa(shardplan.WeightsMaxAge) + "\t9.00\nbad row\n"},
 		Legs: []shardplan.WeightsLeg{passedLeg("test-1-of-1", mod+"/a\t\tpass\t5\n")},
 	})

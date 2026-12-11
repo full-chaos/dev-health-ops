@@ -164,9 +164,11 @@ func TestTheWeightsMergeVerbWritesWhatItsPortReturns(t *testing.T) {
 	writeFile(t, filepath.Join(prev, "v1"), shardplan.TestPackagesTable, "c\t5\t1\t5.00\n")
 	sp := writeFile(t, dir, "sp.tsv", "s\t2\n")
 	want, wantR := shardplan.WeightsMerge(shardplan.WeightsConfig{
-		Mod: "m", Splits: shardplan.Table{Path: sp, Text: "s\t2\n"}, Rsplits: shardplan.Table{Path: filepath.Join(dir, "none.tsv")},
-		Prev: map[string]string{shardplan.TestPackagesTable: "c\t5\t1\t5.00\n"},
-		Legs: []shardplan.WeightsLeg{{Name: "test-1-of-2", Outcome: "success", Rows: rows}, {Name: "test-2-of-2", Outcome: "failure", Rows: "m/b\t\tpass\t99\n"}},
+		Mod:     "m",
+		Splits:  shardplan.Table{Path: sp, Text: "s\t2\n"},
+		Rsplits: shardplan.Table{Path: filepath.Join(dir, "none.tsv")},
+		Prev:    map[string]string{shardplan.TestPackagesTable: "c\t5\t1\t5.00\n"},
+		Legs:    []shardplan.WeightsLeg{{Name: "test-1-of-2", Outcome: "success", Rows: rows}, {Name: "test-2-of-2", Outcome: "failure", Rows: "m/b\t\tpass\t99\n"}},
 	})
 	out := filepath.Join(dir, "out")
 	stdout, errs, code := runVerb(t, "", "weights-merge", "-mod", "m", "-splits", sp, "-rsplits", filepath.Join(dir, "none.tsv"), "-prev", prev, "-legs", legs, "-out", out)

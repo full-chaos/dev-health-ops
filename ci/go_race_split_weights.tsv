@@ -21,6 +21,7 @@
 # internal/cigates/testshard TestNoTestShardHoldsPartsOfTwoApartPackages, TestTheApartRuleKeepsListedPartsOffEachOthersShards and
 # TestTheTestPlanWithoutApartRowsPutsApartPackagesOnOneShard (CHAOS-14334): their local -race times, 4.97, 0.07 and 4.21 s, rounded up.
 # internal/cigates/scripts TestPrEffectiveBaseScript and TestReachStoreReceiptParser (CHAOS-15338): their local -race times, 1.80 and 0.13 s, rounded up.
+# internal/cigates/scripts TestShardWeightsFetchScript (CHAOS-15209): its local -race time, 0.55 s, rounded up.
 # Sorted (LC_ALL=C) by package, then test.
 internal/api/policy	TestACellThatIsOffAsksNothingAndKeepsTheLegacyAnswer	1
 internal/api/policy	TestAClassRowCannotNameTheAcceptAheadReasonButAStarRowCovers	1
@@ -519,6 +520,7 @@ internal/cigates/scripts	TestRunStartStampGuardCatchesAMutatedStamp	1
 internal/cigates/scripts	TestRunStartStampIsAUTCISO8601Stamp	1
 internal/cigates/scripts	TestRunnersTakeTheirRunStartFromTheStampFunction	1
 internal/cigates/scripts	TestSeedIdentityIsIdempotentAndWritesTheMembershipRaw	1
+internal/cigates/scripts	TestShardWeightsFetchScript	1
 internal/cigates/scripts	TestTheAuthK8sProofFailsWhenNoPodOfTheCurrentReplicaSetIsReady	3
 internal/cigates/scripts	TestTheAuthK8sProofFailsWhenTheDebugContainerNeverRuns	2
 internal/cigates/scripts	TestTheAuthK8sProofListsOnlyReadyPodsOfTheCurrentReplicaSet	1

@@ -55,6 +55,7 @@ var jobPermAllowlist = map[jobKey]jobPermRow{
 	{"docker-images.yml", "go-api-tools-merge"}:                   {map[string]string{"contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}, "merges the multi-arch image, signs and attests it"},
 	{"go-quality.yml", "go-quality-plan"}:                         {map[string]string{"contents": "read", "packages": "read", "actions": "read"}, "lists runs and pulls images to plan the legs"},
 	{"go-quality.yml", "go-quality-leg"}:                          {map[string]string{"contents": "read", "packages": "read", "actions": "read"}, "the legs pull images from ghcr; the plan-reads leg of a pull request reads the reach-store artifact of a main push (CHAOS-15209)"},
+	{"go-quality.yml", "go-quality-weights"}:                      {map[string]string{"contents": "read", "actions": "read"}, "reads the go-test-timings artifacts of its run (or of the merge_group run that tested its sha) and the shard-weights artifact of an earlier main push (CHAOS-15209)"},
 	{"go.yml", "go-storage-integration-plan"}:                     {map[string]string{"contents": "read", "actions": "read"}, "lists runs for the integration shard plan"},
 	{"go.yml", "go-storage-integration"}:                          {map[string]string{"actions": "read"}, "reads run state and nothing else"},
 	{"go.yml", "cancel-stacked-queue-children"}:                   {map[string]string{"actions": "write", "contents": "read"}, "cancels the runs stacked on a red queue entry"},

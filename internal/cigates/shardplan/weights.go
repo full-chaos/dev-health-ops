@@ -1,5 +1,12 @@
 package shardplan
 
+import (
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+)
+
 // WeightsLeg is the go-test-timings artifact of one go-quality leg (CHAOS-15209): its name (test-K-of-N or race-K-of-N),
 // the outcome of its leg step, and its rows package<TAB>test<TAB>action<TAB>elapsed seconds (test empty: the package's
 // own event, whose elapsed is the wall of one go test of the package).
@@ -39,7 +46,229 @@ var WeightsTables = []string{TestPackagesTable, TestTestsTable, RacePackagesTabl
 
 const weightsPrefix = "shardplan weights-merge: "
 
-// WeightsMerge is one write of the shard-weights artifact (not yet written).
+type weightsRow struct {
+	values []float64
+	age    int
+}
+
+type weightsKind struct {
+	race   bool
+	splits map[string]bool
+	pkg    map[string]float64
+	test   map[string]float64
+}
+
+// WeightsMerge is one write of the shard-weights artifact: the timings of the legs that passed, merged into the previous
+// tables. A key measured in this run appends its value to its window (the last WeightsWindow values); a key not measured
+// keeps its window and ages by one, and is dropped past WeightsMaxAge. A test row's weight is the median of its window,
+// rounded; a race row's is the largest value, rounded up; both at least 1. A leg whose outcome is not success (a red, a
+// cancelled or a timed-out leg) adds nothing. No leg read is an error (exit 2): the previous artifact stays the newest.
 func WeightsMerge(c WeightsConfig) (map[string]string, Result) {
-	return nil, Result{Stderr: weightsPrefix + "not implemented\n", Code: 2}
+	if c.Mod == "" {
+		return nil, Result{Stderr: weightsPrefix + "the module path is not given\n", Code: 2}
+	}
+	kinds := map[string]*weightsKind{
+		"test": {splits: splitKeys(c.Splits), pkg: map[string]float64{}, test: map[string]float64{}},
+		"race": {race: true, splits: splitKeys(c.Rsplits), pkg: map[string]float64{}, test: map[string]float64{}},
+	}
+	read, skipped := 0, 0
+	var dropped []string
+	for _, leg := range c.Legs {
+		kind := kinds[strings.SplitN(leg.Name, "-", 2)[0]]
+		if kind == nil {
+			continue
+		}
+		if leg.Outcome != "success" {
+			outcome := leg.Outcome
+			if outcome == "" {
+				outcome = "none"
+			}
+			dropped = append(dropped, leg.Name+" "+outcome)
+			continue
+		}
+		read++
+		skipped += kind.measure(c.Mod, leg.Rows)
+	}
+	if read == 0 {
+		return nil, Result{Stderr: weightsPrefix + "no leg passed (" + strings.Join(dropped, ", ") + "): nothing measured, the previous artifact stays the newest\n", Code: 2}
+	}
+	out := map[string]string{}
+	counts := make([]string, 0, len(WeightsTables))
+	stale := 0
+	for _, name := range WeightsTables {
+		k := kinds[strings.SplitN(name, "-", 2)[0]]
+		tests := strings.HasSuffix(name, "-tests.tsv")
+		measured := k.pkg
+		if tests {
+			measured = k.test
+		}
+		prev, bad := parseWeightsTable(c.Prev[name], tests)
+		stale += bad
+		merged := map[string]weightsRow{}
+		for key, r := range prev {
+			if _, ok := measured[key]; ok {
+				continue
+			}
+			if r.age+1 > WeightsMaxAge {
+				continue
+			}
+			merged[key] = weightsRow{values: r.values, age: r.age + 1}
+		}
+		for key, v := range measured {
+			values := append(append([]float64(nil), prev[key].values...), round2(v))
+			if len(values) > WeightsWindow {
+				values = values[len(values)-WeightsWindow:]
+			}
+			merged[key] = weightsRow{values: values}
+		}
+		out[name] = writeWeightsTable(name, merged, k.race, tests)
+		counts = append(counts, name+" "+itoa(len(merged)))
+	}
+	msg := weightsPrefix + itoa(read) + " leg(s) read"
+	if len(dropped) > 0 {
+		msg += ", " + itoa(len(dropped)) + " dropped (" + strings.Join(dropped, ", ") + ")"
+	}
+	msg += "; " + itoa(skipped) + " timing row(s) and " + itoa(stale) + " previous row(s) unreadable; " + strings.Join(counts, ", ") + "\n"
+	return out, Result{Stderr: msg}
+}
+
+func splitKeys(t Table) map[string]bool {
+	keys := map[string]bool{}
+	for _, f := range rows(t) {
+		keys[f[0]] = true
+	}
+	return keys
+}
+
+// measure adds the rows of one passed leg: the package events summed per package (a split package's parts and a package
+// run in chunks add up to the package), the top-level tests of a split package at their largest value. It returns how many
+// rows it could not read.
+func (k *weightsKind) measure(mod, text string) int {
+	bad := 0
+	for _, line := range lines(text) {
+		f := strings.Split(line, "\t")
+		if len(f) != 4 {
+			bad++
+			continue
+		}
+		if f[2] != "pass" && f[2] != "fail" {
+			continue
+		}
+		sec, err := strconv.ParseFloat(f[3], 64)
+		if err != nil || sec < 0 || math.IsInf(sec, 0) || math.IsNaN(sec) {
+			bad++
+			continue
+		}
+		if f[0] != mod && !strings.HasPrefix(f[0], mod+"/") {
+			continue
+		}
+		key := keyOf(mod, f[0])
+		switch {
+		case f[1] == "":
+			k.pkg[key] += sec
+		case k.splits[key] && !strings.Contains(f[1], "/"):
+			tk := key + "\t" + f[1]
+			if sec > k.test[tk] {
+				k.test[tk] = sec
+			} else if _, ok := k.test[tk]; !ok {
+				k.test[tk] = sec
+			}
+		}
+	}
+	return bad
+}
+
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
+}
+
+// parseWeightsTable reads a table WeightsMerge wrote; a row it cannot read is dropped and counted.
+func parseWeightsTable(text string, tests bool) (map[string]weightsRow, int) {
+	keyFields := 1
+	if tests {
+		keyFields = 2
+	}
+	out := map[string]weightsRow{}
+	bad := 0
+	for _, line := range lines(text) {
+		if skipRow(line) {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) != keyFields+3 || f[0] == "" || f[keyFields-1] == "" || !allDigits(f[keyFields+1]) {
+			bad++
+			continue
+		}
+		age, err := strconv.Atoi(f[keyFields+1])
+		ok := err == nil
+		var values []float64
+		for _, s := range strings.Split(f[keyFields+2], ",") {
+			v, verr := strconv.ParseFloat(s, 64)
+			if verr != nil || v < 0 || math.IsInf(v, 0) || math.IsNaN(v) {
+				ok = false
+				break
+			}
+			values = append(values, v)
+		}
+		key := strings.Join(f[:keyFields], "\t")
+		if _, dup := out[key]; !ok || dup || len(values) == 0 || len(values) > WeightsWindow {
+			bad++
+			continue
+		}
+		out[key] = weightsRow{values: values, age: age}
+	}
+	return out, bad
+}
+
+// weightOf is a row's weight: the median of its window rounded (test) or its largest value rounded up (race), at least 1.
+func weightOf(values []float64, race bool) int {
+	var w float64
+	if race {
+		for _, v := range values {
+			w = math.Max(w, v)
+		}
+		w = math.Ceil(w)
+	} else {
+		s := append([]float64(nil), values...)
+		sort.Float64s(s)
+		n := len(s)
+		w = s[n/2]
+		if n%2 == 0 {
+			w = (s[n/2-1] + s[n/2]) / 2
+		}
+		w = math.Floor(w + 0.5)
+	}
+	if w < 1 {
+		return 1
+	}
+	return int(w)
+}
+
+func writeWeightsTable(name string, rows map[string]weightsRow, race, tests bool) string {
+	var b strings.Builder
+	key := "package"
+	if tests {
+		key = "package<TAB>test"
+	}
+	rule := "the median of the values, rounded"
+	if race {
+		rule = "the largest value, rounded up"
+	}
+	b.WriteString("# shard-weights v1 " + name + " (CHAOS-15209, shardplan weights-merge): " + key +
+		"<TAB>weight<TAB>age<TAB>values; weight = " + rule + ", at least 1; age = merges since the last measurement; values = the last " +
+		itoa(WeightsWindow) + " measured seconds, oldest first.\n")
+	keys := make([]string, 0, len(rows))
+	for k := range rows {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		r := rows[k]
+		vals := make([]string, len(r.values))
+		for i, v := range r.values {
+			vals[i] = strconv.FormatFloat(v, 'f', 2, 64)
+		}
+		b.WriteString(k + "\t" + itoa(weightOf(r.values, race)) + "\t" + itoa(r.age) + "\t" + strings.Join(vals, ",") + "\n")
+	}
+	return b.String()
 }

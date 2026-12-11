@@ -157,7 +157,7 @@ func withoutForwardingLine(t *testing.T, source []byte, table, key string) []byt
 		t.Fatalf("%s is not declared", table)
 	}
 	end := start + strings.Index(text[start:], "\n}\n")
-	line := regexp.MustCompile(`\n\t"`+regexp.QuoteMeta(key)+`":\s+Auth[A-Za-z]+,`).FindStringIndex(text[start:end])
+	line := regexp.MustCompile(`\n\t"` + regexp.QuoteMeta(key) + `":\s+Auth[A-Za-z]+,`).FindStringIndex(text[start:end])
 	if line == nil {
 		t.Fatalf("%s is not in %s", key, table)
 	}

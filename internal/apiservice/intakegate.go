@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/full-chaos/dev-health-ops/internal/api/pyheaders"
+	"github.com/full-chaos/dev-health-ops/internal/api/httpmw"
 	"github.com/full-chaos/dev-health-ops/internal/api/webhookintake"
 	"github.com/full-chaos/dev-health-ops/internal/auth/httpapi"
 	"github.com/full-chaos/dev-health-ops/internal/platform/logging"
@@ -36,7 +36,7 @@ func newIntakeGate(deps *Deps, logger *slog.Logger, build func(Deps) (httpapi.Co
 // CORS layers, so it carries what a refusal from the intake handler carried.
 func intakeGate(gate *webhookintake.Gate, allowedOrigins []string) func(http.Handler) http.Handler {
 	layers := func(refuse http.Handler) http.Handler {
-		return NewOriginValidation(allowedOrigins).Wrap(pyheaders.SecurityHeaders(pyheaders.NewCORS(allowedOrigins).Wrap(refuse)))
+		return NewOriginValidation(allowedOrigins).Wrap(httpmw.SecurityHeaders(httpmw.NewCORS(allowedOrigins).Wrap(refuse)))
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

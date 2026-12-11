@@ -49,11 +49,11 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/externalingest"
 	"github.com/full-chaos/dev-health-ops/internal/api/githubapp"
 	healthroutes "github.com/full-chaos/dev-health-ops/internal/api/health"
+	"github.com/full-chaos/dev-health-ops/internal/api/httpmw"
 	"github.com/full-chaos/dev-health-ops/internal/api/integrationsadmin"
 	"github.com/full-chaos/dev-health-ops/internal/api/orgs"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/producttelemetry"
-	"github.com/full-chaos/dev-health-ops/internal/api/pyheaders"
 	"github.com/full-chaos/dev-health-ops/internal/api/session"
 	"github.com/full-chaos/dev-health-ops/internal/api/sessionissue"
 	"github.com/full-chaos/dev-health-ops/internal/api/sso"
@@ -709,7 +709,7 @@ func NewInternalServer(cfg config.Config, logger *slog.Logger, routes []httpapi.
 		IdleTimeout:         idleTimeout,
 		ExplicitHead:        true,
 		ForwardedAllowIPs:   forwardedAllowIPs(),
-		Middleware:          []func(http.Handler) http.Handler{buildinfo.Stamp(version.Current("api")), pyheaders.UnhandledErrorShape, CloseHTTP10, DecodedPathRouting},
+		Middleware:          []func(http.Handler) http.Handler{buildinfo.Stamp(version.Current("api")), httpmw.UnhandledErrorShape, CloseHTTP10, DecodedPathRouting},
 	})
 }
 
@@ -825,7 +825,7 @@ func newServer(
 	scope ...func(http.Handler) http.Handler,
 ) (*httpapi.Server, error) {
 	noStore := httpapi.NewNoStoreRoutes(httpapi.AdminRoutes)
-	middleware := []func(http.Handler) http.Handler{buildinfo.Stamp(version.Current("api")), pyheaders.UnhandledErrorShape, CloseHTTP10, markScopeExempt(scopeExempt), DecodedPathRouting, noStore.Middleware}
+	middleware := []func(http.Handler) http.Handler{buildinfo.Stamp(version.Current("api")), httpmw.UnhandledErrorShape, CloseHTTP10, markScopeExempt(scopeExempt), DecodedPathRouting, noStore.Middleware}
 	if gate != nil {
 		middleware = append(middleware, intakeGate(gate, cfg.CORSAllowedOrigins))
 	}
@@ -839,7 +839,7 @@ func newServer(
 	for _, layer := range scope {
 		middleware = append(middleware, skipScope(layer))
 	}
-	middleware = append(middleware, NewOriginValidation(cfg.CORSAllowedOrigins).Wrap, pyheaders.SecurityHeaders, pyheaders.NewCORS(cfg.CORSAllowedOrigins).Wrap)
+	middleware = append(middleware, NewOriginValidation(cfg.CORSAllowedOrigins).Wrap, httpmw.SecurityHeaders, httpmw.NewCORS(cfg.CORSAllowedOrigins).Wrap)
 	return httpapi.NewServer(httpapi.ServerOptions{
 		Name:     "api-http",
 		Listener: "public",

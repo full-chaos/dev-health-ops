@@ -55,7 +55,6 @@ internal/apiservice/externalingestvenue/testdata/external-ingest-limiter-venue-o
 internal/apiservice/externalingestvenue/testdata/pager-duty-webhook-limiter-venue-oracle.json
 internal/apiservice/testdata/credentials/admin.json
 internal/apiservice/testdata/credentials/connection_test.json
-internal/apiservice/testdata/program/cors-starlette.json
 internal/apiservice/testdata/program/route-response-models.json
 internal/apiservice/testdata/venue/external-ingest-payload-hash.json
 internal/apiservice/testdata/venue/external-ingest-venue-oracle.json

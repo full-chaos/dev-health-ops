@@ -4255,6 +4255,7 @@ split_plan_read() {
   done
   while IFS=$'\t' read -r name shard; do
     [ "${name}" != "#shards" ] || continue
+    # shellcheck disable=SC2034 # nameref: the runners and the matrix read PREFIX_TEST_SHARD_BY_NAME
     read_by_name["${name}"]="${shard}"
     read_counts[shard]=$((read_counts[shard] + 1))
   done <"${file}"
@@ -4362,6 +4363,7 @@ plan_split_test_shards() {
   local -n plan_class="${prefix}_TEST_CLASS"
   shardplan_bin >/dev/null
   planner="${SHARDPLAN_BIN}"
+  # shellcheck disable=SC2034 # nameref: split_plan_read and the runners read PREFIX_TEST_SHARD_COUNT
   plan_count="$("${planner}" split-manifest -target "${target}" -manifest "${!manifest_var}")" || exit 2
   discover_split_tests "${target}"
   assign="$(mktemp "${TMPDIR:-/tmp}/dev-health-split-assign.XXXXXX")" || die "no temp file for the ${target} test assignment"

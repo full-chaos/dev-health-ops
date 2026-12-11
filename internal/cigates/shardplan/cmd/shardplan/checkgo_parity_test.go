@@ -114,12 +114,15 @@ func newRecordedInputs(t *testing.T) recordedInputs {
 	files["auth_race_split_weights.tsv"] = filepath.Join(root, "ci", "auth_race_split_weights.tsv")
 	files["auth_race_splits.tsv"] = filepath.Join(root, "ci", "auth_race_splits.tsv")
 	files["check_go.sh"] = filepath.Join(root, "ci", "check_go.sh")
+	files["go_providersync_race_shard.awk"] = filepath.Join(root, "ci", "go_providersync_race_shard.awk")
+	files["go_providersync_race_weights.tsv"] = filepath.Join(root, "ci", "go_providersync_race_weights.tsv")
 	files["go_race_apart.tsv"] = filepath.Join(root, "ci", "go_race_apart.tsv")
 	files["go_race_missing_rows.awk"] = filepath.Join(root, "ci", "go_race_missing_rows.awk")
 	files["go_race_shard.awk"] = filepath.Join(root, "ci", "go_race_shard.awk")
 	files["go_race_solo.tsv"] = filepath.Join(root, "ci", "go_race_solo.tsv")
 	files["go_race_split_weights.tsv"] = filepath.Join(root, "ci", "go_race_split_weights.tsv")
 	files["go_race_splits.tsv"] = filepath.Join(root, "ci", "go_race_splits.tsv")
+	files["go_race_unweighted_slow.awk"] = filepath.Join(root, "ci", "go_race_unweighted_slow.awk")
 	files["go_race_weights.d"] = filepath.Join(root, "ci", "go_race_weights.d")
 	files["go_test_apart.tsv"] = filepath.Join(root, "ci", "go_test_apart.tsv")
 	files["go_test_pins.tsv"] = filepath.Join(root, "ci", "go_test_pins.tsv")
@@ -131,6 +134,8 @@ func newRecordedInputs(t *testing.T) recordedInputs {
 	// The awk scripts run in a child: read here, so go test keys a cached result on them too.
 	readFile(t, files["go_race_shard.awk"])
 	readFile(t, files["go_race_missing_rows.awk"])
+	readFile(t, files["go_providersync_race_shard.awk"])
+	readFile(t, files["go_race_unweighted_slow.awk"])
 	dir := files["go_race_weights.d"]
 	entries, err := os.ReadDir(dir)
 	if err != nil {

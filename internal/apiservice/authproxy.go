@@ -730,10 +730,11 @@ func oauthAuthorizeKey(r *http.Request) string {
 
 // oauthRoutes are go-api's routes for oauthProxyRoutes while AUTH_PROXY_OAUTH is on; off, none. The GET is public:
 // go-api's limiter runs, then the forward with the query unchanged. The POST is owner-authenticated
-// (ownerAuthenticatedRoutes): go-api refuses a body over maxOAuthProxyBody, a body that is not a form and an
-// impersonating admin bearer, and forwards the rest unread. On without go-api's rate limit store (a nil limiter admits
-// every request) or the guard's refusal (the decision is scope-exempt), it builds no route and logs one ERROR line; it
-// does not stop the start-up (D6465).
+// (ownerAuthenticatedRoutes): go-api refuses a body over maxOAuthProxyBody and a body that is not a form, and forwards
+// the rest unread. go-api's impersonation guard runs on the POST, but it cannot read the auth-service consent bearer,
+// so it does not refuse an impersonating caller here; the impersonation check for these routes comes with the mount.
+// On without go-api's rate limit store (a nil limiter admits every request) or the guard's refusal, it builds no route
+// and logs one ERROR line; it does not stop the start-up (D6465).
 func (p *authProxy) oauthRoutes(limits httpapi.CounterStore) []httpapi.Route {
 	if !p.cfg.Enabled(AuthOAuth) {
 		return nil

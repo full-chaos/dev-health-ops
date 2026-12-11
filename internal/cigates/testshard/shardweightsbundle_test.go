@@ -1,6 +1,7 @@
 package testshard_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,9 +84,11 @@ func TestALegPlansFromTheDownloadedShardWeightsBundle(t *testing.T) {
 	}
 }
 
-// CHAOS-15209 S3b part B (labelled run 48867620892, test-6-of-13, SPLIT-WALLS.md): the hand-off carries the package table only. An artifact
-// whose test rows are extreme (3000 s for every committed row of a split package) must plan exactly as the committed split rows plan
-// when its package table is the committed one: shards 1 and 2 of 2, every line of the plan.
+// CHAOS-15209 S3b part B (labelled run 48867620892, test-6-of-13, SPLIT-WALLS.md): the hand-off carries the package table only. A fetched artifact
+// whose test rows are extreme (1, 20001 or 40001 s for the committed rows of a split package in turn) and whose package table repeats the
+// committed weight of every package must plan exactly as the committed tables plan, shards 1 to 4 of 4. The plan lines are not
+// sensitive to the cut rows on this tree (the red proof of "no test row is read" is carried by the weights-effective and hand-off
+// cells); this cell pins that the whole leg path, bundle to plan, changes nothing but the package weights.
 func TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem(t *testing.T) {
 	t.Parallel()
 	read := func(name string) []string {
@@ -101,16 +104,39 @@ func TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem(t *te
 		}
 		return rows
 	}
-	var pkgRows, testRows strings.Builder
+	// The package table repeats the committed weight of every package of the plan (1 where the committed table has none), so that the
+	// only difference between the two runs is the artifact test rows.
+	committed := map[string]string{}
 	for _, l := range read("go_test_weights.tsv") {
 		if f := strings.Split(l, "\t"); len(f) == 2 {
-			pkgRows.WriteString(f[0] + "\t" + f[1] + "\t0\t" + f[1] + ".00\n")
+			committed[f[0]] = f[1]
 		}
 	}
-	split := strings.Split(read("go_test_splits.tsv")[0], "\t")[0]
+	var pkgRows, testRows strings.Builder
+	all, errs, err := checkGo(t, nil, "test-shard-plan", "1", "1")
+	if err != nil {
+		t.Fatalf("test-shard-plan 1 1: %v\n%s", err, errs)
+	}
+	for _, l := range strings.Split(all, "\n") {
+		if f := strings.Split(l, "\t"); len(f) >= 3 && f[0] == "." {
+			w := "1"
+			if c, ok := committed[f[2]]; ok {
+				w = c
+			}
+			pkgRows.WriteString(f[2] + "\t" + w + "\t0\t" + w + ".00\n")
+		}
+	}
+	split := ""
+	for _, l := range read("go_test_splits.tsv") {
+		if k := strings.Split(l, "\t")[0]; strings.HasPrefix(k, "internal/") {
+			split = k
+			break
+		}
+	}
 	for _, l := range read("go_test_split_weights.tsv") {
 		if f := strings.Split(l, "\t"); len(f) == 3 && f[0] == split {
-			testRows.WriteString(f[0] + "\t" + f[1] + "\t3000\t0\t3000.00\n")
+			w := fmt.Sprint(1 + 20000*(strings.Count(testRows.String(), "\n")%3))
+			testRows.WriteString(f[0] + "\t" + f[1] + "\t" + w + "\t0\t" + w + ".00\n")
 		}
 	}
 	if testRows.Len() == 0 {
@@ -121,17 +147,17 @@ func TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem(t *te
 	if err := os.WriteFile(noPins, []byte("# no pin: the weights alone place the packages\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, shard := range []string{"1", "2"} {
-		want, errs, err := checkGo(t, []string{"GO_TEST_PINS=" + noPins}, "test-shard-plan", shard, "2")
+	for _, shard := range []string{"1", "2", "3", "4"} {
+		want, errs, err := checkGo(t, []string{"GO_TEST_PINS=" + noPins}, "test-shard-plan", shard, "4")
 		if err != nil {
-			t.Fatalf("committed plan %s/2: %v\n%s", shard, err, errs)
+			t.Fatalf("committed plan %s/4: %v\n%s", shard, err, errs)
 		}
-		got, errs, err := checkGo(t, append(bundleEnv(dir, sha), "GO_TEST_PINS="+noPins), "test-shard-plan", shard, "2")
+		got, errs, err := checkGo(t, append(bundleEnv(dir, sha), "GO_TEST_PINS="+noPins), "test-shard-plan", shard, "4")
 		if err != nil {
-			t.Fatalf("bundle plan %s/2: %v\n%s", shard, err, errs)
+			t.Fatalf("bundle plan %s/4: %v\n%s", shard, err, errs)
 		}
 		if got != want {
-			t.Errorf("shard %s/2 with a package-only bundle plans differently from the committed rows:\n%s\nwant:\n%s", shard, got, want)
+			t.Errorf("shard %s/4 with a package-only bundle plans differently from the committed rows:\n%s\nwant:\n%s", shard, got, want)
 		}
 	}
 }

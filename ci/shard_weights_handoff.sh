@@ -5,8 +5,11 @@
 #   ci/shard_weights_handoff.sh unpack OUT_DIR
 #
 # pack (plan job; needs GH_TOKEN, GITHUB_REPOSITORY): fetches the shard-weights artifact of the nearest main push at or before
-# BASE_SHA (ci/shard_weights_fetch.sh; SHARD_WEIGHTS_FETCH names another program, tests only), bundles the three tables the
-# readers use (v1/test-packages.tsv, v1/test-tests.tsv, v1/race-tests.tsv) as one gzip file BUNDLE_DIR/shard-weights.gz (the plan
+# BASE_SHA (ci/shard_weights_fetch.sh; SHARD_WEIGHTS_FETCH names another program, tests only), bundles ONE table, v1/test-packages.tsv,
+# as one gzip file BUNDLE_DIR/shard-weights.gz. The artifact's test rows (test-tests.tsv, race-tests.tsv) are not handed over: the part
+# walls they predict were not validated (labelled run 48867620892: test-6-of-13 took 1010 s against 416 s on main; the sum of a
+# part's rows is 0.01 to 89 times its measured wall, SPLIT-WALLS.md of CHAOS-15209), so the committed split rows stay in charge
+# until S3c validates the test-row hand-off. The bundle file is uploaded by the plan job as the run artifact (the plan
 # job uploads BUNDLE_DIR as the run artifact shard-weights-handoff), and appends two step outputs to GITHUB_OUTPUT (stdout
 # without it): sha256 (of the gzip bytes) and receipt (the fetch line `shard-weights <sha> <run>`). A ::notice:: names the bundle
 # size. A miss, an error or a missing table writes both outputs empty, writes no bundle, prints a ::warning:: and exits 0: the
@@ -19,7 +22,7 @@
 # fault, not a weight gate).
 set -euo pipefail
 
-tables=(test-packages.tsv test-tests.tsv race-tests.tsv)
+tables=(test-packages.tsv)
 bundle_name=shard-weights.gz
 
 sha256_of() {

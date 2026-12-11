@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Self-test for the shellcheck pin (CHAOS-4915). No docker, no services.
 #
-# Three assertions, and only the FIRST is about the code being clean:
+# Three assertions, and only the FIRST is about the code being clean (0 first checks the list holds the pinned scripts):
+#   0. ci/reach_store_fetch.sh is in the canonical file set
 #   1. the canonical file set is clean under the pinned version
 #   2. the deliberately-unclean fixture FAILS under it, with SC2015
 #   3. the lefthook pre-push hook still invokes this self-test
@@ -14,6 +15,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)"
 PINNED="${SCRIPT_DIR}/shellcheck_pinned.sh"
 FIXTURE="${SCRIPT_DIR}/fixtures/shellcheck_unclean_fixture.sh"
+
+# 0/3 -- THE SCRIPTS THAT MUST STAY LINTED ARE IN THE LIST. Assertion 1 lints the list as it is: a script dropped from
+# FILES drops out of the lint with every assertion still green. Each line here must be a FILES entry of shellcheck_pinned.sh,
+# as written there (a commented-out entry does not count).
+printf '== 0/3: the pinned scripts must be in the file list ==\n'
+pinned_script=ci/reach_store_fetch.sh
+if ! grep -qxF "  \"\${ROOT}/${pinned_script}\"" "${PINNED}"; then
+  printf 'FAIL: %s is not in the shellcheck file list (FILES of %s)\n' "${pinned_script}" "${PINNED}" >&2
+  exit 1
+fi
+printf 'ok: %s is in the shellcheck file list\n\n' "${pinned_script}"
 
 printf '== 1/3: canonical set must be CLEAN ==\n'
 if ! bash "${PINNED}"; then

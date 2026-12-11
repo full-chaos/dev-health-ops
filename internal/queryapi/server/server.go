@@ -406,11 +406,11 @@ func BuildWithLookup(lookup func(string) (string, bool)) (*Plane, error) {
 		// newQueryHandler's digestByOperation keys). It is now emitted
 		// from inside newQueryHandler itself (query_route.go), right next
 		// to the digestByOperation map it describes, via
-		// mountedRouteLogMessage -- see that function's doc comment for
-		// why it cannot be a package-level function called from here
-		// instead (cmd/registrydump's AST parser requires
-		// digestByOperation's composite literal to stay exactly where it
-		// is, assigned directly, not returned from a helper).
+		// mountedRouteLogMessage -- see that function's doc comment. The
+		// map is a copy of registeredDigestByOperation, which is built
+		// from the registration tables (query_documents.go); those tables,
+		// not this log line, are what cmd/registrydump reads, so the
+		// logged set and the dumped set have one source.
 	} else {
 		log.Print("query-api: /query route not configured (CLICKHOUSE_URI/GO_API_REGISTRY_POSTGRES_URI unset) -- staying Wave-0 empty")
 		// Say so about the proof route too, with its own explicit zero.

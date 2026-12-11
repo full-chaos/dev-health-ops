@@ -94,10 +94,10 @@ func TestMountedRouteLogMessage_EmptyMapNamesNoOperations(t *testing.T) {
 // catalog test_go_api_operation_catalog.py's
 // test_checked_in_catalog_has_not_drifted_from_registrydump already keeps
 // byte-for-byte in sync with cmd/registrydump's independent
-// static parse of THIS package's digestByOperation literal. Comparing
+// static parse of THIS package's registration tables. Comparing
 // against that file (rather than a second hand-typed operation list here)
 // means this test cannot itself become the next stale list: if a document
-// is ever added to digestByOperation without regenerating the catalog, the
+// is ever added to a registration table without regenerating the catalog, the
 // Python-side drift test fails first and this one fails for the same root
 // cause, never silently agreeing with a copy that also went stale.
 // ---------------------------------------------------------------------------

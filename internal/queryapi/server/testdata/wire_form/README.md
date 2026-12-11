@@ -52,7 +52,7 @@ These are cross-checked twice, by two paths that do not share code:
 `registered_forecast_documents_test.go` digests the Go consts against
 these files, and `contracts/graphql/v1/go_api_operations.json`
 carries these values (each legacy text as an entry with `legacy: true`), produced independently by
-`cmd/registrydump` parsing `query_route.go`'s AST.
+`cmd/registrydump` parsing the server package's registration tables.
 
 ## Refreshing
 

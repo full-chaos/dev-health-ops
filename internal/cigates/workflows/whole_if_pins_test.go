@@ -20,6 +20,15 @@ func plantAuthPitrUpload(t *testing.T, wf yamlMap) []string {
 	return authPitrDrillViolations(wf)
 }
 
+// An upload-artifact sub-action (merge) in the job is not the upload step: the plant and the guard agree on one.
+func TestWholeIfPinsUploadMatcherSkipsSubpathAction(t *testing.T) {
+	wf := readAuthPitrDrillWorkflow(t)
+	job := authPitrMap(authPitrMap(wf["jobs"])["auth-pitr-drill"])
+	job["steps"] = append(authPitrSteps(wf), yamlMap{"name": "Merge", "uses": "actions/upload-artifact/merge@" + strings.Repeat("a", 40)})
+	expectNoViolations(t, plantAuthPitrUpload(t, wf))
+	expectNoViolations(t, authPitrDrillViolations(wf))
+}
+
 // CHAOS-15249: a guard reads an if: as terms and operators, not as text. Each case rewrites one pinned if in the real
 // workflow as reordered terms or a ${{ }} wrapper; the guard for it must still report nothing.
 func TestWholeIfPinsReadTermsNotText(t *testing.T) {

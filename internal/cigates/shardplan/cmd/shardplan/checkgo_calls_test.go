@@ -312,8 +312,27 @@ type familyRun struct {
 	record string
 }
 
-// capturePlannerCalls runs each family of the check_go.sh text (the planned ones once per recorded list, the others once)
-// and returns the captured calls of each family, in call order.
+// currentWeightsLabel names the runs of the families that do not plan a recorded list: they run once, on the tree's own
+// package list.
+const currentWeightsLabel = "current-weights"
+
+// currentWeightKeys is the tree's package list: the keys of the rows race_weights_rows reads (ci/go_race_weights.d). The race
+// leg's missing-rows census compares a package list with those rows, so both come from one revision: a pull request that
+// renames a package and its weights row keeps the census whole.
+func (in recordedInputs) currentWeightKeys(t *testing.T) []string {
+	t.Helper()
+	var keys []string
+	for _, line := range strings.Split(readFile(t, in.raceWeights), "\n") {
+		if key, _, _ := strings.Cut(line, "\t"); key != "" {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// capturePlannerCalls runs each family of the check_go.sh text (the planned ones once per recorded list, the others once
+// on the tree's current package list) and returns the captured calls of each family, in call order.
 func (in recordedInputs) capturePlannerCalls(t *testing.T, text string, lists map[string][]string, only map[string]bool) map[string][]plannerCall {
 	t.Helper()
 	script := checkGoPlannerScript(t, text)
@@ -327,16 +346,21 @@ func (in recordedInputs) capturePlannerCalls(t *testing.T, text string, lists ma
 		if only != nil && !only[family.name] {
 			continue
 		}
-		for i, label := range labels {
-			if !family.planned && i > 0 {
-				break
+		runLabels := labels
+		if !family.planned {
+			runLabels = []string{currentWeightsLabel}
+		}
+		for _, label := range runLabels {
+			keys := lists[label]
+			if label == currentWeightsLabel {
+				keys = in.currentWeightKeys(t)
 			}
 			dir := filepath.Join(t.TempDir(), family.name)
 			record := filepath.Join(dir, "record")
 			if err := os.MkdirAll(record, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			env := append(in.plannerCellFiles(t, dir, lists[label]), "RECORD_DIR="+record)
+			env := append(in.plannerCellFiles(t, dir, keys), "RECORD_DIR="+record)
 			runs = append(runs, familyRun{family: family.name, label: label, driver: family.driver, env: env, record: record})
 		}
 	}

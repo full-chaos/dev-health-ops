@@ -91,8 +91,7 @@ func TestALegPlansFromTheDownloadedShardWeightsBundle(t *testing.T) {
 // cells); this cell pins that the whole leg path, bundle to plan, changes nothing but the package weights.
 func TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem(t *testing.T) {
 	t.Parallel()
-	read := func(name string) []string {
-		b, err := os.ReadFile(filepath.Join(repoRoot(t), "ci", name))
+	read := func(b []byte, err error) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,7 +106,7 @@ func TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem(t *te
 	// The package table repeats the committed weight of every package of the plan (1 where the committed table has none), so that the
 	// only difference between the two runs is the artifact test rows.
 	committed := map[string]string{}
-	for _, l := range read("go_test_weights.tsv") {
+	for _, l := range read(os.ReadFile(filepath.Join(repoRoot(t), "ci", "go_test_weights.tsv"))) {
 		if f := strings.Split(l, "\t"); len(f) == 2 {
 			committed[f[0]] = f[1]
 		}
@@ -127,13 +126,13 @@ func TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem(t *te
 		}
 	}
 	split := ""
-	for _, l := range read("go_test_splits.tsv") {
+	for _, l := range read(os.ReadFile(filepath.Join(repoRoot(t), "ci", "go_test_splits.tsv"))) {
 		if k := strings.Split(l, "\t")[0]; strings.HasPrefix(k, "internal/") {
 			split = k
 			break
 		}
 	}
-	for _, l := range read("go_test_split_weights.tsv") {
+	for _, l := range read(os.ReadFile(filepath.Join(repoRoot(t), "ci", "go_test_split_weights.tsv"))) {
 		if f := strings.Split(l, "\t"); len(f) == 3 && f[0] == split {
 			w := fmt.Sprint(1 + 20000*(strings.Count(testRows.String(), "\n")%3))
 			testRows.WriteString(f[0] + "\t" + f[1] + "\t" + w + "\t0\t" + w + ".00\n")

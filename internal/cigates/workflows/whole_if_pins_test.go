@@ -9,7 +9,7 @@ func plantAuthPitrUpload(t *testing.T, wf yamlMap) []string {
 	t.Helper()
 	var uploads []map[string]any
 	for _, raw := range authPitrSteps(wf) {
-		if st := authPitrMap(raw); strings.HasPrefix(asString(st["uses"]), "actions/upload-artifact") {
+		if st := authPitrMap(raw); usesAction(st, "actions/upload-artifact") {
 			uploads = append(uploads, st)
 		}
 	}
@@ -98,7 +98,7 @@ func TestWholeIfPinsReadTermsNotText(t *testing.T) {
 		{"auth pitr drill upload, another equivalent spelling", func(t *testing.T) []string {
 			wf := readAuthPitrDrillWorkflow(t)
 			for _, raw := range authPitrSteps(wf) {
-				if st := authPitrMap(raw); strings.HasPrefix(asString(st["uses"]), "actions/upload-artifact") {
+				if st := authPitrMap(raw); usesAction(st, "actions/upload-artifact") {
 					st["if"] = "(steps.drill.outputs.scan_complete == 'true') && always()"
 				}
 			}

@@ -6,8 +6,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/cienv"
 )
@@ -28,8 +31,6 @@ var baseImageDockerfiles = []string{
 var baseImageFiles = append([]string{
 	"compose.yml", "ci/builder_images.sh", "ci/builder_images.tsv", "ci/base_images.tsv", "ci/verify_base_images.sh", mirrorWf,
 }, baseImageDockerfiles...)
-
-var composeGoImage = regexp.MustCompile(`(?m)^[[:space:]]*image:[[:space:]]*([^[:space:]]*/library/golang:[^[:space:]]*)[[:space:]]*$`)
 
 var baseImageArg = regexp.MustCompile(`(?m)^ARG (GO_BUILD_IMAGE|TOOLS_RUNTIME_IMAGE)="([^"]+)"$`)
 
@@ -97,11 +98,32 @@ func baseImagesViolations(t *testing.T, root string) []string {
 		out = append(out, fmt.Sprintf("the Dockerfile walk found GO_BUILD_IMAGE x%d and TOOLS_RUNTIME_IMAGE x%d, want x5 and x1: the walk found nothing to hold", seen["GO_BUILD_IMAGE"], seen["TOOLS_RUNTIME_IMAGE"]))
 	}
 
-	composeRefs := composeGoImage.FindAllStringSubmatch(readFile(t, filepath.Join(root, "compose.yml")), -1)
-	if len(composeRefs) != 1 {
-		out = append(out, fmt.Sprintf("compose.yml: found %d image refs naming library/golang:, want exactly 1 (the GO_BUILD_IMAGE builder): the walk found nothing to hold", len(composeRefs)))
-	} else if wantRef := "ghcr.io/" + baseImagesOwner + "/" + want["GO_BUILD_IMAGE"]; composeRefs[0][1] != wantRef {
-		out = append(out, fmt.Sprintf("compose.yml: builder image pins %q, but ci/base_images.tsv go-build (GO_BUILD_IMAGE) declares %q (the digest and tag must match)", composeRefs[0][1], wantRef))
+	var compose struct {
+		Services map[string]struct {
+			Image string `yaml:"image"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, filepath.Join(root, "compose.yml"))), &compose); err != nil {
+		t.Fatalf("compose.yml: %v", err)
+	}
+	var goServices, goImages []string
+	names := make([]string, 0, len(compose.Services))
+	for name := range compose.Services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if img := expandDefaults(compose.Services[name].Image, nil); strings.Contains(img, "/library/golang:") {
+			goServices = append(goServices, name)
+			goImages = append(goImages, img)
+		}
+	}
+	if len(goServices) != 1 {
+		out = append(out, fmt.Sprintf("compose.yml: found %d image refs naming library/golang: (one per service), want exactly 1 (the GO_BUILD_IMAGE builder): the walk found nothing to hold", len(goServices)))
+	} else if wantRef := "ghcr.io/" + baseImagesOwner + "/" + want["GO_BUILD_IMAGE"]; goImages[0] != wantRef {
+		out = append(out, fmt.Sprintf("compose.yml: service %s builder image pins %q, but ci/base_images.tsv go-build (GO_BUILD_IMAGE) declares %q (the digest and tag must match)", goServices[0], goImages[0], wantRef))
+	} else if goServices[0] != "auth-issuer-tls-init" {
+		out = append(out, fmt.Sprintf("compose.yml: the GO_BUILD_IMAGE builder must be the service auth-issuer-tls-init, got %s", goServices[0]))
 	}
 
 	doc := loadWf(t, root, "mirror-test-images.yml")

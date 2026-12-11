@@ -19,7 +19,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 )
 
 // The reconciliation is ReconciliationService.reconcile_all as the Python
@@ -391,8 +391,8 @@ func reportJSON(result reconcileResult) *pyjson.Object {
 		mismatches = append(mismatches, mismatchJSON(m))
 	}
 	out := pyjson.NewObject()
-	out.Set("started_at", pytime.ISOFormat(result.started))
-	out.Set("completed_at", pytime.ISOFormat(result.completed))
+	out.Set("started_at", wiretime.UTCPlus0000(result.started))
+	out.Set("completed_at", wiretime.UTCPlus0000(result.completed))
 	out.Set("subscriptions_checked", result.report.subscriptions)
 	out.Set("invoices_checked", result.report.invoices)
 	out.Set("refunds_checked", result.report.refunds)

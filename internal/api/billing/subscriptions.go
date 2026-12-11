@@ -13,7 +13,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
 
@@ -111,14 +111,14 @@ func isoformat(value *time.Time) pyjson.Value {
 	if value == nil {
 		return nil
 	}
-	return pytime.ISOFormat(value.UTC())
+	return wiretime.UTCPlus0000(*value)
 }
 
 func isoOrEmpty(value *time.Time) string {
 	if value == nil {
 		return ""
 	}
-	return pytime.ISOFormat(value.UTC())
+	return wiretime.UTCPlus0000(*value)
 }
 
 // subscriptionView is SubscriptionView.
@@ -212,7 +212,7 @@ func recordValue(value any, isJSON bool) (pyjson.Value, error) {
 	case int64:
 		return v, nil
 	case time.Time:
-		return pytime.ISOFormat(v.UTC()), nil
+		return wiretime.UTCPlus0000(v), nil
 	}
 	return nil, errUnexpected(value)
 }

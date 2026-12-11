@@ -12,7 +12,7 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pybody"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/pythonparity"
 )
 
@@ -22,7 +22,7 @@ func pydanticTime(value *time.Time) pyjson.Value {
 	if value == nil {
 		return nil
 	}
-	return pytime.Pydantic(pytime.UTC(*value))
+	return wiretime.UTCZ(*value)
 }
 
 // invoiceOrg is the invoice routes' org scope: `org_id` counts only for a

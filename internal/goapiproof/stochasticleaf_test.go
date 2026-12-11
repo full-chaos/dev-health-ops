@@ -3,7 +3,6 @@ package goapiproof
 import (
 	"encoding/json"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
@@ -16,41 +15,40 @@ import (
 )
 
 // registeredDocumentConst reads one registered document constant from the
-// query-api route table, so the document checks run against the text the
+// query-api server package, so the document checks run against the text the
 // binary registers rather than a copy.
 func registeredDocumentConst(t *testing.T, name string) string {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), queryRouteSource, nil, 0)
-	if err != nil {
-		t.Fatalf("parse %s: %v", queryRouteSource, err)
-	}
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			value, ok := spec.(*ast.ValueSpec)
-			if !ok {
+	_, files := parseQueryServerPackage(t)
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
 				continue
 			}
-			for i, ident := range value.Names {
-				if ident.Name != name || i >= len(value.Values) {
+			for _, spec := range gen.Specs {
+				value, ok := spec.(*ast.ValueSpec)
+				if !ok {
 					continue
 				}
-				literal, ok := value.Values[i].(*ast.BasicLit)
-				if !ok {
-					t.Fatalf("%s is not a string literal", name)
+				for i, ident := range value.Names {
+					if ident.Name != name || i >= len(value.Values) {
+						continue
+					}
+					literal, ok := value.Values[i].(*ast.BasicLit)
+					if !ok {
+						t.Fatalf("%s is not a string literal", name)
+					}
+					text, err := strconv.Unquote(literal.Value)
+					if err != nil {
+						t.Fatalf("unquote %s: %v", name, err)
+					}
+					return text
 				}
-				text, err := strconv.Unquote(literal.Value)
-				if err != nil {
-					t.Fatalf("unquote %s: %v", name, err)
-				}
-				return text
 			}
 		}
 	}
-	t.Fatalf("%s not found in %s", name, queryRouteSource)
+	t.Fatalf("%s not found in %s", name, queryServerDir)
 	return ""
 }
 

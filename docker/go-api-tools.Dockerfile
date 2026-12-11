@@ -65,7 +65,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # (the action catalog internal/auth/contracts embeds) and the auth credential-classes
 # contract the job envelope check embeds, and the go-api, query-api and auth-service
 # endpoint-profile inventories their access-token validators embed. cmd/registrydump is needed
-# too, with the query_route.go it reads (below, inside internal/). The
+# too, with the internal/queryapi/server package it reads (below, inside internal/). The
 # whole internal/ tree is copied, not an enumerated subpackage list: an
 # enumerated list is how the next import added to any of these goes
 # uncopied and fails closed with a "-mod=readonly" error instead of a
@@ -94,7 +94,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     touch -d "@${SOURCE_DATE_EPOCH}" /out/dho
 
 # `goapi prove`'s -documents flag needs registrydump's enumeration of
-# query-api's registered GraphQL documents (internal/queryapi/server/query_route.go).
+# query-api's registered GraphQL documents (the internal/queryapi/server package).
 # Built and run here, at the SAME commit as dho above, so the baked-in
 # dump can never drift from what this image's `dho goapi prove` actually
 # verifies against -- a stale, hand-carried dump was exactly the gap the
@@ -102,7 +102,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -buildvcs=false -trimpath -o /out/registrydump ./cmd/registrydump && \
-    /out/registrydump -file internal/queryapi/server/query_route.go > /out/documents.json && \
+    /out/registrydump -dir internal/queryapi/server > /out/documents.json && \
     rm /out/registrydump && \
     touch -d "@${SOURCE_DATE_EPOCH}" /out/documents.json
 

@@ -34,7 +34,7 @@ func TestEveryRegisteredDocumentStaysUnderTheConfiguredLimits(t *testing.T) {
 	if out, buildErr := build.CombinedOutput(); buildErr != nil {
 		t.Fatalf("building registrydump: %v\n%s", buildErr, out)
 	}
-	dump := exec.Command(dumpBinary, "-file", "internal/queryapi/server/query_route.go")
+	dump := exec.Command(dumpBinary, "-dir", "internal/queryapi/server")
 	dump.Dir = root
 	documentsJSON, dumpErr := dump.Output()
 	if dumpErr != nil {

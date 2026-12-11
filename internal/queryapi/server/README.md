@@ -56,7 +56,7 @@ registered-documents-only (`query_route.go`'s
 `registeredFeatureFlagsDocument` / `registeredReviewEdgesDocument` /
 `registeredCognitiveLoadDocument` / `registeredComplexityTimeseriesDocument` /
 `registeredHotspotsDocument`, indexed by operation name via
-`newQueryHandler`'s `digestByOperation` map) — see those constants' doc
+the registration tables in `query_documents.go`) — see those constants' doc
 comments for the known gap (hand-registered single documents, not yet
 sourced from Wave 0's real web-operations inventory) and for the Wave-1
 codex-round-3 lesson every document is sourced from the real web client

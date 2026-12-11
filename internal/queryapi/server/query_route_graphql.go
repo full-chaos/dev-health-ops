@@ -45,22 +45,14 @@ func sortedOperationNames(m map[string]string) []string {
 // actual produced message and asserts its operation set equals the map
 // passed in, independent of any hand-typed expectation.
 //
-// Deliberately a free function taking the map as a parameter, NOT a
-// package-level "build the map" function of its own: digestByOperation's
-// composite literal below is cmd/registrydump's parse
-// target (see that tool's doc comment -- it asserts EXACTLY ONE
-// `digestByOperation := map[string]string{...}` assignment exists in
-// this file and reads the map from that literal via go/ast, not via
-// import). An earlier version of this fix moved the literal itself into
-// a separate function returning it, which silently broke registrydump
-// (its walk only matches a composite-literal RHS, not a function-call
-// RHS) and, with it, every test that cross-checks against registrydump's
-// output (test_go_api_operation_catalog.py,
-// test_go_api_document_digest.py) -- caught by the ops pre-push gate's
-// full unit suite, not by `go build`/`go vet`/`go test ./cmd/query-api/...`,
-// none of which import or run registrydump against this file. The map
-// literal below is therefore untouched from its pre-CHAOS-4710 shape;
-// only the log line next to it is new.
+// Deliberately a free function taking the map as a parameter:
+// newQueryHandlerWithEdge passes the copy of registeredDigestByOperation it
+// registers against. That map is built from the registration tables
+// (query_documents.go), which cmd/registrydump reads from source. An
+// earlier version of this fix moved the map literal into a function
+// returning it, which silently broke registrydump's AST walk and every test
+// that cross-checks against its output -- caught by the ops pre-push gate's
+// full unit suite, not by `go build`/`go vet`.
 func mountedRouteLogMessage(digestByOperation map[string]string) string {
 	return fmt.Sprintf(
 		"query-api: /query route mounted (%s)",

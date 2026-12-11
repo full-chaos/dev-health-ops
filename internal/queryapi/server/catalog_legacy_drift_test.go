@@ -9,7 +9,7 @@ import (
 )
 
 // CHAOS-8649: query-api's switch learns an operation's legacy texts from legacyDigestsByOperation
-// (query_route.go, NewCatalogSwitchWithLegacy); `dho goapi routing status` learns them from the checked-in
+// (query_documents.go, NewCatalogSwitchWithLegacy); `dho goapi routing status` learns them from the checked-in
 // catalog, through the loader it calls. When the two disagree, the census reports a served row unreachable,
 // or a dead row served. The catalog is generated (scripts/go_api/generate_operation_catalog.py over
 // cmd/registrydump), so a mismatch here means it was not regenerated.

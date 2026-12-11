@@ -4,20 +4,79 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 )
 
-// queryRouteSource is cmd/query-api's route table -- the artefact that
-// decides which operations the running binary actually registers.
-const queryRouteSource = "../../internal/queryapi/server/query_route.go"
+// queryServerDir is cmd/query-api's server package: its registration
+// tables (`[]documentRegistration` literals, listed in
+// documentRegistrationTables) decide which operations the running binary
+// actually registers.
+const queryServerDir = "../../internal/queryapi/server"
 
-// digestByOperationVar is the map literal inside mountQueryRoutes whose
-// KEYS are the registered operation names. query_route.go's own
-// TestMountedRouteLogMessage_ListsExactlyRegisteredOperations depends on
-// this same assignment keeping its shape, and says so in a comment there.
-const digestByOperationVar = "digestByOperation"
+// parseQueryServerPackage parses every non-test .go file of queryServerDir,
+// sorted by name.
+func parseQueryServerPackage(t *testing.T) (*token.FileSet, []*ast.File) {
+	t.Helper()
+	entries, err := os.ReadDir(queryServerDir)
+	if err != nil {
+		t.Fatalf("read %s: %v", queryServerDir, err)
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, filepath.Join(queryServerDir, name), nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		files = append(files, file)
+	}
+	if len(files) == 0 {
+		t.Fatalf("%s has no non-test .go file", queryServerDir)
+	}
+	return fset, files
+}
+
+// registrationTables returns every package-level []documentRegistration
+// literal of the server package, by var name.
+func registrationTables(files []*ast.File) map[string]*ast.CompositeLit {
+	tables := map[string]*ast.CompositeLit{}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				value, ok := spec.(*ast.ValueSpec)
+				if !ok || len(value.Names) != len(value.Values) {
+					continue
+				}
+				for i, name := range value.Names {
+					literal, ok := value.Values[i].(*ast.CompositeLit)
+					if !ok {
+						continue
+					}
+					array, ok := literal.Type.(*ast.ArrayType)
+					if !ok || array.Len != nil {
+						continue
+					}
+					if elt, ok := array.Elt.(*ast.Ident); ok && elt.Name == "documentRegistration" {
+						tables[name.Name] = literal
+					}
+				}
+			}
+		}
+	}
+	return tables
+}
 
 // TestOperationSpecsCoverExactlyWhatQueryAPIRegisters is the guard that
 // does not depend on anyone remembering.
@@ -39,13 +98,13 @@ const digestByOperationVar = "digestByOperation"
 func TestOperationSpecsCoverExactlyWhatQueryAPIRegisters(t *testing.T) {
 	registered := registeredOperationsFromRouteTable(t)
 
-	// A parse that finds nothing must FAIL, not pass vacuously. If
-	// query_route.go is refactored so the literal no longer has this
+	// A parse that finds nothing must FAIL, not pass vacuously. If the
+	// registration tables are refactored so they no longer have this
 	// shape, this test must say so rather than quietly assert that the
 	// empty set is covered -- which every table trivially satisfies.
 	if len(registered) == 0 {
-		t.Fatalf("parsed %s and found no operations in the %s literal: the route table changed shape and this guard stopped guarding",
-			queryRouteSource, digestByOperationVar)
+		t.Fatalf("parsed %s and found no operations in its registration tables: the route table changed shape and this guard stopped guarding",
+			queryServerDir)
 	}
 
 	covered := map[string]bool{}
@@ -92,7 +151,7 @@ func TestOperationSpecsCoverExactlyWhatQueryAPIRegisters(t *testing.T) {
 func TestTheHandWrittenRegisteredListMatchesTheRouteTable(t *testing.T) {
 	fromSource := registeredOperationsFromRouteTable(t)
 	if len(fromSource) == 0 {
-		t.Fatalf("parsed %s and found no operations: see the sibling test", queryRouteSource)
+		t.Fatalf("parsed %s and found no operations: see the sibling test", queryServerDir)
 	}
 
 	byHand := append([]string(nil), registeredOperations...)
@@ -110,58 +169,47 @@ func TestTheHandWrittenRegisteredListMatchesTheRouteTable(t *testing.T) {
 	}
 }
 
-// registeredOperationsFromRouteTable parses cmd/query-api's route table
-// and returns the operation names it registers, sorted.
+// registeredOperationsFromRouteTable parses cmd/query-api's registration
+// tables and returns the operation names they register, sorted.
 //
 // Parsed with go/ast rather than matched with a regex: a regex that stops
 // matching returns the empty set, and an empty set passes a coverage
-// check trivially. The AST walk either finds the assignment or the
-// caller's length check fails the test.
+// check trivially. The AST walk either finds the rows or the caller's
+// length check fails the test.
 func registeredOperationsFromRouteTable(t *testing.T) []string {
 	t.Helper()
-
-	path, err := filepath.Abs(queryRouteSource)
-	if err != nil {
-		t.Fatalf("resolve %s: %v", queryRouteSource, err)
-	}
-	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-	if err != nil {
-		t.Fatalf("parse %s: %v", path, err)
-	}
+	_, files := parseQueryServerPackage(t)
 
 	var names []string
-	ast.Inspect(file, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
-			return true
-		}
-		ident, ok := assign.Lhs[0].(*ast.Ident)
-		if !ok || ident.Name != digestByOperationVar {
-			return true
-		}
-		literal, ok := assign.Rhs[0].(*ast.CompositeLit)
-		if !ok {
-			return true
-		}
-		for _, element := range literal.Elts {
-			pair, ok := element.(*ast.KeyValueExpr)
+	for _, table := range registrationTables(files) {
+		for _, element := range table.Elts {
+			row, ok := element.(*ast.CompositeLit)
 			if !ok {
 				continue
 			}
-			key, ok := pair.Key.(*ast.BasicLit)
-			if !ok || key.Kind != token.STRING {
-				continue
-			}
-			// The key is a quoted string literal; strip the quotes
-			// without unquoting escapes, because an operation name that
-			// needed escaping would not be a valid GraphQL operation name
-			// in the first place.
-			if len(key.Value) >= 2 {
-				names = append(names, key.Value[1:len(key.Value)-1])
+			for _, field := range row.Elts {
+				pair, ok := field.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				key, ok := pair.Key.(*ast.Ident)
+				if !ok || key.Name != "Operation" {
+					continue
+				}
+				value, ok := pair.Value.(*ast.BasicLit)
+				if !ok || value.Kind != token.STRING {
+					continue
+				}
+				// The value is a quoted string literal; strip the quotes
+				// without unquoting escapes, because an operation name that
+				// needed escaping would not be a valid GraphQL operation name
+				// in the first place.
+				if len(value.Value) >= 2 {
+					names = append(names, value.Value[1:len(value.Value)-1])
+				}
 			}
 		}
-		return false
-	})
+	}
 
 	sort.Strings(names)
 	return names
@@ -200,52 +248,71 @@ func TestPrDeclaresTheIdentifierItCannotSupply(t *testing.T) {
 	}
 }
 
-// r1 P3: the guard above enumerates the map LITERAL, so an operation
-// added at runtime -- `digestByOperation["futureOperation"] = ...` after
-// the literal -- is invisible to it. The reviewer demonstrated exactly
-// that, and query-api's own mounted-route test caught it there (18 logged
-// vs 17 in the catalog), but this package would have gone on believing
-// its coverage was complete.
+// r1 P3: the guard above enumerates the registration TABLES, so an
+// operation added at runtime -- `digestByOperation["futureOperation"] = ...`,
+// or a row appended to a table -- is invisible to it. The reviewer
+// demonstrated exactly that, and query-api's own mounted-route test caught
+// it there (18 logged vs 17 in the catalog), but this package would have
+// gone on believing its coverage was complete.
 //
 // Static analysis cannot follow a runtime insertion. What it CAN do is
-// refuse to let one exist unnoticed: the literal is the only place the
-// map is allowed to gain entries, so any later index assignment to it
-// fails here with a pointer at this test. That is the honest boundary --
-// the guard does not claim to enumerate runtime state, it claims the
-// route table has no runtime state to enumerate, and checks it.
-func TestTheRouteTableGainsOperationsOnlyInItsLiteral(t *testing.T) {
-	path, err := filepath.Abs(queryRouteSource)
-	if err != nil {
-		t.Fatalf("resolve %s: %v", queryRouteSource, err)
+// refuse to let one exist unnoticed: a table row is the only place an
+// operation is allowed to come from, so any later write to the tables or
+// to the maps built from them fails here with a pointer at this test. That
+// is the honest boundary -- the guard does not claim to enumerate runtime
+// state, it claims the route table has no runtime state to enumerate, and
+// checks it.
+func TestTheRouteTableGainsOperationsOnlyInItsTables(t *testing.T) {
+	fset, files := parseQueryServerPackage(t)
+	guarded := map[string]bool{
+		"documentRegistrationTables":  true,
+		"registeredDigestByOperation": true,
+		"legacyDigestsByOperation":    true,
 	}
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, nil, 0)
-	if err != nil {
-		t.Fatalf("parse %s: %v", path, err)
+	for name := range registrationTables(files) {
+		guarded[name] = true
 	}
 
 	var offenders []string
-	ast.Inspect(file, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok {
-			return true
-		}
-		for _, lhs := range assign.Lhs {
-			index, ok := lhs.(*ast.IndexExpr)
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			assign, ok := n.(*ast.AssignStmt)
 			if !ok {
-				continue
+				return true
 			}
-			ident, ok := index.X.(*ast.Ident)
-			if !ok || ident.Name != digestByOperationVar {
-				continue
+			for _, lhs := range assign.Lhs {
+				root, bare := lhs, true
+				for {
+					switch e := root.(type) {
+					case *ast.IndexExpr:
+						root, bare = e.X, false
+						continue
+					case *ast.SelectorExpr:
+						root, bare = e.X, false
+						continue
+					case *ast.StarExpr:
+						root, bare = e.X, false
+						continue
+					case *ast.ParenExpr:
+						root = e.X
+						continue
+					}
+					break
+				}
+				ident, ok := root.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if guarded[ident.Name] || (ident.Name == "digestByOperation" && !bare) {
+					offenders = append(offenders, ident.Name+" at "+fset.Position(assign.Pos()).String())
+				}
 			}
-			offenders = append(offenders, fset.Position(assign.Pos()).String())
-		}
-		return true
-	})
+			return true
+		})
+	}
 
 	if len(offenders) > 0 {
-		t.Fatalf("%s is assigned by index at %v: TestOperationSpecsCoverExactlyWhatQueryAPIRegisters reads the map LITERAL, so an operation registered this way is invisible to it and go-api-prove would refuse the run in production instead. Put the operation in the literal, or teach that test to follow this",
-			digestByOperationVar, offenders)
+		t.Fatalf("written after its declaration: %v. TestOperationSpecsCoverExactlyWhatQueryAPIRegisters reads the registration TABLES, so an operation registered this way is invisible to it and go-api-prove would refuse the run in production instead. Put the operation in a table row, or teach that test to follow this",
+			offenders)
 	}
 }

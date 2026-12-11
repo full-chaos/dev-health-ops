@@ -789,8 +789,8 @@ func sortedOperations(m map[string]string) []string {
 }
 
 // registrydump's JSON output is one array of {operation, document,
-// digest} objects (produced by `registrydump -file
-// internal/queryapi/server/query_route.go`). LoadDocuments reads it by exact key,
+// digest} objects (produced by `registrydump -dir
+// internal/queryapi/server`). LoadDocuments reads it by exact key,
 // not through a struct tag -- see the comment at its call site.
 
 // DefaultDocumentsPath is where the registered-document dump lives in
@@ -810,10 +810,10 @@ const DefaultDocumentsPath = "documents.json"
 // registered document TEXT.
 //
 // Why a file produced by another tool rather than re-parsing
-// query_route.go here: registrydump already does that enumeration, and
-// its AST walk carries four separately-reviewed guards against silent
-// under-enumeration (grouped consts, post-literal map writes, a duplicate
-// digestByOperation identifier, orphaned consts). A second implementation
+// the server package here: registrydump already does that enumeration, and
+// its AST walk carries separately-reviewed guards against silent
+// under-enumeration (grouped consts, late writes to the tables or the built
+// maps, an orphan or second registration table, orphaned consts). A second implementation
 // of that walk in this command would be a second thing to keep correct,
 // and the one that drifted would under-report documents while looking
 // fine -- which is the exact failure class registrydump exists to stop.
@@ -881,7 +881,7 @@ func readDocuments(path string) (map[string]string, map[string][]string, error) 
 	// exact-key map lookup as every other decoder in this file now uses.
 	var rawDocuments []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &rawDocuments); err != nil {
-		return nil, nil, fmt.Errorf("goapiproof: decode documents file (expected `registrydump -file ...` output): %w", err)
+		return nil, nil, fmt.Errorf("goapiproof: decode documents file (expected `registrydump -dir ...` output): %w", err)
 	}
 	if len(rawDocuments) == 0 {
 		return nil, nil, fmt.Errorf("goapiproof: documents file %s is empty", path)

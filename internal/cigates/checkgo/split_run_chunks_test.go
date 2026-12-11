@@ -211,6 +211,12 @@ func runRaceSplitPart(t *testing.T, names []string, failCalls string) chunkRun {
 	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fakeGo), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The leg resolves its planner once (shardplan_bin); this cell's planner verbs (missing-rows, unweighted-slow) see only the fake
+	// package and its passing events, so a stand-in that accepts them stands for the built program.
+	shardplan := filepath.Join(bin, "shardplan")
+	if err := os.WriteFile(shardplan, []byte("#!/usr/bin/env bash\ncase \"$1\" in missing-rows | unweighted-slow) exit 0 ;; esac\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	script := "set -euo pipefail\n" +
 		chunkCellFunctions(t, []string{"die", "go_run_name_ok", "byte_len", "check_race_shard"}, chunkCellOptional) +
 		chunkCellStubs + `
@@ -223,6 +229,7 @@ race_weights_rows() { printf 'internal/fake\t1\n'; }
 race_shard_packages() { if [ -z "${5:-}" ]; then printf '%s\t1\t2\n' "${CELL_PKG}"; fi; }
 race_split_part_names() { cat "${CELL_NAMES}"; }
 check_security_fresh_receipt() { :; }
+shardplan_bin() { SHARDPLAN_BIN="${CELL_SHARDPLAN}"; printf '%s\n' "${SHARDPLAN_BIN}"; }
 ROOT="${CELL_ROOT}"
 MERGE_GROUP_FRESH=""
 MODULE_DIRS=(.)
@@ -233,7 +240,7 @@ rc=0
 check_race_shard 1 1 > "${W}/race.out" 2>&1 || rc=$?
 printf 'RACE-RC %s\n' "${rc}"
 `
-	return runChunkCell(t, script, "CELL_NAMES="+namesFile, "CELL_WEIGHTS="+weights, "FAIL_CALLS="+failCalls,
+	return runChunkCell(t, script, "CELL_NAMES="+namesFile, "CELL_WEIGHTS="+weights, "FAIL_CALLS="+failCalls, "CELL_SHARDPLAN="+shardplan,
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 

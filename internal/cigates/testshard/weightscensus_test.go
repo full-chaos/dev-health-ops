@@ -348,8 +348,8 @@ func TestARaceLegWithAnEmptyWeightsFileFailsBeforeAnyTestRunsPlanted(t *testing.
 	if r.Err == nil {
 		t.Fatalf("race leg passed with an empty weights file: %s", r.Stdout)
 	}
-	if !strings.Contains(r.Stderr, "go_race_missing_rows.awk failed") {
-		t.Fatalf("stderr does not name the awk failure: %s", r.Stderr)
+	if !strings.Contains(r.Stderr, "shardplan missing-rows failed") {
+		t.Fatalf("stderr does not name the missing-rows failure: %s", r.Stderr)
 	}
 	if len(r.Calls) != 0 {
 		t.Fatalf("go test ran with no weights: %v", r.Calls)

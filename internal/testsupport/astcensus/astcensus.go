@@ -24,6 +24,10 @@ type Rule struct {
 	Skip     func(rel string) bool
 	MinFiles int
 	Match    func(f *ast.File, stack []ast.Node) []string
+	// SkipDir drops a repo-relative dir under Dirs without opening it.
+	SkipDir func(rel string) bool
+	// KeepTestdata reads testdata dirs too.
+	KeepTestdata bool
 }
 
 // Row is one accepted site: the exact count and the reason it is accepted.

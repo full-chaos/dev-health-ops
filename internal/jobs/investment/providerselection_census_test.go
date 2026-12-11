@@ -2,17 +2,123 @@ package investment
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 )
+
+const providerLiteralKind = `literal "LLM_PROVIDER"`
+
+var providerSelectionNames = map[string]bool{
+	"categorize.ResolveProviderKind":                    true,
+	"-.ResolveProviderKind":                             true,
+	"-.ResolveProviderKindForOrg":                       true,
+	"-.ResolveTextProviderKindForOrg":                   true,
+	"categorize.ResolveTextProviderKind":                true,
+	"categorize.ResolveTextProviderKindForOrg":          true,
+	"investmentexplain.ResolveProviderKindForOrg":       true,
+	"categorize.NewTypeSafeClientFromEnvWithHTTPClient": true,
+	"categorize.NewTypeSafeClientFromEnv":               true,
+	"categorize.NewTypeSafeClient":                      true,
+}
+
+var providerSelectionRule = astcensus.Rule{
+	Dirs:     []string{"cmd", "internal"},
+	MinFiles: 1000,
+	Match:    matchProviderSelection,
+}
+
+func matchProviderSelection(_ *ast.File, stack []ast.Node) []string {
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.CallExpr:
+		kind := ""
+		switch fn := n.Fun.(type) {
+		case *ast.SelectorExpr:
+			if pkg, ok := fn.X.(*ast.Ident); ok {
+				kind = pkg.Name + "." + fn.Sel.Name
+			}
+		case *ast.Ident:
+			kind = "-." + fn.Name
+		}
+		if providerSelectionNames[kind] {
+			return []string{kind}
+		}
+	case *ast.BasicLit:
+		if n.Kind == token.STRING {
+			if value, err := strconv.Unquote(n.Value); err == nil && strings.Contains(value, "LLM_PROVIDER") && !strings.Contains(value, " ") {
+				return []string{providerLiteralKind}
+			}
+		}
+	}
+	return nil
+}
+
+var providerSelectionRows = map[string]astcensus.Row{
+	astcensus.Key("internal/jobs/investment/nativeexecutor.go", "resolveProviderFromEnv", "categorize.ResolveProviderKind"): {
+		Count: 1, Why: "the investment worker serves from the decision adapter on purpose",
+	},
+	astcensus.Key("internal/jobs/investment/categorize/providerkind.go", "ResolveProviderKind", "-.ResolveProviderKindForOrg"): {
+		Count: 1, Why: "the raw resolution that gives the decision kind",
+	},
+	astcensus.Key("internal/jobs/investment/categorize/providerkind.go", "ResolveTextProviderKindForOrg", "-.ResolveProviderKindForOrg"): {
+		Count: 1, Why: "the text resolution starts from the raw resolution and never gives the decision kind for the platform default",
+	},
+	astcensus.Key("internal/jobs/investment/categorize/providerkind.go", "ResolveTextProviderKind", "-.ResolveTextProviderKindForOrg"): {
+		Count: 1, Why: "the platform-wide text resolution is the org one with no org",
+	},
+	astcensus.Key("internal/queryapi/investmentexplain/provider.go", "CompleteInvestmentMixExplanation", "categorize.ResolveTextProviderKind"): {
+		Count: 1, Why: "text reader: explanation route, never the decision kind",
+	},
+	astcensus.Key("internal/queryapi/investmentexplain/provider.go", "IsLLMAvailable", "categorize.ResolveTextProviderKind"): {
+		Count: 1, Why: "text reader: explanation route, never the decision kind",
+	},
+	astcensus.Key("internal/queryapi/investmentexplain/provider.go", "ResolveUnsupportedProviderKind", "categorize.ResolveTextProviderKind"): {
+		Count: 1, Why: "text reader: explanation route, never the decision kind",
+	},
+	astcensus.Key("internal/queryapi/investmentexplain/provider_org.go", "CompleteInvestmentMixExplanationForOrg", "categorize.ResolveTextProviderKindForOrg"): {
+		Count: 1, Why: "text reader: explanation route, never the decision kind",
+	},
+	astcensus.Key("internal/queryapi/investmentexplain/provider_org.go", "CompleteWorkUnitExplanationForOrg", "categorize.ResolveTextProviderKindForOrg"): {
+		Count: 1, Why: "text reader: explanation route, never the decision kind",
+	},
+	astcensus.Key("internal/queryapi/investmentexplain/provider_org.go", "IsLLMAvailableForOrg", "categorize.ResolveTextProviderKindForOrg"): {
+		Count: 1, Why: "text reader: explanation route, never the decision kind",
+	},
+	astcensus.Key("internal/queryapi/investmentexplain/provider_org.go", "ResolveProviderKindForOrg", "categorize.ResolveTextProviderKindForOrg"): {
+		Count: 1, Why: "text reader: explanation route, never the decision kind",
+	},
+	astcensus.Key("internal/queryapi/investmentexplain/provider_org.go", "ResolveUnsupportedProviderKindForOrg", "categorize.ResolveTextProviderKindForOrg"): {
+		Count: 1, Why: "text reader: explanation route, never the decision kind",
+	},
+	astcensus.Key("internal/queryapi/server/workunit_explain_route.go", "newWorkUnitExplainHandler", "investmentexplain.ResolveProviderKindForOrg"): {
+		Count: 1, Why: "the work unit explain route resolves the text provider through investmentexplain",
+	},
+	astcensus.Key("internal/jobs/investment/nativeexecutor.go", "NativeExecutor.servedFromEnv", "categorize.NewTypeSafeClientFromEnvWithHTTPClient"): {
+		Count: 1, Why: "the served backend",
+	},
+	astcensus.Key("internal/jobs/investment/nativeexecutor.go", "NativeExecutor.shadowFromEnv", "categorize.NewTypeSafeClientFromEnvWithHTTPClient"): {
+		Count: 1, Why: "the shadow phase",
+	},
+	astcensus.Key("internal/jobs/investment/categorize/providerkind.go", "platformProviderEnv", providerLiteralKind): {
+		Count: 1, Why: "the selection itself",
+	},
+	astcensus.Key("internal/llmbudget/llmbudget.go", "DefaultModel", providerLiteralKind): {
+		Count: 1, Why: "applies the generic LLM_MODEL to a provider only when LLM_PROVIDER names that same provider",
+	},
+	astcensus.Key("internal/llmbudget/llmbudget.go", "PlatformLookup", providerLiteralKind): {
+		Count: 1, Why: "answers LLM_PROVIDER with the text provider a call runs by default; a decision kind names no text provider, so the keys decide",
+	},
+	astcensus.Key("internal/queryapi/server/workunit_explain_route.go", "missingLLMProviderDetail", providerLiteralKind): {
+		Count: 1, Why: "names the variable only in an error hint",
+	},
+}
 
 // The census of every reader of the LLM provider selection (CHAOS-8874).
 //
@@ -49,98 +155,7 @@ func TestEveryReaderOfTheProviderSelectionIsKnown(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatalf("module root not found at %s: %v", root, err)
 	}
-	// "<package qualifier or ->.<name>" -> file -> number of call sites.
-	want := map[string]map[string]int{
-		"categorize.ResolveProviderKind": {
-			"internal/jobs/investment/nativeexecutor.go": 1,
-		},
-		"-.ResolveProviderKind": {}, // only its definition, in categorize
-		"-.ResolveProviderKindForOrg": {
-			"internal/jobs/investment/categorize/providerkind.go": 2, // ResolveProviderKind and ResolveTextProviderKindForOrg
-		},
-		"-.ResolveTextProviderKindForOrg": {
-			"internal/jobs/investment/categorize/providerkind.go": 1, // ResolveTextProviderKind
-		},
-		"categorize.ResolveTextProviderKind": {
-			"internal/queryapi/investmentexplain/provider.go": 3,
-		},
-		"categorize.ResolveTextProviderKindForOrg": {
-			"internal/queryapi/investmentexplain/provider_org.go": 5,
-		},
-		"investmentexplain.ResolveProviderKindForOrg": {
-			"internal/queryapi/server/workunit_explain_route.go": 1,
-		},
-		"categorize.NewTypeSafeClientFromEnvWithHTTPClient": {
-			"internal/jobs/investment/nativeexecutor.go": 2, // the served backend and the shadow phase
-		},
-		"categorize.NewTypeSafeClientFromEnv": {},
-		"categorize.NewTypeSafeClient":        {},
-		`literal "LLM_PROVIDER"`: {
-			"internal/jobs/investment/categorize/providerkind.go": 1,
-			"internal/llmbudget/llmbudget.go":                     2,
-			"internal/queryapi/server/workunit_explain_route.go":  1,
-		},
-	}
-	got := map[string]map[string]int{}
-	for name := range want {
-		got[name] = map[string]int{}
-	}
-	files := 0
-	for _, top := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, top), func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return walkErr
-			}
-			parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			files++
-			rel, _ := filepath.Rel(root, path)
-			rel = filepath.ToSlash(rel)
-			ast.Inspect(parsed, func(node ast.Node) bool {
-				switch n := node.(type) {
-				case *ast.CallExpr:
-					key := ""
-					switch fn := n.Fun.(type) {
-					case *ast.SelectorExpr:
-						if pkg, ok := fn.X.(*ast.Ident); ok {
-							key = pkg.Name + "." + fn.Sel.Name
-						}
-					case *ast.Ident:
-						key = "-." + fn.Name
-					}
-					if _, tracked := got[key]; tracked {
-						got[key][rel]++
-					}
-				case *ast.BasicLit:
-					if n.Kind == token.STRING {
-						if value, err := strconv.Unquote(n.Value); err == nil && strings.Contains(value, "LLM_PROVIDER") && !strings.Contains(value, " ") {
-							got[`literal "LLM_PROVIDER"`][rel]++
-						}
-					}
-				}
-				return true
-			})
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if files < 1000 {
-		t.Fatalf("the walk read %d non-test Go files: it did not cover the module", files)
-	}
-	names := make([]string, 0, len(want))
-	for name := range want {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		if !reflect.DeepEqual(got[name], want[name]) {
-			t.Errorf("%s is called at %v, the census lists %v: a reader of the provider selection changed; list it with what it does with the decision kind", name, got[name], want[name])
-		}
-	}
+	astcensus.Check(t, root, providerSelectionRule, providerSelectionRows)
 
 	// Non-Go sources that could read the variable at run time.
 	readers := map[string]bool{}
@@ -174,5 +189,50 @@ func TestEveryReaderOfTheProviderSelectionIsKnown(t *testing.T) {
 	}
 	if !reflect.DeepEqual(readers, wantReaders) {
 		t.Errorf("non-Go files that name LLM_PROVIDER: %v, the census lists %v", readers, wantReaders)
+	}
+}
+
+func TestProviderSelectionCensusNamesAPlantedReader(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "cmd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "internal", "x")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `package x
+
+import "example.com/categorize"
+
+func Planted() {
+	_, _ = categorize.NewTypeSafeClient(nil)
+	_ = "LLM_PROVIDER"
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := providerSelectionRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		astcensus.Key("internal/x/x.go", "Planted", "categorize.NewTypeSafeClient"),
+		astcensus.Key("internal/x/x.go", "Planted", providerLiteralKind),
+	}
+	if len(problems) != len(keys) {
+		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))
+	}
+	for _, key := range keys {
+		found := false
+		for _, problem := range problems {
+			found = found || strings.Contains(problem, key)
+		}
+		if !found {
+			t.Errorf("no problem names %q in %q", key, problems)
+		}
 	}
 }

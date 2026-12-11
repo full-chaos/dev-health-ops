@@ -1,0 +1,713 @@
+package licensing
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
+)
+
+const modulePath = "github.com/full-chaos/dev-health-ops"
+
+const licensingDir = "internal/api/licensing"
+
+const adminDir = "internal/apiservice/admin"
+
+const ssoDir = "internal/api/sso"
+
+// The feature-key gate census: a function that names a registry feature key (a literal or a package-level const holding
+// one) must call a licensing gate before its first store call, or be a listed row.
+
+var featureConstName = regexp.MustCompile("(?i)feature(key)?$")
+
+var storeCallNames = []string{"Query", "QueryRow", "Exec", "Begin", "BeginTx", "SendBatch", "CopyFrom"}
+
+type gateCensus struct {
+	keys        map[string]bool
+	dirs        []string
+	consts      map[string]map[string]string
+	problemList []string
+	stats       map[string]int
+	rel         string
+	dir         string
+	minFiles    int
+	minUses     int
+	minGated    int
+	uses        int
+	gated       int
+}
+
+func newGateCensus(root string, dirs []string, keys map[string]bool) (*gateCensus, error) {
+	c := &gateCensus{keys: keys, dirs: dirs, consts: map[string]map[string]string{}, stats: map[string]int{}}
+	fset := token.NewFileSet()
+	for _, dir := range dirs {
+		walk := func(full string, d fs.DirEntry, werr error) error {
+			if werr != nil {
+				return werr
+			}
+			if d.IsDir() {
+				if d.Name() == "testdata" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+				return nil
+			}
+			file, perr := parser.ParseFile(fset, full, nil, parser.SkipObjectResolution)
+			if perr != nil {
+				return perr
+			}
+			relPath, rerr := filepath.Rel(root, full)
+			if rerr != nil {
+				return rerr
+			}
+			c.collect(filepath.ToSlash(relPath), file)
+			return nil
+		}
+		if err := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(dir)), walk); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// collect is pass 1: the package-level string consts and vars, by package dir.
+func (c *gateCensus) collect(rel string, file *ast.File) {
+	dir := path.Dir(rel)
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || (gen.Tok != token.CONST && gen.Tok != token.VAR) {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok || len(vs.Names) != len(vs.Values) {
+				continue
+			}
+			for i, name := range vs.Names {
+				value, ok := stringLiteral(vs.Values[i])
+				if !ok || name.Name == "_" {
+					continue
+				}
+				if c.keys[value] {
+					if c.consts[dir] == nil {
+						c.consts[dir] = map[string]string{}
+					}
+					c.consts[dir][name.Name] = value
+				} else if featureConstName.MatchString(name.Name) {
+					c.problemList = append(c.problemList, fmt.Sprintf("%s: %s = %q is named like a feature key but is not a registry key", rel, name.Name, value))
+				}
+			}
+		}
+	}
+}
+
+func stringLiteral(e ast.Expr) (string, bool) {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	value, err := strconv.Unquote(lit.Value)
+	return value, err == nil
+}
+
+// fileScope is what a gate call and a const reference resolve against: the file's package dir and its imports of
+// packages of this module (local name to repo-relative dir).
+type fileScope struct {
+	dir     string
+	imports map[string]string
+}
+
+func newFileScope(dir string, f *ast.File) fileScope {
+	scope := fileScope{dir: dir, imports: map[string]string{}}
+	for _, spec := range f.Imports {
+		got, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || !strings.HasPrefix(got, modulePath+"/") {
+			continue
+		}
+		name := path.Base(got)
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		scope.imports[name] = strings.TrimPrefix(got, modulePath+"/")
+	}
+	return scope
+}
+
+// gateFamily names the gate family of a call, "" when the call is no gate. The eight families: the licensing calls
+// OrgHasFeature, ProcessHasFeature, LoadState/Decide, FeatureFlagState, a three-argument .Decide(ctx, org, key) on a
+// store, and the wrappers over them: the admin requireFeature and gatedOrg and the sso gate.
+func gateFamily(scope fileScope, call *ast.CallExpr) string {
+	switch fun := call.Fun.(type) {
+	case *ast.Ident:
+		if scope.dir == licensingDir {
+			return licensingGate(fun.Name)
+		}
+	case *ast.SelectorExpr:
+		if x, ok := fun.X.(*ast.Ident); ok && scope.imports[x.Name] == licensingDir {
+			return licensingGate(fun.Sel.Name)
+		}
+		switch {
+		case fun.Sel.Name == "Decide" && len(call.Args) == 3:
+			return "Store.Decide"
+		case scope.dir == adminDir && fun.Sel.Name == "requireFeature":
+			return "admin requireFeature"
+		case scope.dir == adminDir && fun.Sel.Name == "gatedOrg":
+			return "admin gatedOrg"
+		case scope.dir == ssoDir && fun.Sel.Name == "gate":
+			return "sso gate"
+		}
+	}
+	return ""
+}
+
+func licensingGate(name string) string {
+	switch name {
+	case "OrgHasFeature", "ProcessHasFeature", "FeatureFlagState":
+		return name
+	case "LoadState", "Decide":
+		return "LoadState/Decide"
+	}
+	return ""
+}
+
+func isStoreCall(call *ast.CallExpr) bool {
+	switch fun := call.Fun.(type) {
+	case *ast.Ident:
+		return slices.Contains(storeCallNames, fun.Name)
+	case *ast.SelectorExpr:
+		return slices.Contains(storeCallNames, fun.Sel.Name)
+	}
+	return false
+}
+
+func isFeatureLabelKey(e ast.Expr) bool {
+	value, ok := stringLiteral(e)
+	return ok && value == "feature"
+}
+
+// useClass is "gate-arg" for an argument of a gate call, "label" for the value of a "feature" pair (a call argument
+// pair or a map/composite key) and "use" for anything else.
+func (c *gateCensus) useClass(scope fileScope, use ast.Node, parent ast.Node) string {
+	switch p := parent.(type) {
+	case *ast.CallExpr:
+		for i, arg := range p.Args {
+			if arg != use {
+				continue
+			}
+			if gateFamily(scope, p) != "" {
+				return "gate-arg"
+			}
+			if i > 0 && isFeatureLabelKey(p.Args[i-1]) {
+				return "label"
+			}
+		}
+	case *ast.KeyValueExpr:
+		if p.Value == use && isFeatureLabelKey(p.Key) {
+			return "label"
+		}
+	}
+	return "use"
+}
+
+// resolve is the registry key a node names: a string literal in the key set or a reference to a pass-1 const.
+func (c *gateCensus) resolve(scope fileScope, n ast.Node, parent ast.Node) (string, bool) {
+	switch x := n.(type) {
+	case *ast.BasicLit:
+		value, ok := stringLiteral(x)
+		return value, ok && c.keys[value]
+	case *ast.SelectorExpr:
+		if pkg, ok := x.X.(*ast.Ident); ok {
+			if dir, imported := scope.imports[pkg.Name]; imported {
+				value, found := c.consts[dir][x.Sel.Name]
+				return value, found
+			}
+		}
+	case *ast.Ident:
+		if declaresName(x, parent) {
+			return "", false
+		}
+		value, found := c.consts[scope.dir][x.Name]
+		return value, found
+	}
+	return "", false
+}
+
+// declaresName is true for an identifier that is the Sel of a selector or a declared name, not a reference.
+func declaresName(id *ast.Ident, parent ast.Node) bool {
+	switch p := parent.(type) {
+	case *ast.SelectorExpr:
+		return p.Sel == id
+	case *ast.ValueSpec:
+		return slices.Contains(p.Names, id)
+	case *ast.Field:
+		return slices.Contains(p.Names, id)
+	case *ast.FuncDecl:
+		return p.Name == id
+	}
+	return false
+}
+
+// enter runs before each file is parsed (astcensus.Scan walks one file at a time), so match knows its file path.
+func (c *gateCensus) enter(rel string) bool {
+	c.rel = rel
+	c.dir = path.Dir(rel)
+	return false
+}
+
+func (c *gateCensus) rule() astcensus.Rule {
+	return astcensus.Rule{Dirs: c.dirs, Skip: c.enter, MinFiles: c.minFiles, Match: c.match}
+}
+
+func (c *gateCensus) match(f *ast.File, stack []ast.Node) []string {
+	switch top := stack[len(stack)-1].(type) {
+	case *ast.FuncDecl:
+		return c.analyze(f, top, astcensus.FuncName(top))
+	case *ast.GenDecl:
+		if len(stack) == 2 && (top.Tok == token.VAR || top.Tok == token.CONST) {
+			return c.analyze(f, top, "<decl>")
+		}
+	}
+	return nil
+}
+
+func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
+	scope := newFileScope(c.dir, f)
+	defs := map[ast.Expr]bool{}
+	if gen, ok := root.(*ast.GenDecl); ok {
+		for _, spec := range gen.Specs {
+			if vs, ok := spec.(*ast.ValueSpec); ok && len(vs.Names) == len(vs.Values) {
+				for _, value := range vs.Values {
+					if key, ok := stringLiteral(value); ok && c.keys[key] {
+						defs[value] = true
+					}
+				}
+			}
+		}
+	}
+	var uses []string
+	var gates, stores []token.Pos
+	var stack []ast.Node
+	ast.Inspect(root, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		var parent ast.Node
+		if len(stack) > 1 {
+			parent = stack[len(stack)-2]
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if family := gateFamily(scope, call); family != "" {
+				gates = append(gates, call.Pos())
+				for _, arg := range call.Args {
+					if value, ok := stringLiteral(arg); ok && !c.keys[value] {
+						c.problemList = append(c.problemList, fmt.Sprintf("%s %s: %s call passes %q, which is not a registry key", c.rel, fn, family, value))
+					}
+				}
+			} else if isStoreCall(call) {
+				stores = append(stores, call.Pos())
+			}
+		}
+		if lit, ok := n.(*ast.BasicLit); ok && defs[lit] {
+			return true
+		}
+		key, ok := c.resolve(scope, n, parent)
+		if !ok {
+			return true
+		}
+		class := c.useClass(scope, n, parent)
+		c.stats[astcensus.Key(c.rel, fn, class+":"+key)]++
+		if class == "use" {
+			uses = append(uses, key)
+		}
+		return true
+	})
+	if len(uses) == 0 {
+		return nil
+	}
+	c.uses += len(uses)
+	firstStore := token.Pos(0)
+	for _, pos := range stores {
+		if firstStore == 0 || pos < firstStore {
+			firstStore = pos
+		}
+	}
+	for _, pos := range gates {
+		if firstStore == 0 || pos < firstStore {
+			c.gated++
+			return nil
+		}
+	}
+	return uses
+}
+
+// problems scans root and lists every census problem: rows that differ from the sites, registry findings and a
+// vacuous walk.
+func (c *gateCensus) problems(root string, rows map[string]astcensus.Row) ([]string, error) {
+	c.uses, c.gated = 0, 0
+	out, err := astcensus.CheckProblems(root, c.rule(), rows)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, c.problemList...)
+	if c.uses < c.minUses {
+		out = append(out, fmt.Sprintf("found %d feature key uses, want at least %d: the census would pass vacuously", c.uses, c.minUses))
+	}
+	if c.gated < c.minGated {
+		out = append(out, fmt.Sprintf("found %d gated functions, want at least %d: the census would pass vacuously", c.gated, c.minGated))
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// siteLines is every classified use (gate-arg, label and use) by file, function, class and key, for the verbose log.
+func (c *gateCensus) siteLines() []string {
+	out := make([]string, 0, len(c.stats))
+	for key, n := range c.stats {
+		out = append(out, fmt.Sprintf("%s %d", key, n))
+	}
+	sort.Strings(out)
+	return out
+}
+
+const licensingImport = modulePath + "/" + licensingDir
+
+func registryKeys() map[string]bool {
+	keys := map[string]bool{}
+	for _, feature := range standardFeatures {
+		keys[feature.key] = true
+	}
+	for _, key := range EntitlementDecisionKeys() {
+		keys[key] = true
+	}
+	return keys
+}
+
+func plantKeys() map[string]bool {
+	return map[string]bool{"plant_alpha": true, "plant_beta": true}
+}
+
+func plantProblems(t *testing.T, files map[string]string, rows map[string]astcensus.Row) []string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, src := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	census, err := newGateCensus(root, []string{"internal"}, plantKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems, err := census.problems(root, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return problems
+}
+
+func wantProblems(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("problems = %q, want %d naming %q", got, len(want), want)
+	}
+	for _, w := range want {
+		found := false
+		for _, g := range got {
+			found = found || strings.Contains(g, w)
+		}
+		if !found {
+			t.Errorf("problems = %q, none names %q", got, w)
+		}
+	}
+}
+
+const plantHeader = "package x\n\nimport \"" + licensingImport + "\"\n\nconst plantFeature = \"plant_alpha\"\n\n"
+
+func TestGateCensusPlantsAreSeen(t *testing.T) {
+	t.Run("a handler with a store call before or without the gate is a finding and a gated twin is not", func(t *testing.T) {
+		src := plantHeader +
+			"func Ungated(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", plantFeature)\n}\n\n" +
+			"func StoreFirst(ctx Ctx, db DB, org string) {\n\tdb.Query(ctx, \"select\", plantFeature)\n\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n}\n\n" +
+			"func GatedTwin(ctx Ctx, db DB, org string) {\n\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n\tdb.Query(ctx, \"select\", plantFeature)\n}\n"
+		got := plantProblems(t, map[string]string{"internal/x/x.go": src}, nil)
+		wantProblems(t, got,
+			astcensus.Key("internal/x/x.go", "Ungated", "plant_alpha")+": found 1, no row",
+			astcensus.Key("internal/x/x.go", "StoreFirst", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a const named like a feature key with a non-registry value and a gate literal outside the registry are findings", func(t *testing.T) {
+		src := "package x\n\nimport \"" + licensingImport + "\"\n\nconst fooFeature = \"not_a_feature\"\n\n" +
+			"func Gate(ctx Ctx, db DB, org string) {\n\tlicensing.OrgHasFeature(ctx, db, org, \"plant_unknown\")\n}\n"
+		got := plantProblems(t, map[string]string{"internal/x/x.go": src}, nil)
+		wantProblems(t, got, "fooFeature = \"not_a_feature\"", "passes \"plant_unknown\"")
+	})
+	t.Run("a label-only use is no site and a non-label use in the same function is", func(t *testing.T) {
+		src := plantHeader +
+			"func LabelOnly(ctx Ctx, db DB, detail D, logger L) {\n\tdb.Exec(ctx, \"update\")\n\tdetail.Set(\"feature\", plantFeature)\n" +
+			"\tslog.Info(\"refused\", \"feature\", plantFeature)\n\tslog.String(\"feature\", \"plant_beta\")\n" +
+			"\t_ = map[string]any{\"feature\": plantFeature}\n\tlogger.With(\"feature\", plantFeature)\n}\n\n" +
+			"func LabelPlusUse(ctx Ctx, db DB, detail D) {\n\tdetail.Set(\"feature\", plantFeature)\n\tdb.Exec(ctx, \"update\", plantFeature)\n}\n\n" +
+			"func OtherKey(ctx Ctx, db DB, detail D) {\n\tdb.Exec(ctx, \"update\")\n\tdetail.Set(\"other\", plantFeature)\n}\n"
+		got := plantProblems(t, map[string]string{"internal/x/x.go": src}, nil)
+		wantProblems(t, got,
+			astcensus.Key("internal/x/x.go", "LabelPlusUse", "plant_alpha")+": found 1, no row",
+			astcensus.Key("internal/x/x.go", "OtherKey", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a row that matches nothing is a finding and a row that covers a site is not", func(t *testing.T) {
+		src := plantHeader + "func Ungated(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", plantFeature)\n}\n"
+		files := map[string]string{"internal/x/x.go": src}
+		covered := astcensus.Key("internal/x/x.go", "Ungated", "plant_alpha")
+		nowhere := astcensus.Key("internal/x/x.go", "Nowhere", "plant_alpha")
+		got := plantProblems(t, files, map[string]astcensus.Row{covered: {Count: 1, Why: "plant"}})
+		wantProblems(t, got)
+		got = plantProblems(t, files, map[string]astcensus.Row{covered: {Count: 1, Why: "plant"}, nowhere: {Count: 1, Why: "plant"}})
+		wantProblems(t, got, nowhere+": row (plant) matches no site")
+	})
+	t.Run("a const of another package, a package var table and an aliased import are resolved", func(t *testing.T) {
+		files := map[string]string{}
+		files["internal/feat/feat.go"] = "package feat\n\nconst Alpha = \"plant_alpha\"\n"
+		files["internal/y/y.go"] = "package y\n\nimport \"" + modulePath + "/internal/feat\"\n\nfunc Use(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", feat.Alpha)\n}\n"
+		files["internal/z/z.go"] = "package z\n\nimport f \"" + modulePath + "/internal/feat\"\n\nvar table = []string{\"plant_beta\"}\n\nfunc Use(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", f.Alpha)\n}\n"
+		got := plantProblems(t, files, nil)
+		wantProblems(t, got,
+			astcensus.Key("internal/y/y.go", "Use", "plant_alpha")+": found 1, no row",
+			astcensus.Key("internal/z/z.go", "Use", "plant_alpha")+": found 1, no row",
+			astcensus.Key("internal/z/z.go", "<decl>", "plant_beta")+": found 1, no row")
+	})
+	t.Run("a walk under its floors is a finding", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "internal", "x", "x.go"), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		census, err := newGateCensus(root, []string{"internal"}, plantKeys())
+		if err != nil {
+			t.Fatal(err)
+		}
+		census.minFiles, census.minUses, census.minGated = 5, 3, 2
+		got, err := census.problems(root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantProblems(t, got, "scanned 1 files, want at least 5", "found 0 feature key uses, want at least 3", "found 0 gated functions, want at least 2")
+	})
+}
+
+type plantFamily struct {
+	name string
+	dir  string
+	gate string
+}
+
+var plantFamilies = []plantFamily{
+	{name: "OrgHasFeature", dir: "internal/x", gate: "licensing.OrgHasFeature(ctx, db, org, plantFeature)"},
+	{name: "OrgHasFeature unqualified in the licensing package", dir: licensingDir, gate: "OrgHasFeature(ctx, db, org, plantFeature)"},
+	{name: "ProcessHasFeature", dir: "internal/x", gate: "licensing.ProcessHasFeature(plantFeature)"},
+	{name: "LoadState/Decide: Decide", dir: "internal/x", gate: "licensing.Decide(plantFeature, state)"},
+	{name: "LoadState/Decide: LoadState", dir: "internal/x", gate: "licensing.LoadState(ctx, db, org, plantFeature, now)"},
+	{name: "Store.Decide", dir: "internal/x", gate: "store.Decide(ctx, org, plantFeature)"},
+	{name: "FeatureFlagState", dir: "internal/x", gate: "licensing.FeatureFlagState(ctx, db, org, plantFeature, tier, now)"},
+	{name: "admin requireFeature", dir: adminDir, gate: "h.requireFeature(ctx, w, plantFeature, org)"},
+	{name: "admin gatedOrg", dir: adminDir, gate: "h.gatedOrg(ctx, w, plantFeature, errs)"},
+	{name: "sso gate", dir: ssoDir, gate: "h.gate(validate)"},
+}
+
+func plantFamilySource(gate string) string {
+	return plantHeader + "func Plant(ctx Ctx, db DB, h H) {\n" + gate + "\tdb.Query(ctx, \"select\", plantFeature)\n}\n"
+}
+
+func TestGateCensusEveryFamilyCountsAsAGate(t *testing.T) {
+	for _, family := range plantFamilies {
+		t.Run(family.name, func(t *testing.T) {
+			rel := family.dir + "/x.go"
+			withGate := plantFamilySource("\t" + family.gate + "\n")
+			gated := plantProblems(t, map[string]string{rel: withGate}, nil)
+			wantProblems(t, gated)
+			ungated := plantProblems(t, map[string]string{rel: plantFamilySource("")}, nil)
+			wantProblems(t, ungated, astcensus.Key(rel, "Plant", "plant_alpha")+": found 1, no row")
+		})
+	}
+	for _, family := range plantFamilies {
+		if family.dir == "internal/x" || family.dir == licensingDir {
+			continue
+		}
+		t.Run(family.name+" outside its package is no gate", func(t *testing.T) {
+			rel := "internal/x/x.go"
+			withGate := plantFamilySource("\t" + family.gate + "\n")
+			got := plantProblems(t, map[string]string{rel: withGate}, nil)
+			wantProblems(t, got, astcensus.Key(rel, "Plant", "plant_alpha")+": found")
+		})
+	}
+}
+
+const whyTable = "a registry or data table: it lists feature keys as data and reads no organization state"
+
+const whyKeyList = "the key list OperationalAllowed passes to Store.Decide, one decision per key"
+
+const whyScheduledJobsName = "the literal is the scheduled_jobs table name, not the feature key"
+
+const whyAuditLogAccount = "the literal is the audit_log provider budget account, not the feature key"
+
+const whyWebhooksQueue = "the literal is the webhooks queue name, not the feature key"
+
+const whyWorkGraphCompute = "the literal is the work_graph compute type, not the feature key"
+
+const whyAskDevCategory = "the literal is the ask_dev settings category, not the feature key"
+
+const whyEntitlementRead = "it is the entitlement read: it loads the feature row or state of the key that the gate callers decide on"
+
+const whyOverrideRead = "it reads the org override row of the key; its callers decide the entitlement with licensing.LoadState in loadServiceModelState"
+
+const whyGateInCallee = "the gate runs in the callee loadServiceModelState (licensing.LoadState and Decide), and this function names the key for the override write and its audit"
+
+const whyRefusalBody = "it builds the refusal body (FeatureNotLicensedDetail) after the gate in its caller or callee, and reads no organization state"
+
+const whyResponseField = "it names the key as a response or log field of an entitlement the store has already decided"
+
+func addRows(rows map[string]astcensus.Row, rel, fn, why string, keys ...string) {
+	counts := map[string]int{}
+	for _, key := range keys {
+		counts[key]++
+	}
+	for key, n := range counts {
+		rows[astcensus.Key(rel, fn, key)] = astcensus.Row{Count: n, Why: why}
+	}
+}
+
+// gateRows is every function that names a feature key without a licensing gate before its first store call, one row
+// per file, function and key with the count of its uses and the reason.
+func gateRows() map[string]astcensus.Row {
+	rows := map[string]astcensus.Row{}
+	addRows(rows, "internal/admincli/features.go", "<decl>", whyTable,
+		"acr_service_model", "agent_context_runtime", "api_access", "ask_dev", "ask_dev_contextual_entrypoints",
+		"ask_dev_wave_3_1", "audit_log", "basic_analytics", "byo_llm", "canonical_incident_ingestion", "capacity_forecast",
+		"custom_branding", "custom_retention", "customer_push_ingest", "data_export", "git_sync", "github_integration",
+		"gitlab_integration", "investment_view", "ip_allowlist", "jira_integration", "linear_integration",
+		"llm_categorization", "multi_org", "platform_model_fallback", "priority_support", "quadrant_analysis",
+		"scheduled_jobs", "sso_oidc", "sso_saml", "team_management", "webhooks", "work_graph", "work_items_sync")
+	addRows(rows, "internal/api/licensing/decide.go", "<decl>", whyTable,
+		"acr_service_model", "agent_context_runtime", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
+		"customer_push_ingest", "platform_model_fallback", "platform_model_fallback")
+	addRows(rows, "internal/api/licensing/registry.go", "<decl>", whyTable,
+		"agent_context_runtime", "api_access", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
+		"audit_log", "basic_analytics", "byo_llm", "canonical_incident_ingestion", "capacity_forecast", "custom_branding",
+		"custom_retention", "customer_push_ingest", "data_export", "git_sync", "github_integration", "gitlab_integration",
+		"investment_view", "ip_allowlist", "jira_integration", "linear_integration", "llm_categorization", "multi_org",
+		"priority_support", "quadrant_analysis", "scheduled_jobs", "sso_oidc", "sso_saml", "team_management", "webhooks",
+		"work_graph", "work_items_sync")
+	addRows(rows, "internal/api/licensing/registry.go", "EntitlementDecisionKeys", whyTable,
+		"acr_service_model", "agent_context_runtime", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
+		"canonical_incident_ingestion", "customer_push_ingest", "platform_model_fallback")
+	addRows(rows, "internal/api/orgs/entitlements_data.go", "<decl>", whyTable,
+		"agent_context_runtime", "api_access", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
+		"audit_log", "basic_analytics", "byo_llm", "canonical_incident_ingestion", "capacity_forecast", "custom_branding",
+		"custom_retention", "customer_push_ingest", "data_export", "git_sync", "github_integration", "gitlab_integration",
+		"investment_view", "ip_allowlist", "jira_integration", "linear_integration", "llm_categorization", "multi_org",
+		"priority_support", "quadrant_analysis", "scheduled_jobs", "sso_oidc", "sso_saml", "team_management", "webhooks",
+		"work_graph", "work_items_sync")
+	addRows(rows, "internal/api/sso/gate.go", "handlers.providerGate", whyRefusalBody,
+		"sso_saml")
+	addRows(rows, "internal/api/sso/gate.go", "handlers.requireEntitlement", whyRefusalBody,
+		"sso_saml")
+	addRows(rows, "internal/api/syncadmin/runs.go", "handlers.listJobs", whyScheduledJobsName,
+		"scheduled_jobs")
+	addRows(rows, "internal/apiservice/acr/access.go", "principalAccessBody", whyResponseField,
+		"agent_context_runtime", "ask_dev")
+	addRows(rows, "internal/apiservice/acr/access.go", "principalAccessHandler", whyResponseField,
+		"agent_context_runtime", "ask_dev")
+	addRows(rows, "internal/apiservice/acr/handlers.go", "entitlementHandler", whyResponseField,
+		"acr_service_model", "agent_context_runtime", "platform_model_fallback")
+	addRows(rows, "internal/apiservice/admin/orgdeletion_targets.go", "<decl>", whyScheduledJobsName,
+		"scheduled_jobs", "scheduled_jobs")
+	addRows(rows, "internal/apiservice/admin/servicemodel.go", "handlers.putServiceModel", whyGateInCallee,
+		"acr_service_model", "acr_service_model")
+	addRows(rows, "internal/apiservice/admin/servicemodel.go", "loadServiceModelOverride", whyOverrideRead,
+		"acr_service_model")
+	addRows(rows, "internal/apiservice/admin/settings.go", "<decl>", whyAskDevCategory,
+		"ask_dev")
+	addRows(rows, "internal/apiservice/admin/settings.go", "rejectSettingsCategory", whyAskDevCategory,
+		"ask_dev")
+	addRows(rows, "internal/auth/identity/oidc/entitlement.go", "LicensingEntitlements.DeniedDetail", whyRefusalBody,
+		"sso_saml")
+	addRows(rows, "internal/auth/identity/saml/entitlements.go", "notLicensedBody", whyRefusalBody,
+		"sso_saml")
+	addRows(rows, "internal/cigates/docstools/queuemap.go", "<decl>", whyWebhooksQueue,
+		"webhooks", "webhooks")
+	addRows(rows, "internal/llmorgsettings/featuregate.go", "loadByoLLMFeatureState", whyEntitlementRead,
+		"byo_llm", "byo_llm")
+	addRows(rows, "internal/providersync/launchdarkly_route.go", "LaunchDarklyRouteHandler.Collect", whyAuditLogAccount,
+		"audit_log")
+	addRows(rows, "internal/providersync/request_plan.go", "ProviderRequestPlan", whyAuditLogAccount,
+		"audit_log")
+	addRows(rows, "internal/queryapi/reports/writeproofcases/cases.go", "Build", whyScheduledJobsName,
+		"scheduled_jobs", "scheduled_jobs")
+	addRows(rows, "internal/queryapi/reports/writeproofcases/cases.go", "tables", whyScheduledJobsName,
+		"scheduled_jobs")
+	addRows(rows, "internal/scheduler/fixed/ask_dev_admission.go", "postgresAskDevRetentionAdmission.State", whyEntitlementRead,
+		"ask_dev")
+	addRows(rows, "internal/scheduler/sync/materializer.go", "canonicalIncidentDecisionForUpdateViaLicensing", whyEntitlementRead,
+		"canonical_incident_ingestion")
+	addRows(rows, "internal/storage/postgres/api_authorization.go", "apiPosture", whyScheduledJobsName,
+		"scheduled_jobs")
+	addRows(rows, "internal/storage/postgres/domain_authorization.go", "coordinatorPosture", whyScheduledJobsName,
+		"scheduled_jobs")
+	addRows(rows, "internal/storage/postgres/domain_authorization.go", "domainPosture", whyScheduledJobsName,
+		"scheduled_jobs")
+	addRows(rows, "internal/storage/postgres/query_api_authorization.go", "queryAPIPosture", whyScheduledJobsName,
+		"scheduled_jobs")
+	addRows(rows, "internal/streamhandlers/external_postgres.go", "<decl>", whyKeyList,
+		"canonical_incident_ingestion", "customer_push_ingest")
+	addRows(rows, "internal/syncbudget/providers.go", "estimateLaunchDarkly", whyAuditLogAccount,
+		"audit_log")
+	addRows(rows, "internal/syncdispatchruntime/native_finalize_sync_run.go", "NativeFinalizeSyncRunService.insertComputeCheckpoint", whyWorkGraphCompute,
+		"work_graph")
+	addRows(rows, "internal/workerservice/operational.go", "buildOperationalWorker", whyWebhooksQueue,
+		"webhooks")
+	return rows
+}
+
+func TestEveryFunctionNamingAFeatureKeyCallsTheGateFirst(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	census, err := newGateCensus(root, []string{"cmd", "internal"}, registryKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	census.minFiles, census.minUses, census.minGated = 2800, 150, 3
+	problems, err := census.problems(root, gateRows())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+	if testing.Verbose() {
+		for _, line := range census.siteLines() {
+			t.Log(line)
+		}
+	}
+}

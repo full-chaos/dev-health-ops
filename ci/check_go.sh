@@ -2277,9 +2277,14 @@ check_race_weights_rows() {
 # reach.d/ (the programs that call each code-scope unbounded site: go/packages, SSA and RTA over the module; about
 # 3 min and a 6.5 GiB live heap on 4 cores under the tool's own 8 GiB soft limit; a peak RSS over the 10 GiB budget, reachBudgetMiB, fails: >= 30% under a 16 GiB scope, e.g. capped.sh's GOMEMLIMIT 85% of MemoryMax) and fails on any difference. It runs in the static leg, which runs on every change. With PLAN_READS_REACH_CACHE set (the
 # GitHub-hosted legs only, go-quality.yml) a pull request reuses a store of the same input hash; PLAN_READS_REACH_FRESH (every
-# other event) computes fresh and only stores (CHAOS-11421).
+# other event) computes fresh and only stores (CHAOS-11421). On a push to main (CHAOS-15209) the same run also writes the reach
+# store of the tree (--reach-store-out) into PLAN_READS_REACH_CACHE, the directory go-quality.yml uploads as reach-store.
 check_plan_reads() {
-  (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off GOMEMLIMIT="${GOMEMLIMIT:-10GiB}" go run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "${ROOT}" --reach ${PLAN_READS_REACH_CACHE:+--reach-cache "${PLAN_READS_REACH_CACHE}"} ${PLAN_READS_REACH_FRESH:+--reach-cache-fresh})
+  local store_out=()
+  if [ -n "${PLAN_READS_REACH_CACHE:-}" ] && [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
+    store_out=(--reach-store-out "${PLAN_READS_REACH_CACHE}")
+  fi
+  (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off GOMEMLIMIT="${GOMEMLIMIT:-10GiB}" go run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "${ROOT}" --reach ${PLAN_READS_REACH_CACHE:+--reach-cache "${PLAN_READS_REACH_CACHE}"} ${PLAN_READS_REACH_FRESH:+--reach-cache-fresh} ${store_out[@]+"${store_out[@]}"})
 }
 
 ci_leg_stage() {

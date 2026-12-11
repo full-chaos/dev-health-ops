@@ -3,19 +3,22 @@
 #
 #   ci/reach_store_fetch.sh MERGE_BASE_SHA OUT_DIR
 #
-# CHAOS-15209. The go-quality plan-reads leg of every successful push to main uploads its store (the directory written by
-# `cigate plan-reads --reach-store-out DIR`) as the artifact `reach-store`. actions/cache cannot keep it (the repo is
-# over its cache cap), so a plan job reads the artifact of the nearest first-parent ancestor of its merge base that has one.
+# CHAOS-15209. The go-quality plan-reads leg of a push to main uploads its store (the directory written by
+# `cigate plan-reads --reach-store-out DIR`) as the artifact `reach-store`, only after the leg passed. actions/cache cannot
+# keep it (the repo is over its cache cap), so a plan job reads the artifact of the nearest first-parent ancestor of its
+# merge base that has one.
 #
 # Needs GH_TOKEN and GITHUB_REPOSITORY in the environment. GH_BIN overrides the `gh` binary (tests stub it).
 # REACH_STORE_DEPTH (default 20) is how many first-parent ancestors are looked at, MERGE_BASE_SHA included.
 #
-# The ancestors are tried nearest first (the merge base itself first). For each one, the API lists the successful push
-# runs of go-quality.yml on main with that exact head_sha, so newer runs of other commits never push its run off a page; a
-# run whose head_sha is not in the first-parent list is never used. A download that fails (artifact expired or absent on
-# that run) moves on to the next run, then to the next page of the same ancestor's runs (a full page of 100 has a next
-# one), then to the next older ancestor. Call bound: at most 10 list calls per ancestor (1,000 runs of one commit), so
-# at most 10 x REACH_STORE_DEPTH list calls in all.
+# The ancestors are tried nearest first (the merge base itself first). For each one, the API lists the push runs of
+# go-quality.yml on main with that exact head_sha, of every status (CHAOS-15343: a run that is red in another leg, or still
+# running, has the store when its plan-reads leg passed; the artifact is the proof), so newer runs of other commits never
+# push its run off a page; a run whose head_sha is not in the first-parent list is never used. A download that fails
+# (artifact expired, or absent on that run: its plan-reads leg failed or has not uploaded yet) moves on to the next run,
+# then to the next page of the same ancestor's runs (a full page of 100 has a next one), then to the next older ancestor.
+# Call bound: at most 10 list calls per ancestor (1,000 runs of one commit), so at most 10 x REACH_STORE_DEPTH list calls
+# in all.
 #
 # stdout, on success only: one line `reach-store <head_sha> <run_id>`, exit 0.
 # A MISS is not a failure of the caller: one line `reach-store: miss (<reason>)` on stderr, exit 3. The caller recomputes.
@@ -78,7 +81,7 @@ while IFS= read -r sha; do
   [ -n "${sha}" ] || continue
   page=1
   while :; do
-    runs="$("${gh_bin}" api "repos/${GITHUB_REPOSITORY}/actions/workflows/go-quality.yml/runs?branch=main&event=push&status=success&head_sha=${sha}&per_page=100&page=${page}" \
+    runs="$("${gh_bin}" api "repos/${GITHUB_REPOSITORY}/actions/workflows/go-quality.yml/runs?branch=main&event=push&head_sha=${sha}&per_page=100&page=${page}" \
       --jq '.workflow_runs[] | [.id, .head_sha] | @tsv' 2>/dev/null)" || miss "the run list of ${sha} could not be read"
     [ -n "${runs}" ] || break
     while IFS=$'\t' read -r run_id run_sha; do

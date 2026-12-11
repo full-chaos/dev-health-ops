@@ -31,6 +31,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
 	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/changefailureevidence"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/graph/model"
 	"github.com/full-chaos/dev-health-ops/internal/queryapi/home"
@@ -395,7 +396,7 @@ func homeSparkFromResponse(points []home.SparkPoint) []model.SparkPoint {
 	out := make([]model.SparkPoint, 0, len(points))
 	for _, p := range points {
 		out = append(out, model.SparkPoint{
-			Ts:    pytime.Pydantic(pytime.DateTime{Time: time.Time(p.TS)}),
+			Ts:    wiretime.UTCNaive(time.Time(p.TS)),
 			Value: p.Value,
 		})
 	}
@@ -403,14 +404,14 @@ func homeSparkFromResponse(points []home.SparkPoint) []model.SparkPoint {
 }
 
 // naiveDateTimeToGraphQL formats a *pytime.NaiveDateTime the same way
-// its own MarshalJSON does (pytime.Pydantic) rather than duplicating
+// its own MarshalJSON does (wiretime.UTCNaive) rather than duplicating
 // that format string here -- nil stays nil, matching schema.py's
 // `str(...) if data["freshness"]["last_ingested_at"] else None`.
 func naiveDateTimeToGraphQL(at *pytime.NaiveDateTime) *string {
 	if at == nil {
 		return nil
 	}
-	s := pytime.Pydantic(pytime.DateTime{Time: time.Time(*at)})
+	s := wiretime.UTCNaive(time.Time(*at))
 	return &s
 }
 

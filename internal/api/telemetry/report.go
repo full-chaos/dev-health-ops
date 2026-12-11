@@ -15,7 +15,7 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	"github.com/full-chaos/dev-health-ops/internal/api/pyjson"
-	"github.com/full-chaos/dev-health-ops/internal/api/pytime"
+	"github.com/full-chaos/dev-health-ops/internal/api/wiretime"
 	"github.com/full-chaos/dev-health-ops/internal/platform/config"
 	"github.com/full-chaos/dev-health-ops/internal/platform/version"
 )
@@ -86,7 +86,7 @@ func (h handlers) report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report.Set("version", version.Current(config.APIServiceName).Version)
-	report.Set("collected_at", pytime.Pydantic(pytime.UTC(collectedAt)))
+	report.Set("collected_at", wiretime.UTCZ(collectedAt))
 	payload, err := pyjson.Marshal(report)
 	if err != nil {
 		h.internal(w, r, "render", err)
@@ -212,7 +212,7 @@ func (h handlers) send(ctx context.Context, payload []byte) pyjson.Value {
 }
 
 func (h handlers) setLastReportAt(ctx context.Context, tx pgx.Tx, orgID string, at time.Time) error {
-	value := pytime.ISOFormat(at)
+	value := wiretime.UTCPlus0000(at)
 	now := h.now().UTC()
 	var existing uuid.UUID
 	err := tx.QueryRow(ctx, `SELECT id FROM settings WHERE org_id = $1 AND category = $2 AND key = $3 FOR UPDATE`,
@@ -247,7 +247,7 @@ func (h handlers) recordHeartbeat(ctx context.Context, tx pgx.Tx, orgID string, 
 	changes := pyjson.NewObject()
 	changes.Set("event", "telemetry_report")
 	changes.Set("status_code", statusCode)
-	changes.Set("collected_at", pytime.ISOFormat(at))
+	changes.Set("collected_at", wiretime.UTCPlus0000(at))
 	changes.Set("org_id", orgID)
 	changesJSON, err := pythonDumps(changes)
 	if err != nil {

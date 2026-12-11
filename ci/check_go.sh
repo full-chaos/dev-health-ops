@@ -1288,20 +1288,20 @@ check_test() {
 
 # CHAOS-10355: the test leg runs as COUNT weight-balanced shards (`ci-leg test SHARD COUNT`). The single leg held ~3,030 s of
 # package time (19.6-28.5 min of the 30 min hosted cap); ci/go_test_weights.tsv holds the heavy packages (>= 20 s), a package
-# with no row weighs 1, and ci/go_race_shard.awk (longest-processing-time) places them: a wrong weight costs balance, never
+# with no row weighs 1, and shardplan plan (longest-processing-time) places them: a wrong weight costs balance, never
 # coverage. internal/gqlgenguard stays alone (see SERIAL_HEAVY_TEST_PACKAGE), in whichever shard the split puts it.
 GO_TEST_WEIGHTS="${GO_TEST_WEIGHTS:-${ROOT}/ci/go_test_weights.tsv}"
-# ci/go_test_pins.tsv (CHAOS-13422): the packages ci/go_race_shard.awk places first: the heavy ones each on its own shard, then the apart ones, then the serial one.
+# ci/go_test_pins.tsv (CHAOS-13422): the packages shardplan plan places first: the heavy ones each on its own shard, then the apart ones, then the serial one.
 GO_TEST_PINS="${GO_TEST_PINS:-${ROOT}/ci/go_test_pins.tsv}"
 # ci/go_test_splits.tsv (CHAOS-13520): package<TAB>parts; such a package runs as PARTS parts of its test names, placed like packages.
 GO_TEST_SPLITS="${GO_TEST_SPLITS:-${ROOT}/ci/go_test_splits.tsv}"
 # ci/go_test_split_weights.tsv (CHAOS-13668): package<TAB>TestName<TAB>seconds, the measured tests of the split packages. A test
-# leg cuts a split package's names by them (ci/go_race_shard.awk cut()), and the plan derives each part's weight from them.
+# leg cuts a split package's names by them (shardplan cut), and the plan derives each part's weight from them.
 GO_TEST_SPLIT_WEIGHTS="${GO_TEST_SPLIT_WEIGHTS:-${ROOT}/ci/go_test_split_weights.tsv}"
 # ci/go_test_apart.tsv (CHAOS-14334): split packages whose parts the test plan keeps off the shards of each other's parts
-# (ci/go_race_shard.awk tapart=).
+# (shardplan plan -tapart).
 GO_TEST_APART="${GO_TEST_APART:-${ROOT}/ci/go_test_apart.tsv}"
-# CHAOS-13664: the test-leg split is chain-aware (ci/go_race_shard.awk chain=1). check_test_shard runs the split-package jobs one
+# CHAOS-13664: the test-leg split is chain-aware (shardplan plan -chain 1). check_test_shard runs the split-package jobs one
 # after another beside one go test of the shard's other packages, then the serial package alone, so a leg's wall is about
 # max(chain, rest / 2) + serial (+6..+34 s over the 50 legs of 5 main runs); the split places the chain and the serial package
 # first, then the rest by that wall. A split part weighs what ci/go_test_split_weights.tsv gives it (CHAOS-13668); a hand
@@ -1310,6 +1310,29 @@ GO_TEST_APART="${GO_TEST_APART:-${ROOT}/ci/go_test_apart.tsv}"
 # wall and fails past GO_TEST_SHARD_WALL_FAIL_SECONDS, so a slow runner warns and a shard plan that no longer fits fails.
 GO_TEST_SHARD_WALL_WARN_SECONDS="${GO_TEST_SHARD_WALL_WARN_SECONDS:-600}"
 GO_TEST_SHARD_WALL_FAIL_SECONDS="${GO_TEST_SHARD_WALL_FAIL_SECONDS:-900}"
+
+# shardplan_bin prints the path of internal/cigates/shardplan/cmd/shardplan (the shard planners: plan, cut, providersync, missing-rows,
+# unweighted-slow) built from this tree, building it once per source and Go version, as gotestfuncs_bin builds its tool. The program
+# imports the standard library and internal/cigates/shardplan only (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
+SHARDPLAN_BIN=""
+shardplan_bin() {
+  local source="internal/cigates/shardplan/cmd/shardplan" key target tmp
+  if [ -z "${SHARDPLAN_BIN:-}" ]; then
+    [ -f "${ROOT}/${source}/main.go" ] || die "${source}/main.go is missing"
+    key="$(cd "${ROOT}" && { sha256sum internal/cigates/shardplan/*.go "${source}"/*.go; "${GO_ENV_OFF[@]}" GOWORK=off go env GOVERSION; } | sha256sum | cut -c1-16)" \
+      || die "could not key the shardplan build"
+    target="${TMPDIR:-/tmp}/dev-health-shardplan-${key}"
+    if [ ! -x "${target}" ]; then
+      # The name is fixed here: inside the ( ) below BASHPID is the subshell's pid, not this one.
+      tmp="${target}.${BASHPID}"
+      (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off go build -mod=readonly -trimpath -o "${tmp}" "./${source}") \
+        || die "go build of ${source} failed"
+      mv -f "${tmp}" "${target}"
+    fi
+    SHARDPLAN_BIN="${target}"
+  fi
+  printf '%s\n' "${SHARDPLAN_BIN}"
+}
 
 check_test_shard_args() {
   local shard="${1:-}" count="${2:-}"
@@ -1328,17 +1351,19 @@ check_test_shard_args() {
 # to the module root (the weights key); a part of a split package (ci/go_test_splits.tsv, CHAOS-13520) is one
 # "module<TAB>package<TAB>key<TAB>part<TAB>parts" line. A shard that selects no package fails: it would read green while running nothing.
 check_test_shard_plan() {
-  local shard="${1:-}" count="${2:-}" module_dir modpath pkg key spart sparts listing selected=0
+  local shard="${1:-}" count="${2:-}" module_dir modpath pkg key spart sparts listing selected=0 planner
   check_test_shard_args "${shard}" "${count}"
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
   load_quality_selection
   for module_dir in "${MODULE_DIRS[@]}"; do
     modpath="$(test_leg_listed "go-list-m|${module_dir}" module_go "${module_dir}" list -m)" || die "go list -m failed in ${module_dir}"
     listing="$(test_leg_listed "go-list-all|${module_dir}" module_go "${module_dir}" list -mod=readonly -f '{{.ImportPath}}' ./... \
       | quality_filter "${module_dir}" "${modpath}" \
-      | awk -v mod="${modpath}" -v shard="${shard}" -v count="${count}" -v weights="${GO_TEST_WEIGHTS}" -v pin="${GO_TEST_PINS}" \
-          -v splits="${GO_TEST_SPLITS}" -v tests="${GO_TEST_SPLIT_WEIGHTS}" -v tapart="$(if [ "${module_dir}" = "." ]; then printf '%s' "${GO_TEST_APART}"; fi)" \
-          -v serial="${SERIAL_HEAVY_TEST_PACKAGE#"${modpath}/"}" -v chain=1 -v defw=1 -f "${ROOT}/ci/go_race_shard.awk")" \
-      || die "test shard ${shard}/${count}: the package list or its split (ci/go_race_shard.awk) failed in ${module_dir}"
+      | "${planner}" plan -mod "${modpath}" -shard "${shard}" -count "${count}" -weights "${GO_TEST_WEIGHTS}" -pin "${GO_TEST_PINS}" \
+          -splits "${GO_TEST_SPLITS}" -tests "${GO_TEST_SPLIT_WEIGHTS}" -tapart "$(if [ "${module_dir}" = "." ]; then printf '%s' "${GO_TEST_APART}"; fi)" \
+          -serial "${SERIAL_HEAVY_TEST_PACKAGE#"${modpath}/"}" -chain 1 -defw 1)" \
+      || die "test shard ${shard}/${count}: the package list or its split (shardplan plan) failed in ${module_dir}"
     while IFS=$'\t' read -r pkg spart sparts; do
       [ -n "${pkg}" ] || continue
       key="${pkg#"${modpath}/"}"
@@ -1588,16 +1613,18 @@ test_split_listed_names() {
 }
 
 # test_split_cut_names TESTS MODULE PKG KEY PART PARTS [GO FLAG...] (CHAOS-13668; CHAOS-13693): the names of part PART of PARTS of
-# the split package PKG (weights key KEY), listed under the GO FLAGs and cut by the rows of TESTS (ci/go_race_shard.awk names mode):
+# the split package PKG (weights key KEY), listed under the GO FLAGs and cut by the rows of TESTS (shardplan cut):
 # a measured name by its row, any other name by its own hash, so adding a test moves no other test. Fails when a row of KEY names a
 # test `go test -list` no longer reports, or KEY has fewer rows than parts. Callers: the go-quality test legs
 # (ci/go_test_split_weights.tsv, no flag) and the auth race / race-integration legs (their own tables and flags, auth_leg_units).
 test_split_cut_names() {
-  local tests="$1" module_dir="$2" pkg="$3" key="$4" part="$5" parts="$6" names
+  local tests="$1" module_dir="$2" pkg="$3" key="$4" part="$5" parts="$6" names planner
   shift 6
   names="$(test_split_listed_names "${module_dir}" "${pkg}" "${parts}" "$@")" || exit 2
-  printf '%s\n' "${names}" | LC_ALL=C awk -v cutkey="${key}" -v cutparts="${parts}" -v cutpart="${part}" -v tests="${tests}" \
-    -f "${ROOT}/ci/go_race_shard.awk" || die "split package ${key}: its parts cannot be cut by ${tests#"${ROOT}/"}"
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
+  printf '%s\n' "${names}" | "${planner}" cut -cutkey "${key}" -cutparts "${parts}" -cutpart "${part}" -tests "${tests}" \
+    || die "split package ${key}: its parts cannot be cut by ${tests#"${ROOT}/"}"
 }
 
 # test_shard_split_names PLAN MODULE: one "package<TAB>key<TAB>name" line per test name of the split-package parts of PLAN (the
@@ -1855,12 +1882,12 @@ check_race() {
 # slices of every module's packages under `go test -race`. The race stage was 17
 # of the 34 minutes of the single go-quality step, dominated by a few packages
 # (goapiproof, providersync, gqlgenguard, workgraph/units), so the slices are
-# balanced by measured package time (ci/go_race_weights.d, ci/go_race_shard.awk)
+# balanced by measured package time (ci/go_race_weights.d, shardplan plan)
 # and NOT by count. The slices always partition `go list ./...`: a wrong weight
 # costs balance, never coverage. A slice that selects no package at all fails.
 # CHAOS-10300: the weights are ONE FILE PER PACKAGE (ci/go_race_weights.d/<race_weights_file_name of the package>.tsv, one `package<TAB>seconds` row),
-# so a pull request that adds a package adds a file and conflicts with no other pull request. The awks read one weights stream:
-# race_weights_rows prints every row of the directory, in any order (the awks look rows up by key).
+# so a pull request that adds a package adds a file and conflicts with no other pull request. shardplan reads one weights stream:
+# race_weights_rows prints every row of the directory, in any order (shardplan looks rows up by key).
 GO_RACE_WEIGHTS_DIR="${GO_RACE_WEIGHTS_DIR:-${ROOT}/ci/go_race_weights.d}"
 # race_weights_file_name PACKAGE: the one file name of a package. `_` becomes `_u` and `/` becomes `__`, so two package paths
 # never share a name (zzreview__collision is zzreview_u_ucollision.tsv, zzreview/collision is zzreview__collision.tsv); the
@@ -1893,10 +1920,10 @@ GO_RACE_SOLO="${GO_RACE_SOLO:-${ROOT}/ci/go_race_solo.tsv}"
 # ci/go_race_split_weights.tsv (package<TAB>TestName<TAB>seconds: the largest hosted race time of each top-level test), with the
 # cutter of the test legs; a listed test with no row goes to the last part (never dropped). A part runs alone after the leg's
 # other packages and before its solo packages, and a top-level test of 45 s or more with no row fails the leg (30 s up to 45 s warns
-# and prints the row to add; DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS, CHAOS-14277) (ci/go_race_unweighted_slow.awk).
+# and prints the row to add; DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS, CHAOS-14277) (shardplan unweighted-slow).
 GO_RACE_SPLITS="${GO_RACE_SPLITS:-${ROOT}/ci/go_race_splits.tsv}"
 GO_RACE_SPLIT_WEIGHTS="${GO_RACE_SPLIT_WEIGHTS:-${ROOT}/ci/go_race_split_weights.tsv}"
-# CHAOS-13958: the race plan weighs a leg's race parts and solo packages as serial time after its parallel batch (ci/go_race_shard.awk
+# CHAOS-13958: the race plan weighs a leg's race parts and solo packages as serial time after its parallel batch (shardplan plan
 # rserial=1). 0 = the old sum weighting; only the planner's red/green cell (internal/cigates/testshard) sets it.
 GO_RACE_SERIAL_WEIGHTING="${GO_RACE_SERIAL_WEIGHTING-1}"
 # CHAOS-13958: race_leg_weight_cap COUNT: the most row weight (packages plus parts) the race plan puts on one leg, from the constants
@@ -1909,10 +1936,10 @@ race_leg_weight_cap() {
   if [ -n "${GO_RACE_LEG_WEIGHT_CAP+set}" ]; then printf '%s\n' "${GO_RACE_LEG_WEIGHT_CAP}"; return; fi
   awk -v count="$1" 'BEGIN { printf "%.2f\n", (1350 - 40) / 0.50 - 250 * 5 / count }'
 }
-# CHAOS-13958: the batch overlap the race plan places by (ci/go_race_shard.awk rk): 3.5, the measured overlap of a many-package
+# CHAOS-13958: the batch overlap the race plan places by (shardplan plan -rk): 3.5, the measured overlap of a many-package
 # batch (3.2-3.8x in Go quality 44091722883, 44105231987, 44118503347). GO_RACE_BATCH_OVERLAP overrides it (a positive decimal).
 GO_RACE_BATCH_OVERLAP="${GO_RACE_BATCH_OVERLAP-3.5}"
-# CHAOS-13958: the heavy packages and the serial parts the race plan keeps apart (ci/go_race_shard.awk apart=), root module
+# CHAOS-13958: the heavy packages and the serial parts the race plan keeps apart (shardplan plan -apart), root module
 # only (its rows name root-module packages, as the leg weight cap counts the root module only). GO_RACE_APART names another
 # file (the planner's red/green cell passes one with no rows).
 GO_RACE_APART="${GO_RACE_APART-${ROOT}/ci/go_race_apart.tsv}"
@@ -1931,13 +1958,19 @@ if [ -n "${GO_RACE_LEG_WEIGHT_CAP+set}" ] && ! [[ "${GO_RACE_LEG_WEIGHT_CAP}" =~
 fi
 # check_providersync_race_shard SHARD COUNT (CHAOS-8166): internal/providersync is one test binary of ~1,460 sequential tests that took
 # 509 s under -race on an idle host (565 s in CI, 94% of the 600 s go test timeout), so its race run is split BY TEST NAME across the
-# race legs: every leg runs the SHARD-th of COUNT weight-balanced test slices, weights ci/go_providersync_race_weights.tsv, ci/go_providersync_race_shard.awk.
+# race legs: every leg runs the SHARD-th of COUNT weight-balanced test slices, weights ci/go_providersync_race_weights.tsv, shardplan providersync.
 # The test set comes from `go test -list` (never hand-listed). The slices must partition it exactly (each test in exactly one shard,
 # no shard empty); anything else fails before a test runs. The race signal stays: nothing here is `!race`.
 check_providersync_race_shard() {
   local shard="$1" count="$2" listing other all names selected_names s total=0 regex
   local weights="${GO_PROVIDERSYNC_RACE_WEIGHTS:-${ROOT}/ci/go_providersync_race_weights.tsv}"
-  local shard_awk="${GO_PROVIDERSYNC_RACE_SHARD_AWK:-${ROOT}/ci/go_providersync_race_shard.awk}"
+  local planner
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
+  # GO_PROVIDERSYNC_RACE_SHARD_CMD names another slicer (the planted-planner cells of internal/cigates/testshard): one program that
+  # takes the flags of `shardplan providersync` (-shard -count -weights) and the test names on stdin.
+  local -a slicer=("${planner}" providersync)
+  [ -z "${GO_PROVIDERSYNC_RACE_SHARD_CMD:-}" ] || slicer=("${GO_PROVIDERSYNC_RACE_SHARD_CMD}")
   [ -f "${weights}" ] || die "providersync race shards need ${weights}"
   # CHAOS-8275: list EVERY name of the RACE test binary (so a //go:build race file is seen too), not just ^Test of the plain build. A Fuzz*,
   # Example* or Benchmark* name would be selected by no `-run ^(Test...)$` shard and run in no race leg, so it fails here instead.
@@ -1953,8 +1986,8 @@ check_providersync_race_shard() {
     || die "providersync race shards: ${count} legs for fewer listed tests: a shard would select zero tests"
   names=""
   for ((s = 1; s <= count; s++)); do
-    selected_names="$(printf '%s\n' "${all}" | awk -v shard="${s}" -v count="${count}" -v weights="${weights}" -f "${shard_awk}")" \
-      || die "ci/go_providersync_race_shard.awk failed"
+    selected_names="$(printf '%s\n' "${all}" | "${slicer[@]}" -shard "${s}" -count "${count}" -weights "${weights}")" \
+      || die "shardplan providersync failed"
     [ -n "${selected_names}" ] || die "providersync race shard ${s}/${count} selected zero tests"
     total=$((total + $(printf '%s\n' "${selected_names}" | wc -l)))
     names+="${selected_names}"$'\n'
@@ -1977,8 +2010,8 @@ check_providersync_race_shard() {
       | tee "${json}" \
       | jq -rj 'select(.Action == "output") | .Output'
   ) || run_rc=$?
-  awk -v weights="${weights}" -v thresh="${DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS:-30}" -v failthresh="${DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS:-45}" -v summary="${GITHUB_STEP_SUMMARY:-}" -v label="${weights#"${ROOT}/"}" \
-    -f "${GO_RACE_UNWEIGHTED_SLOW_AWK:-${ROOT}/ci/go_race_unweighted_slow.awk}" "${json}" || guard_rc=$?
+  "${planner}" unweighted-slow -weights "${weights}" -thresh "${DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS:-30}" -failthresh "${DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS:-45}" -summary "${GITHUB_STEP_SUMMARY:-}" -label "${weights#"${ROOT}/"}" \
+    "${json}" || guard_rc=$?
   [ "${run_rc}" -ge "${guard_rc}" ] || run_rc="${guard_rc}"
   return "${run_rc}"
 }
@@ -2010,25 +2043,29 @@ race_excluded_filter() {
 # race_split_part_names MODULE PKG KEY PART PARTS (CHAOS-13833): the top-level test names of part PART of PARTS of the race split
 # package PKG (weights key KEY): the -race listing, cut by ci/go_race_split_weights.tsv; a name with no row goes to part PARTS.
 race_split_part_names() {
-  local module_dir="$1" pkg="$2" key="$3" part="$4" parts="$5" names
+  local module_dir="$1" pkg="$2" key="$3" part="$4" parts="$5" names planner
   names="$(test_split_listed_names "${module_dir}" "${pkg}" "${parts}" -race)" || exit 2
-  printf '%s\n' "${names}" | LC_ALL=C awk -v cutkey="${key}" -v cutparts="${parts}" -v cutpart="${part}" -v restpart="${parts}" \
-    -v tests="${GO_RACE_SPLIT_WEIGHTS}" -f "${ROOT}/ci/go_race_shard.awk" \
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
+  printf '%s\n' "${names}" | "${planner}" cut -cutkey "${key}" -cutparts "${parts}" -cutpart "${part}" -restpart "${parts}" \
+    -tests "${GO_RACE_SPLIT_WEIGHTS}" \
     || die "race split package ${key}: its parts cannot be cut by ${GO_RACE_SPLIT_WEIGHTS#"${ROOT}/"}"
 }
 
 # race_shard_packages SHARD COUNT MODULE_DIR MODPATH [solo]: the import paths of the race slice (or, with solo, of its solo
 # packages) of one module, after the go-quality selection. internal/providersync is never listed: it runs as test-name slices.
 race_shard_packages() {
-  local shard="$1" count="$2" module_dir="$3" modpath="$4" part="${5:-}"
-  # A missing or unreadable apart file would read as no rows (awk getline): the plan refuses it instead.
+  local shard="$1" count="$2" module_dir="$3" modpath="$4" part="${5:-}" planner
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
+  # A missing or unreadable apart file would read as no rows (shardplan reads a table as awk's getline did): the plan refuses it instead.
   { [ -f "${GO_RACE_APART}" ] && [ -r "${GO_RACE_APART}" ]; } || die "race plan: GO_RACE_APART must name a readable file, got ${GO_RACE_APART}"
   (cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -mod=readonly ./...) \
     | { if [ "${module_dir}" = "." ]; then grep -vx "${modpath}/internal/providersync"; else cat; fi; } \
     | quality_filter "${module_dir}" "${modpath}" \
     | race_excluded_filter "${module_dir}" "${modpath}" \
-    | awk -v mod="${modpath}" -v shard="${shard}" -v count="${count}" -v weights=<(race_weights_rows) -v solo="${GO_RACE_SOLO}" -v part="${part}" \
-        -v splits="${GO_RACE_SPLITS}" -v tests="${GO_RACE_SPLIT_WEIGHTS}" -v rserial="${GO_RACE_SERIAL_WEIGHTING}" -v rk="${GO_RACE_BATCH_OVERLAP}" -v apart="$(if [ "${module_dir}" = "." ]; then printf '%s' "${GO_RACE_APART}"; fi)" -v rcap="$(if [ "${module_dir}" = "." ]; then race_leg_weight_cap "${count}"; else printf '0\n'; fi)" -f "${ROOT}/ci/go_race_shard.awk"
+    | "${planner}" plan -mod "${modpath}" -shard "${shard}" -count "${count}" -weights <(race_weights_rows) -solo "${GO_RACE_SOLO}" -part "${part}" \
+        -splits "${GO_RACE_SPLITS}" -tests "${GO_RACE_SPLIT_WEIGHTS}" -rserial "${GO_RACE_SERIAL_WEIGHTING}" -rk "${GO_RACE_BATCH_OVERLAP}" -apart "$(if [ "${module_dir}" = "." ]; then printf '%s' "${GO_RACE_APART}"; fi)" -rcap "$(if [ "${module_dir}" = "." ]; then race_leg_weight_cap "${count}"; else printf '0\n'; fi)"
 }
 
 # check_race_shard_plan SHARD COUNT: one "module<TAB>package<TAB>key" line per package the SHARD-th race leg runs, and one
@@ -2039,11 +2076,11 @@ check_race_shard_plan() {
   load_quality_selection
   for module_dir in "${MODULE_DIRS[@]}"; do
     modpath="$(cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -m)" || die "go list -m failed in ${module_dir}"
-    # The plan is captured first, so a refused table row (ci/go_race_shard.awk) fails the verb instead of planning nothing.
+    # The plan is captured first, so a refused table row (shardplan plan) fails the verb instead of planning nothing.
     plan_pkgs="$(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}")" \
-      || die "race plan failed for ${module_dir} (race shard ${shard}/${count}): see the go_race_shard.awk or go list error above"
+      || die "race plan failed for ${module_dir} (race shard ${shard}/${count}): see the shardplan plan or go list error above"
     plan_solo="$(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}" solo)" \
-      || die "race solo plan failed for ${module_dir} (race shard ${shard}/${count}): see the go_race_shard.awk or go list error above"
+      || die "race solo plan failed for ${module_dir} (race shard ${shard}/${count}): see the shardplan plan or go list error above"
     {
       if [ "${module_dir}" = "." ] && quality_selected . internal/providersync; then printf '%s\n' "${modpath}/internal/providersync"; fi
       printf '%s\n' "${plan_pkgs}" "${plan_solo}"
@@ -2061,9 +2098,11 @@ check_race_shard_plan() {
 }
 
 check_race_shard() {
-  local shard="${1:-}" count="${2:-}" module_dir modpath pkg selected=0 missing racelog legjson ps_json="" spart sparts key names chunks partjson plan_pkgs plan_solo
+  local shard="${1:-}" count="${2:-}" module_dir modpath pkg selected=0 missing racelog legjson ps_json="" spart sparts key names chunks partjson plan_pkgs plan_solo planner
   check_race_shard_args "${shard}" "${count}"
   load_quality_selection
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
   local -a pkgs solo_pkgs pkgs_sec pkgs_all split_items
   racelog="$(mktemp "${TMPDIR:-/tmp}/dev-health-race-shard.XXXXXX")"
   legjson="$(leg_json_file race "${shard}" "${count}")" || exit 2
@@ -2077,19 +2116,19 @@ check_race_shard() {
     modpath="$(cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -m)"
     if [ "${module_dir}" = "." ]; then
       # CHAOS-8135: static and deterministic, before any test runs: every package of the root module has a weights row.
-      # A package with no row weighs the shard awk's default and hides its cost from the shard plan.
+      # A package with no row weighs the shard planner's default and hides its cost from the shard plan.
       missing="$(cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -mod=readonly ./... \
-        | awk -v mod="${modpath}" -v weights=<(race_weights_rows) -f "${ROOT}/ci/go_race_missing_rows.awk")" \
-        || die "ci/go_race_missing_rows.awk failed"
+        | "${planner}" missing-rows -mod "${modpath}" -weights <(race_weights_rows))" \
+        || die "shardplan missing-rows failed"
       [ -z "${missing}" ] \
         || die "race package(s) with NO row in ci/go_race_weights.d (add each one: its measured go test -race seconds, 1 if it has no test): $(printf '%s' "${missing}" | tr '\n' ' ')"
     fi
     # The plan is captured first (not read from a process substitution, which drops its exit status): a refused table row
-    # (ci/go_race_shard.awk) fails the leg before any go test runs instead of planning nothing and passing.
+    # (shardplan plan) fails the leg before any go test runs instead of planning nothing and passing.
     plan_pkgs="$(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}")" \
-      || die "race plan failed for ${module_dir} (race shard ${shard}/${count}): see the go_race_shard.awk or go list error above"
+      || die "race plan failed for ${module_dir} (race shard ${shard}/${count}): see the shardplan plan or go list error above"
     plan_solo="$(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}" solo)" \
-      || die "race solo plan failed for ${module_dir} (race shard ${shard}/${count}): see the go_race_shard.awk or go list error above"
+      || die "race solo plan failed for ${module_dir} (race shard ${shard}/${count}): see the shardplan plan or go list error above"
     pkgs=()
     split_items=()
     while IFS=$'\t' read -r pkg spart sparts; do
@@ -2150,9 +2189,9 @@ check_race_shard() {
         cd "${ROOT}/${module_dir}"
         go_test_run_chunks "${pkg}" "${chunks}" go_test_leg "${racelog}" "${partjson}" -race -timeout "${DEV_HEALTH_GO_RACE_TEST_TIMEOUT:-10m}"
       ) || { cat -- "${partjson}" >>"${legjson}"; rm -f -- "${racelog}" "${partjson}"; return 1; }
-      awk -v weights=<(awk -F'\t' -v k="${key}" '!/^#/ && $1 == k { print $2 "\t" $3 }' "${GO_RACE_SPLIT_WEIGHTS}") \
-        -v thresh="${DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS:-30}" -v failthresh="${DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS:-45}" -v summary="${GITHUB_STEP_SUMMARY:-}" -v rowprefix="${key}"$'\t' -v rowunit=s -v label="${GO_RACE_SPLIT_WEIGHTS#"${ROOT}/"} (${key})" \
-        -f "${GO_RACE_UNWEIGHTED_SLOW_AWK:-${ROOT}/ci/go_race_unweighted_slow.awk}" "${partjson}" \
+      "${planner}" unweighted-slow -weights <(awk -F'\t' -v k="${key}" '!/^#/ && $1 == k { print $2 "\t" $3 }' "${GO_RACE_SPLIT_WEIGHTS}") \
+        -thresh "${DEV_HEALTH_GO_RACE_UNWEIGHTED_SLOW_SECONDS:-30}" -failthresh "${DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS:-45}" -summary "${GITHUB_STEP_SUMMARY:-}" -rowprefix "${key}"$'\t' -rowunit s -label "${GO_RACE_SPLIT_WEIGHTS#"${ROOT}/"} (${key})" \
+        "${partjson}" \
         || { cat -- "${partjson}" >>"${legjson}"; rm -f -- "${racelog}" "${partjson}"; return 1; }
       cat -- "${partjson}" >>"${legjson}" || die "cannot append the race part's go test -json to ${legjson}"
       rm -f -- "${partjson}"
@@ -2199,9 +2238,9 @@ check_race_weights_text() {
 #   2. no package has two rows (two pull requests that weigh the same package in two files): both weights are printed;
 #   3. each file is named after its package (/ as __), so a package has one possible path and a duplicate cannot hide;
 #   4. every package of the root module has a file, and no file names a package that is gone.
-# Order is not checked: the directory has none, and the shard awks look rows up by key.
+# Order is not checked: the directory has none, and shardplan looks rows up by key.
 check_race_weights_rows() {
-  local modpath listed missing stale dup key rows files f
+  local modpath listed missing stale dup key rows files f planner
   shopt -s dotglob
   [ -d "${GO_RACE_WEIGHTS_DIR}" ] || die "race weights directory missing: ${GO_RACE_WEIGHTS_DIR}"
   # Rule 0: every file is ASCII without a NUL byte, so grep and every awk, in every locale, read the same rows (white space, digits
@@ -2247,8 +2286,10 @@ check_race_weights_rows() {
   case "${files}" in 3*) die "${files#3}" ;; esac
   modpath="$(cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -m)" || die "go list -m failed"
   listed="$(cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -mod=readonly ./...)" || die "go list ./... failed"
-  missing="$(printf '%s\n' "${listed}" | awk -v mod="${modpath}" -v weights=<(race_weights_rows) -f "${ROOT}/ci/go_race_missing_rows.awk")" \
-    || die "ci/go_race_missing_rows.awk failed"
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
+  missing="$(printf '%s\n' "${listed}" | "${planner}" missing-rows -mod "${modpath}" -weights <(race_weights_rows))" \
+    || die "shardplan missing-rows failed"
   [ -z "${missing}" ] \
     || die "race package(s) with NO row in ci/go_race_weights.d (add ci/go_race_weights.d/<race_weights_file_name of the package>.tsv for each: package<TAB>its measured go test -race seconds, 1 if it has no test): $(printf '%s' "${missing}" | tr '\n' ' ')"
   stale="$(printf '%s\n' "${rows}" | cut -f1 | LC_ALL=C sort -u \
@@ -2451,7 +2492,7 @@ check_ci_leg_warm_all() {
 # to 2207s in the last green run against a 2400s job cap with ~200s of setup, the
 # worst leg finished at 39:59, and three new rows pushed two other legs over. The
 # legs are now cost-balanced (internal/cigates/venueplan, the longest-processing-time
-# assignment ci/go_race_shard.awk uses) by the measured seconds in
+# assignment shardplan plan uses) by the measured seconds in
 # ci/venue_oracle_weights.d/ (edit a row by hand from a run log). A wrong or
 # missing weight costs balance, never coverage: the legs always partition the run
 # rows. the Go tooling checks fail a PR whose registry rows
@@ -5404,7 +5445,7 @@ check_auth_race_integration() {
 
 # CHAOS-13520: auth test, auth race and auth race-integration run as COUNT legs (a matrix of the job; its job id, and so auth-gate,
 # stays). auth_leg_plan KIND LEG COUNT prints the leg's whole packages ("<import path>") and the parts of split packages
-# ("<import path><TAB><part><TAB><parts>"), by ci/go_race_shard.awk over the KIND's package list:
+# ("<import path><TAB><part><TAB><parts>"), by shardplan plan over the KIND's package list:
 #   test              AUTH_PACKAGES, ci/go_test_weights.tsv, no split
 #   race              AUTH_PACKAGES, ci/go_race_weights.d, splits ci/auth_race_splits.tsv, tests ci/auth_race_split_weights.tsv
 #   race-integration  AUTH_RACE_PACKAGES, ci/auth_race_integration_weights.tsv, splits ci/auth_race_integration_splits.tsv,
@@ -5435,8 +5476,10 @@ auth_leg_args() {
 }
 
 auth_leg_plan() {
-  local kind="$1" leg="$2" count="$3" modpath pkgs weights splits="" tests out tmp=""
+  local kind="$1" leg="$2" count="$3" modpath pkgs weights splits="" tests out tmp="" planner
   auth_leg_args "${leg}" "${count}"
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
   tests="$(auth_leg_split_weights "${kind}")"
   modpath="$(test_leg_listed "go-list-m|." auth_go list -m)" || die "go list -m failed"
   case "${kind}" in
@@ -5460,8 +5503,8 @@ auth_leg_plan() {
   esac
   { [ -f "${weights}" ] && { [ -z "${splits}" ] || [ -f "${splits}" ]; } && { [ -z "${tests}" ] || [ -f "${tests}" ]; }; } \
     || { [ -z "${tmp}" ] || rm -f -- "${tmp}"; die "auth ${kind} legs need ${weights}${splits:+ and ${splits}}${tests:+ and ${tests}}"; }
-  out="$(printf '%s\n' "${pkgs}" | awk -v mod="${modpath}" -v shard="${leg}" -v count="${count}" -v weights="${weights}" \
-    -v splits="${splits}" -v tests="${tests}" -v defw=1 -f "${ROOT}/ci/go_race_shard.awk")" || { [ -z "${tmp}" ] || rm -f -- "${tmp}"; die "auth ${kind} leg ${leg}/${count}: the split (ci/go_race_shard.awk) failed"; }
+  out="$(printf '%s\n' "${pkgs}" | "${planner}" plan -mod "${modpath}" -shard "${leg}" -count "${count}" -weights "${weights}" \
+    -splits "${splits}" -tests "${tests}" -defw 1)" || { [ -z "${tmp}" ] || rm -f -- "${tmp}"; die "auth ${kind} leg ${leg}/${count}: the split (shardplan plan) failed"; }
   [ -z "${tmp}" ] || rm -f -- "${tmp}"
   [ -n "${out}" ] || die "auth ${kind} leg ${leg}/${count} plans no package: more legs than packages and parts"
   printf '%s\n' "${out}"

@@ -15,7 +15,8 @@ import (
 // CHAOS-8166: internal/providersync runs in every race leg, one weight-balanced test-name shard each. Go port of section 7 of
 // tests/tooling/test_go_quality_legs.py. Each guard has a `...Planted...` companion that feeds it a planted defect.
 
-const providersyncAwkName = "go_providersync_race_shard.awk"
+// providersyncSliceFailed is the die message of ci/check_go.sh when the slicer of a providersync shard fails.
+const providersyncSliceFailed = "shardplan providersync failed"
 
 func providersyncPaths(t *testing.T) (weights, awk string) {
 	t.Helper()
@@ -237,6 +238,18 @@ func providersyncCalls(calls []string) []string {
 	return r
 }
 
+// providersyncSlicer writes a planted slicer for GO_PROVIDERSYNC_RACE_SHARD_CMD: a program that takes the flags of
+// `shardplan providersync` (-shard K -count N -weights W) and runs the planted awk with them as its variables.
+func providersyncSlicer(t *testing.T, awk string) string {
+	t.Helper()
+	script := "#!/usr/bin/env bash\nargs=()\nwhile [ \"$#\" -gt 1 ]; do args+=(-v \"${1#-}=$2\"); shift 2; done\nexec awk \"${args[@]}\" -f '" + awk + "'\n"
+	p := filepath.Join(t.TempDir(), "slicer")
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 func providersyncRunLeg(t *testing.T, env ...string) legRun {
 	t.Helper()
 	return runCheckGo(t, env, false, "ci-leg", "race", "1", "3")
@@ -249,8 +262,8 @@ func TestProvidersyncRaceLegWhoseShardsDoNotPartitionFailsBeforeAnyTestRuns(t *t
 	if r.Err == nil {
 		t.Fatalf("leg passed: %s", r.Stdout)
 	}
-	if !strings.Contains(r.Stderr, providersyncAwkName+" failed") {
-		t.Errorf("missing awk failure message: %s", r.Stderr)
+	if !strings.Contains(r.Stderr, providersyncSliceFailed) {
+		t.Errorf("missing slicer failure message: %s", r.Stderr)
 	}
 	if len(providersyncCalls(r.Calls)) != 0 {
 		t.Errorf("a providersync test ran: %v", r.Calls)
@@ -263,7 +276,7 @@ func TestProvidersyncPlantedRaceLegWithRealWeightsPassesTheShardCheck(t *testing
 	if r.Err != nil {
 		t.Fatalf("clean leg failed: %v\n%s%s", r.Err, r.Stderr, r.Stdout)
 	}
-	if strings.Contains(r.Stderr, providersyncAwkName+" failed") || len(providersyncCalls(r.Calls)) != 1 {
+	if strings.Contains(r.Stderr, providersyncSliceFailed) || len(providersyncCalls(r.Calls)) != 1 {
 		t.Errorf("clean leg shows the planted failure or no slice run: %s %v", r.Stderr, r.Calls)
 	}
 }
@@ -342,7 +355,7 @@ func TestProvidersyncPlantedLegSliceDiffersFromTheExpectedSliceUnderAnotherAwk(t
 	weights, awk := providersyncPaths(t)
 	names := providersyncNames(t)
 	rr := providersyncWrite(t, "rr.awk", "$0 ~ /^Test/ { n++; if ((n - 1) % count + 1 == shard) print }\n")
-	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_AWK="+rr)
+	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_CMD="+providersyncSlicer(t, rr))
 	if r.Err != nil {
 		t.Fatalf("round-robin partition leg failed: %v\n%s", r.Err, r.Stderr)
 	}
@@ -374,7 +387,7 @@ func TestProvidersyncShardAwkThatLosesATestFailsTheLegAtThePartitionCheck(t *tes
 	t.Parallel()
 	// Every shard stays non-empty, so only the exact-partition comparison can catch the lost test.
 	broken := providersyncMutatedAwk(t, "$0 ~ /^Test/ {", "$0 ~ /^Test/ && NR > 1 {")
-	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_AWK="+broken)
+	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_CMD="+providersyncSlicer(t, broken))
 	if r.Err == nil {
 		t.Fatalf("leg passed: %s", r.Stdout)
 	}
@@ -390,7 +403,7 @@ func TestProvidersyncPlantedLostTestAwkIsTheOnlyDifferenceFromTheRealAwk(t *test
 	t.Parallel()
 	// Same mutation text with no change: the leg passes, so the failure above comes from the lost test alone.
 	same := providersyncMutatedAwk(t, "$0 ~ /^Test/ {", "$0 ~ /^Test/ {")
-	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_AWK="+same)
+	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_CMD="+providersyncSlicer(t, same))
 	if r.Err != nil || strings.Contains(r.Stderr, "not an exact partition") {
 		t.Fatalf("unmutated copy failed: %v\n%s", r.Err, r.Stderr)
 	}
@@ -481,7 +494,7 @@ func TestProvidersyncShardAwkThatSwapsATestFailsAtTheSetCompare(t *testing.T) {
 	t.Parallel()
 	// Shard 2 runs the first test instead of its own first one: every shard non-empty, count unchanged, so only the
 	// sorted-set comparison can catch "one test twice, one test lost".
-	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_AWK="+providersyncSwapAwk(t))
+	r := providersyncRunLeg(t, "GO_PROVIDERSYNC_RACE_SHARD_CMD="+providersyncSlicer(t, providersyncSwapAwk(t)))
 	if r.Err == nil {
 		t.Fatalf("leg passed: %s", r.Stdout)
 	}

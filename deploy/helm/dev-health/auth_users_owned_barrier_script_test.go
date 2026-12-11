@@ -376,6 +376,22 @@ func TestBarrierRefusesBadUsage(t *testing.T) {
 	}
 }
 
+// The staged roll is retired: only up-go-api runs (runbook step 3 after the phase-4 roll).
+func TestBarrierRefusesTheRetiredModes(t *testing.T) {
+	for _, mode := range []string{"up-owned", "down-auth"} {
+		r := runBarrier(t, bwGoodBarrierWorld(), nil, mode)
+		if r.rc == 0 || bwPassed(r) {
+			t.Errorf("%s: retired mode passed: rc=%d stdout=%q", mode, r.rc, r.stdout)
+		}
+		if !strings.Contains(r.stderr, "usage: auth-users-owned-barrier.sh up-go-api [--plan]") {
+			t.Errorf("%s: stderr lacks the up-go-api-only usage: %q", mode, r.stderr)
+		}
+		if r.argv != "" {
+			t.Errorf("%s: kubectl ran: %q", mode, r.argv)
+		}
+	}
+}
+
 func TestBarrierFailsOnEachBrokenState(t *testing.T) {
 	cases := []struct {
 		name   string

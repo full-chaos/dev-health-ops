@@ -3,11 +3,14 @@ package server
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"sort"
+	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 // C1 (CHAOS-10864 PR-1): a REST handler must read its organization from claims.Scope, the scope the enforced PDP
@@ -23,9 +26,9 @@ var restScopeCensusFiles = []string{
 	"people_drilldown_issues_route.go", "explain_route.go", "flame_route.go", "flame_aggregated_route.go",
 }
 
-// restScopeNotCutOver is every non-sink use of claims.OrgID: "file: target" -> count. CHAOS-13089 cut every handler
-// over, so it is empty; a new non-sink use fails the census.
-var restScopeNotCutOver = map[string]int{}
+// restScopeNotCutOver is every non-sink use of claims.OrgID, keyed by astcensus.Key. Every handler is cut over, so it is
+// empty; a new non-sink use fails the census.
+var restScopeNotCutOver = map[string]astcensus.Row{}
 
 // restScopeSink reports a callee that only answers, logs or admits: it serves no data of the organization.
 func restScopeSink(callee string) bool {
@@ -37,48 +40,81 @@ func restScopeSink(callee string) bool {
 	return false
 }
 
-func TestRESTHandlersReadTheOrganizationFromTheScope(t *testing.T) {
-	got := map[string]int{}
-	fset := token.NewFileSet()
+const restScopeDir = "internal/queryapi/server"
+
+func restScopeRule(read map[string]bool) astcensus.Rule {
+	listed := map[string]bool{}
 	for _, name := range restScopeCensusFiles {
-		file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		var stack []ast.Node
-		ast.Inspect(file, func(n ast.Node) bool {
-			if n == nil {
-				stack = stack[:len(stack)-1]
-				return true
-			}
-			stack = append(stack, n)
-			sel, ok := n.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "OrgID" {
-				return true
-			}
-			if x, ok := sel.X.(*ast.Ident); !ok || x.Name != "claims" {
-				return true
-			}
-			if target := restScopeTarget(stack); target != "" {
-				got[name+": "+target]++
-			}
+		listed[name] = true
+	}
+	skip := func(rel string) bool {
+		name := path.Base(rel)
+		if !listed[name] {
 			return true
-		})
+		}
+		read[name] = true
+		return false
 	}
-	var problems []string
-	for key, n := range got {
-		if want := restScopeNotCutOver[key]; n != want {
-			problems = append(problems, fmt.Sprintf("%s: %d use(s), listed %d", key, n, want))
+	return astcensus.Rule{
+		Dirs:     []string{restScopeDir},
+		SkipDir:  func(rel string) bool { return rel != restScopeDir },
+		Skip:     skip,
+		MinFiles: len(restScopeCensusFiles),
+		Match:    matchRESTScopeOrgID,
+	}
+}
+
+func matchRESTScopeOrgID(_ *ast.File, stack []ast.Node) []string {
+	sel, ok := stack[len(stack)-1].(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "OrgID" {
+		return nil
+	}
+	if x, ok := sel.X.(*ast.Ident); !ok || x.Name != "claims" {
+		return nil
+	}
+	if target := restScopeTarget(stack); target != "" {
+		return []string{"claims.OrgID feeds " + target}
+	}
+	return nil
+}
+
+func TestRESTHandlersReadTheOrganizationFromTheScope(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := map[string]bool{}
+	astcensus.Check(t, root, restScopeRule(read), restScopeNotCutOver)
+	for _, name := range restScopeCensusFiles {
+		if !read[name] {
+			t.Fatalf("the census did not read %s (read %v)", name, read)
 		}
 	}
-	for key, want := range restScopeNotCutOver {
-		if _, seen := got[key]; !seen {
-			problems = append(problems, fmt.Sprintf("%s: listed %d, no use (stale entry)", key, want))
+}
+
+func TestRESTScopeCensusNamesAPlantedNonSinkUse(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, filepath.FromSlash(restScopeDir))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listed := "package server\n\nfunc PlantedRead(h *handler, claims auth.Claims) {\n\t_, _ = h.store.Read(ctx, claims.OrgID)\n}\n\n" +
+		"func PlantedSink(w http.ResponseWriter, claims auth.Claims) {\n\twriteJSON(w, claims.OrgID)\n}\n"
+	unlisted := "package server\n\nfunc OtherRead(h *handler, claims auth.Claims) {\n\t_, _ = h.store.Read(ctx, claims.OrgID)\n}\n"
+	for name, src := range map[string]string{"quadrant_route.go": listed, "other_route.go": unlisted} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
-	sort.Strings(problems)
-	if len(problems) != 0 {
-		t.Fatalf("claims.OrgID reaches a read outside the not-cut-over list:\n%s", strings.Join(problems, "\n"))
+	rule := restScopeRule(map[string]bool{})
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, map[string]astcensus.Row{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := astcensus.Key(restScopeDir+"/quadrant_route.go", "PlantedRead", "claims.OrgID feeds h.store.Read")
+	if len(problems) != 1 || !strings.Contains(problems[0], key) {
+		t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
 	}
 }
 

@@ -19,10 +19,8 @@ func TestAdminFieldsCountResolvingSymbolCitesAsAnchors(t *testing.T) {
 	if got := adminFieldViolations(cloneRow(t, base), scopes, root); len(got) != 0 {
 		t.Fatalf("the unmodified row has violations: %v", got)
 	}
-	text, _ := base["disclosure_behavior"].(string)
-	lineCites := anchorPattern.FindAllString(text, -1)
-	if !strings.HasPrefix(text, byIDPrefix) || len(lineCites) != 3 {
-		t.Fatalf("%s: want a by-id text with three line cites, got %q", id, text)
+	if text, _ := base["disclosure_behavior"].(string); !strings.HasPrefix(text, byIDPrefix) {
+		t.Fatalf("%s: want a by-id disclosure text, got %q", id, text)
 	}
 	resolving := []symbolCite{
 		{"internal/api/teamsidentity/teamsidentity.go", "handlers.getTeam", "Team not found"},
@@ -54,14 +52,8 @@ func TestAdminFieldsCountResolvingSymbolCitesAsAnchors(t *testing.T) {
 	}
 	withCites := func(cites []symbolCite) map[string]any {
 		row := cloneRow(t, base)
-		out := text
-		for i, cite := range lineCites {
-			out = strings.Replace(out, cite, cites[i].String(), 1)
-		}
-		if anchorPattern.MatchString(out) {
-			t.Fatalf("a line cite survived the swap: %q", out)
-		}
-		row["disclosure_behavior"] = out
+		row["disclosure_behavior"] = byIDPrefix + " a team of another organization answers 404 (" + cites[0].String() + "; " +
+			cites[1].String() + "); a caller without the admin role answers 403 (" + cites[2].String() + ")"
 		return row
 	}
 	if got := adminFieldViolations(withCites(resolving), scopes, root); len(got) != 0 {

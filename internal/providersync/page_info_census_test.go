@@ -84,7 +84,13 @@ var snapshotPageInfoFields = []struct{ file, typeName string }{
 
 // pageEndProblems compares the plain-bool page ends in found with rows; the PageInfo kinds are not rows and are left out.
 func pageEndProblems(found map[string]int, rows map[string]astcensus.Row) []string {
-	return nil
+	plain := map[string]int{}
+	for key, n := range found {
+		if !strings.Contains(key, "|PageInfo of ") {
+			plain[key] = n
+		}
+	}
+	return astcensus.Problems(plain, rows)
 }
 
 func TestPageInfoDecodeCensus(t *testing.T) {
@@ -99,13 +105,7 @@ func TestPageInfoDecodeCensus(t *testing.T) {
 	if files < pageInfoRule.MinFiles {
 		t.Fatalf("the scan read %d files, want at least %d: it measured nothing", files, pageInfoRule.MinFiles)
 	}
-	plain := map[string]int{}
-	for key, n := range found {
-		if !strings.Contains(key, "|PageInfo of ") {
-			plain[key] = n
-		}
-	}
-	for _, problem := range astcensus.Problems(plain, plainBoolPageEnds) {
+	for _, problem := range pageEndProblems(found, plainBoolPageEnds) {
 		t.Error(problem)
 	}
 	for _, field := range snapshotPageInfoFields {

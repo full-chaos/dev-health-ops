@@ -168,10 +168,11 @@ publish_cleared() { # stage directory, cleared list, destination directory
 # resolve_dir prints the physical path of a directory that may not exist yet: the deepest existing ancestor is resolved
 # (symlinks included, physically: cd -P) and the missing names are appended; repeated separators count as one. A missing
 # name of "." or ".." cannot be resolved: status 1. Neither can a dangling link or a link loop in the missing tail, nor a
-# path that holds a newline.
+# path that holds a newline (the given path or the resolved one).
 resolve_dir() { # path
   local p="$1" tail="" base
   [[ -n "$p" ]] || return 1
+  [[ "$p" != *$'\n'* ]] || return 1
   while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
   while [[ "$p" == */ && "$p" != "/" ]]; do p="${p%/}"; done
   while [[ "$p" != "/" && ! -e "$p" ]]; do

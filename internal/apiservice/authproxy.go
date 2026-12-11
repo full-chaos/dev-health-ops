@@ -731,16 +731,22 @@ func oauthAuthorizeKey(r *http.Request) string {
 // oauthRoutes are go-api's routes for oauthProxyRoutes while AUTH_PROXY_OAUTH is on; off, none. The GET is public:
 // go-api's limiter runs, then the forward with the query unchanged. The POST is owner-authenticated
 // (ownerAuthenticatedRoutes): go-api refuses a body over maxOAuthProxyBody, a body that is not a form and an
-// impersonating admin bearer, and forwards the rest unread.
+// impersonating admin bearer, and forwards the rest unread. On without go-api's rate limit store (a nil limiter admits
+// every request) or the guard's refusal (the decision is scope-exempt), it builds no route and logs one ERROR line; it
+// does not stop the start-up (D6465).
 func (p *authProxy) oauthRoutes(limits httpapi.CounterStore) []httpapi.Route {
 	if !p.cfg.Enabled(AuthOAuth) {
 		return nil
 	}
-	limited := httpapi.LimitWithDependency(httpapi.NewKeyedLimiter(limits, oauthAuthorizeLimit), oauthAuthorizeKey, WriteError)
-	decide := p.forwarder(AuthOAuth)
-	if p.refuseImpersonating != nil {
-		decide = p.refuseImpersonating(decide)
+	limiter := httpapi.NewKeyedLimiter(limits, oauthAuthorizeLimit)
+	if limiter == nil || p.refuseImpersonating == nil {
+		p.logger.Error("AUTH_PROXY_OAUTH is on without go-api's rate limit store or guard: the OAuth authorize routes are not mounted",
+			slog.String("flag", AuthProxyFlagEnv(AuthOAuth)), slog.Bool("rate_limit_store", limiter != nil),
+			slog.Bool("guard", p.refuseImpersonating != nil))
+		return nil
 	}
+	limited := httpapi.LimitWithDependency(limiter, oauthAuthorizeKey, WriteError)
+	decide := p.refuseImpersonating(p.forwarder(AuthOAuth))
 	return []httpapi.Route{
 		{Method: http.MethodGet, Pattern: "/oauth/authorize", Handler: p.sessionRoute(AuthOAuth, limited(p.forwarder(AuthOAuth))), EmptyBody: true},
 		{Method: http.MethodPost, Pattern: "/oauth/authorize", Handler: p.sessionRoute(AuthOAuth, requireForm(decide)), MaxBodyBytes: maxOAuthProxyBody},

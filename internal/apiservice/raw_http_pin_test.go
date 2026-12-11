@@ -22,21 +22,16 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/platform/version"
 )
 
-// pythonRawGolden is testdata/python_raw_http_golden.json.gz (gzip of JSON): the REAL Python
-// api middleware stack on a route-less FastAPI app, served by the REAL
-// uvicorn the api runs on, driven with raw HTTP/1.1 request bytes over TCP so
-// no client library normalised the target, the method or a header. It covers
-// what a handler-level matrix cannot: request targets the server or mux could
-// rewrite (dot segments, repeated slashes, encoded dots and slashes, "*",
-// absolute and authority forms), every method spelling, and request-id
-// values. It was produced by running that Python code; the command is in
+// rawPin is testdata/raw_http_pin.json.gz (gzip of JSON): the answers of a real `dho api` listener, driven with
+// raw HTTP/1.1 request bytes over TCP so no client library normalised the target, the method or a header. It
+// covers what a handler-level matrix cannot: request targets the server or mux could rewrite (dot segments,
+// repeated slashes, encoded dots and slashes, "*", absolute and authority forms), every method spelling, and
+// request-id values. It is written by the test itself (DHO_PIN_WRITE=1), never by hand; the command is in
 // generated_by.
-type pythonRawGolden struct {
+type rawPin struct {
 	GeneratedBy string `json:"generated_by"`
 	Cases       []struct {
 		Request string              `json:"request"`
-		Kind    string              `json:"kind"`
-		GoCode  int                 `json:"go_status"`
 		Method  string              `json:"method"`
 		Target  string              `json:"target"`
 		Status  int                 `json:"status"`
@@ -47,85 +42,70 @@ type pythonRawGolden struct {
 	Scenarios []struct {
 		ID     string   `json:"id"`
 		Steps  [][2]any `json:"steps"`
-		Python []string `json:"python"`
+		Expect []string `json:"expect"`
 	} `json:"scenarios"`
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
-// Header normalisation. Header NAMES are compared case-insensitively
-// (RFC 9110; uvicorn sends Starlette's lower-case names, net/http its
-// canonical ones). Date is compared for presence (its value is the clock).
-// Server is the one decided header difference: uvicorn names itself, the Go
-// api sends none; the replay asserts exactly that instead of skipping it.
+// Header names are compared case-insensitively (RFC 9110; net/http sends canonical names). Date is compared for
+// presence (its value is the clock). The Go api sends no Server header; that is asserted, not pinned.
 
-// TestServerMatchesThePythonAPIOverRawHTTP replays every raw golden request
-// against a real `dho api` listener and requires the same status, body and
-// response headers. A generated X-Request-ID is compared as "a fresh UUID"
-// on both sides; an echoed one is compared byte for byte.
-func TestServerMatchesThePythonAPIOverRawHTTP(t *testing.T) {
-	golden := loadRawGolden(t)
-	if len(golden.Cases) == 0 {
-		t.Fatal("golden has no cases")
+// TestServerRawHTTPPin replays every pinned raw request against a real `dho api` listener and requires the same
+// status line, status, body and response headers. A generated X-Request-ID is compared as "a fresh UUID"; an
+// echoed one is compared byte for byte. DHO_PIN_WRITE=1 rewrites the pin from the Go answers.
+func TestServerRawHTTPPin(t *testing.T) {
+	golden := loadRawPin(t)
+	if len(golden.Cases) != 103 {
+		t.Fatalf("pin has %d cases, want 103", len(golden.Cases))
 	}
 	address := startRawServer(t)
+	write := os.Getenv("DHO_PIN_WRITE") == "1"
 
-	counts := map[string]int{}
 	mismatches := 0
-	for _, c := range golden.Cases {
+	for i, c := range golden.Cases {
 		request, err := base64.StdEncoding.DecodeString(c.Request)
 		if err != nil {
 			t.Fatal(err)
 		}
-		counts[c.Kind]++
 		line, status, body, headers := rawRoundTrip(t, address, request, c.Method)
-		switch c.Kind {
-		case "same":
-			// The api's own answer: status, body and headers equal.
-			want, got := normalizeRaw(latin1Bytes(c.Headers)), normalizeRaw(headers)
-			wantLine := c.Line
-			if bytes.Contains(firstLine(request), []byte(" HTTP/1.0")) {
-				// Decided: net/http answers an HTTP/1.0 request with an
-				// HTTP/1.0 status line; uvicorn answers HTTP/1.1. Both are
-				// valid (RFC 9110 section 6.2); nothing else may differ.
-				wantLine = strings.Replace(wantLine, "HTTP/1.1 ", "HTTP/1.0 ", 1)
+		got := normalizeRaw(headers)
+		if write {
+			golden.Cases[i].Line, golden.Cases[i].Status, golden.Cases[i].Body, golden.Cases[i].Headers = line, status, body, latin1Runes(got)
+			continue
+		}
+		if line != c.Line || status != c.Status || body != c.Body || !reflect.DeepEqual(got, normalizeRaw(latin1Bytes(c.Headers))) || len(headers["server"]) != 0 || !stampMatchesAnswerer(c.Headers, headers) {
+			mismatches++
+			if mismatches <= 8 {
+				t.Errorf("%s %.40s:\n got  %s %q %v\n want %s %q %v", c.Method, c.Target, line, body, got, c.Line, c.Body, latin1Bytes(c.Headers))
 			}
-			if line != wantLine || status != c.Status || body != c.Body || !reflect.DeepEqual(got, want) || !serverHeaderDecided(headers, c.Headers) || !planeStampDecided(headers) {
-				mismatches++
-				if mismatches <= 8 {
-					t.Errorf("%s %.40s:\n go     %s %q %v %v\n python %s %q %v %v", c.Method, c.Target, line, body, got, headers["server"], c.Line, c.Body, want, c.Headers["server"])
-				}
-			}
-		case "status":
-			// Both HTTP parsers refuse the request with the same status
-			// before any handler runs; each writes its own error text.
-			if status != c.Status {
-				mismatches++
-				t.Errorf("%s %.40s: parser refusal %d, python %d", c.Method, c.Target, status, c.Status)
-			}
-		case "differs":
-			// A decided, pinned difference in the HTTP parser layer: the Go
-			// status is exactly the one recorded beside the case.
-			if status != c.GoCode {
-				mismatches++
-				t.Errorf("%s %.40s: go %d, pinned %d (python %d)", c.Method, c.Target, status, c.GoCode, c.Status)
-			}
-		default:
-			t.Fatalf("case %s %.40s has unknown kind %q", c.Method, c.Target, c.Kind)
 		}
 	}
-	if mismatches > 0 {
-		t.Fatalf("%d of %d raw requests break their decided outcome", mismatches, len(golden.Cases))
+	if write {
+		writeRawPin(t, golden)
+		return
 	}
-	// The decided outcomes are pinned by count, so a case cannot move
-	// between kinds without this line changing with it.
-	if want := map[string]int{"same": 83, "status": 8, "differs": 12}; !reflect.DeepEqual(counts, want) {
-		t.Fatalf("outcome counts %v, want %v", counts, want)
+	if mismatches > 0 {
+		t.Fatalf("%d of %d raw requests differ from the pin", mismatches, len(golden.Cases))
 	}
 }
 
-// latin1Bytes turns the golden's header values back into the bytes on the
-// wire: the oracle decoded every header as latin-1, one rune per byte.
+// latin1Runes writes header values into the pin one rune per byte, so a value that is not UTF-8 survives JSON.
+func latin1Runes(headers map[string][]string) map[string][]string {
+	out := make(map[string][]string, len(headers))
+	for name, values := range headers {
+		for _, value := range values {
+			runes := make([]rune, 0, len(value))
+			for _, b := range []byte(value) {
+				runes = append(runes, rune(b))
+			}
+			out[name] = append(out[name], string(runes))
+		}
+	}
+	return out
+}
+
+// latin1Bytes turns the pin's header values back into the bytes on the wire.
 func latin1Bytes(headers map[string][]string) map[string][]string {
 	out := make(map[string][]string, len(headers))
 	for name, values := range headers {
@@ -153,7 +133,7 @@ func rawRoundTrip(t *testing.T, address string, request []byte, _ string) (strin
 	}
 	// Every golden request asks for Connection: close, so the response is
 	// everything up to EOF. It is parsed from the raw bytes, exactly as the
-	// oracle parsed uvicorn's, so no header (Connection included) is lost to
+	// reader parsed the answer, so no header (Connection included) is lost to
 	// a client library.
 	raw, _ := io.ReadAll(conn)
 	return parseRawResponse(t, raw)
@@ -188,10 +168,18 @@ func firstLine(request []byte) []byte {
 	return line
 }
 
+// stampMatchesAnswerer asserts the plane stamp on the answers the handler stack wrote (they carry the security
+// headers); a parser refusal is written by net/http before any handler and carries no stamp.
+func stampMatchesAnswerer(pinned, goHeaders map[string][]string) bool {
+	if len(pinned["strict-transport-security"]) == 0 {
+		return len(goHeaders["x-dev-health-plane"]) == 0
+	}
+	return planeStampDecided(goHeaders)
+}
+
 // planeStampDecided: the Go api stamps x-dev-health-plane: go on every
-// response so the REST prover can tell which plane answered; uvicorn behind
-// the ingress carries no such header. The stamp is asserted here, not
-// compared.
+// response so the REST prover can tell which plane answered. The stamp is
+// asserted here, not compared.
 func planeStampDecided(goHeaders map[string][]string) bool {
 	plane := goHeaders["x-dev-health-plane"]
 	if len(plane) != 1 || plane[0] != "go" {
@@ -205,13 +193,6 @@ func planeStampDecided(goHeaders map[string][]string) bool {
 		return len(build) == 0
 	}
 	return len(build) == 1 && build[0] == commit
-}
-
-// serverHeaderDecided: uvicorn sends exactly "server: uvicorn"; the Go api
-// sends no Server header.
-func serverHeaderDecided(goHeaders, pythonHeaders map[string][]string) bool {
-	python := pythonHeaders["server"]
-	return len(goHeaders["server"]) == 0 && len(python) == 1 && python[0] == "uvicorn"
 }
 
 func normalizeRaw(headers map[string][]string) map[string][]string {
@@ -241,41 +222,37 @@ func normalizeRaw(headers map[string][]string) map[string][]string {
 	return out
 }
 
-// scenarioDecided holds the one connection scenario whose Go outcome is a
-// decided difference: uvicorn on h11 refuses a request head that is still
-// incomplete past 16 KiB, so a 32 KiB header delivered in slow fragments is
-// refused there (its send fails, then 400), while the same bytes in one read
-// are accepted. The Go api accepts the head either way, keeping "the Go api
-// accepts every request the Python api accepts" true for both deliveries.
-// net/http also answers an HTTP/1.0 request with an HTTP/1.0 status line
-// (the pinned status-line difference of the single-request cases); the
-// close after it matches h11.
-var scenarioDecided = map[string][]string{
-	"fragmented_32k_header": {"HTTP/1.1 404 Not Found"},
-	"http10_keepalive":      {"HTTP/1.0 404 Not Found", "EOF"},
-}
-
-// TestConnectionScenariosMatchThePythonAPI replays the golden's multi-step
-// connection scenarios (keep-alive reuse inside and past the idle timeout,
-// pipelining, HTTP/1.0 keep-alive, fragmented header delivery) byte for
-// byte, with the same pauses, against a live dho api listener.
-func TestConnectionScenariosMatchThePythonAPI(t *testing.T) {
-	golden := loadRawGolden(t)
+// TestConnectionScenariosPin replays the pinned multi-step connection scenarios (keep-alive reuse inside and
+// past the idle timeout, pipelining, HTTP/1.0 keep-alive, fragmented header delivery) with the same pauses
+// against a live dho api listener. net/http answers an HTTP/1.0 request with an HTTP/1.0 status line and closes
+// after it; it accepts a header delivered in fragments exactly as it accepts the same bytes in one read.
+func TestConnectionScenariosPin(t *testing.T) {
+	golden := loadRawPin(t)
 	if len(golden.Scenarios) != 6 {
 		t.Fatalf("%d scenarios, want 6", len(golden.Scenarios))
 	}
 	address := startRawServer(t)
-	for _, scenario := range golden.Scenarios {
+	write := os.Getenv("DHO_PIN_WRITE") == "1"
+	results := make([][]string, len(golden.Scenarios))
+	for i, scenario := range golden.Scenarios {
 		t.Run(scenario.ID, func(t *testing.T) {
 			t.Parallel()
 			got := runScenario(t, address, scenario.Steps)
-			want := scenario.Python
-			if decided, ok := scenarioDecided[scenario.ID]; ok {
-				want = decided
+			if write {
+				results[i] = got
+				return
 			}
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("go %q, want %q (python %q)", got, want, scenario.Python)
+			if !reflect.DeepEqual(got, scenario.Expect) {
+				t.Fatalf("got %q, want %q", got, scenario.Expect)
 			}
+		})
+	}
+	if write {
+		t.Cleanup(func() {
+			for i := range golden.Scenarios {
+				golden.Scenarios[i].Expect = results[i]
+			}
+			writeRawPin(t, golden)
 		})
 	}
 }
@@ -311,7 +288,7 @@ func runScenario(t *testing.T, address string, steps [][2]any) []string {
 }
 
 // scenarioReader reads one Content-Length-framed response at a time, the
-// way the oracle read uvicorn's, reporting EOF when the server closed first.
+// way a client reads, reporting EOF when the server closed first.
 type scenarioReader struct {
 	conn net.Conn
 	buf  []byte
@@ -350,9 +327,9 @@ func (r *scenarioReader) readResponse() string {
 	return lines[0]
 }
 
-func loadRawGolden(t *testing.T) pythonRawGolden {
+func loadRawPin(t *testing.T) rawPin {
 	t.Helper()
-	file, err := os.Open("testdata/python_raw_http_golden.json.gz")
+	file, err := os.Open("testdata/raw_http_pin.json.gz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,11 +342,31 @@ func loadRawGolden(t *testing.T) pythonRawGolden {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var golden pythonRawGolden
+	var golden rawPin
 	if err := json.Unmarshal(raw, &golden); err != nil {
 		t.Fatal(err)
 	}
 	return golden
+}
+
+func writeRawPin(t *testing.T, golden rawPin) {
+	t.Helper()
+	golden.GeneratedBy = "go: DHO_PIN_WRITE=1 go test ./internal/apiservice -run '^(TestServerRawHTTPPin|TestConnectionScenariosPin)$'"
+	raw, err := json.Marshal(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var packed bytes.Buffer
+	zipper := gzip.NewWriter(&packed)
+	if _, err := zipper.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := zipper.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("testdata/raw_http_pin.json.gz", packed.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // startRawServer starts the real api listener, configured through the

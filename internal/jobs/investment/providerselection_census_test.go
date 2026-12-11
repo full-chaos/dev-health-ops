@@ -30,9 +30,10 @@ var providerSelectionNames = map[string]bool{
 }
 
 var providerSelectionRule = astcensus.Rule{
-	Dirs:     []string{"cmd", "internal"},
-	MinFiles: 1000,
-	Match:    matchProviderSelection,
+	Dirs:         []string{"cmd", "internal"},
+	KeepTestdata: true,
+	MinFiles:     1000,
+	Match:        matchProviderSelection,
 }
 
 func matchProviderSelection(_ *ast.File, stack []ast.Node) []string {

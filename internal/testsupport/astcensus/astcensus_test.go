@@ -219,3 +219,60 @@ func TestImportNameReadsTheLocalName(t *testing.T) {
 		}
 	}
 }
+
+func matchFuncs(f *ast.File, stack []ast.Node) []string {
+	if _, ok := stack[len(stack)-1].(*ast.FuncDecl); ok {
+		return []string{"func"}
+	}
+	return nil
+}
+
+func TestScanDoesNotOpenASkippedDir(t *testing.T) {
+	root := plant(t, map[string]string{"internal/a/a.go": "package a\n\nfunc F() {}\n"})
+	locked := filepath.Join(root, "internal", "skip", "locked")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if _, err := os.ReadDir(locked); err == nil {
+		t.Fatalf("the locked dir opened (euid %d): this cell cannot prove the skip; run as a non-root user", os.Geteuid())
+	}
+	rule := Rule{
+		Dirs:    []string{"internal"},
+		SkipDir: func(rel string) bool { return rel == "internal/skip" },
+		Match:   matchFuncs,
+	}
+	found, _, err := Scan(root, rule)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(found) != 1 || found[Key("internal/a/a.go", "F", "func")] != 1 {
+		t.Errorf("found = %v, want only internal/a/a.go F|func once", found)
+	}
+}
+
+func TestKeepTestdataReadsTestdataDirs(t *testing.T) {
+	root := plant(t, map[string]string{
+		"internal/a/a.go":          "package a\n\nfunc F() {}\n",
+		"internal/a/testdata/t.go": "package t\n\nfunc G() {}\n",
+	})
+	rule := Rule{Dirs: []string{"internal"}, Match: matchFuncs}
+	found, files, err := Scan(root, rule)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if files != 1 || len(found) != 1 || found[Key("internal/a/a.go", "F", "func")] != 1 {
+		t.Errorf("default: files %d, found %v, want only a.go", files, found)
+	}
+	rule.KeepTestdata = true
+	found, files, err = Scan(root, rule)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if files != 2 || found[Key("internal/a/a.go", "F", "func")] != 1 || found[Key("internal/a/testdata/t.go", "G", "func")] != 1 {
+		t.Errorf("KeepTestdata: files %d, found %v, want a.go and testdata/t.go", files, found)
+	}
+}

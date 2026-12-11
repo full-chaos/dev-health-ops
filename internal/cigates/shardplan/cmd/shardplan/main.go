@@ -204,18 +204,20 @@ func runWeightsMerge(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 	fs.StringVar(&c.Mod, "mod", "", "the root module path")
 	splits := fs.String("splits", "", "the test split table (ci/go_test_splits.tsv)")
 	rsplits := fs.String("rsplits", "", "the race split table (ci/go_race_splits.tsv)")
+	packages := fs.String("packages", "", "the root module's package list (go list ./... at the root)")
 	prev := fs.String("prev", "", "the previous shard-weights artifact directory")
 	legs := fs.String("legs", "", "the directory of the legs' timings")
 	out := fs.String("out", "", "the directory the tables are written to")
 	if !parse(fs, args, stderr) {
 		return 2
 	}
-	if c.Mod == "" || *legs == "" || *out == "" {
-		fmt.Fprintln(stderr, "shardplan weights-merge: -mod, -legs and -out are required")
+	if c.Mod == "" || *packages == "" || *legs == "" || *out == "" {
+		fmt.Fprintln(stderr, "shardplan weights-merge: -mod, -packages, -legs and -out are required")
 		return 2
 	}
 	c.Splits = readTable(*splits)
 	c.Rsplits = readTable(*rsplits)
+	c.Packages = readTable(*packages)
 	c.Prev = map[string]string{}
 	if *prev != "" {
 		for _, name := range shardplan.WeightsTables {

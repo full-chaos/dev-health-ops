@@ -1038,18 +1038,26 @@ jobs:
             exit 0
           fi
           gunzip -f -- "${timings[@]}"
+          # Only the root module's packages get rows (a nested module below the root path is not one); -find reads no import.
+          if ! go list -mod=readonly -find -f '{{.ImportPath}}' ./... > "${RUNNER_TEMP}/root-packages.txt"; then
+            echo "::warning title=NO SHARD WEIGHTS WRITTEN::go list of the root module failed; the previous shard weights stay the newest"
+            exit 0
+          fi
+          # The previous table is read only when the fetch returned it (0). A miss (3: no earlier main push has the artifact)
+          # starts a new table. Any other status is an error: nothing is written, so no upload restarts the history.
           prev=none
+          prev_args=()
           fetch_rc=0
           fetched="$(bash ci/shard_weights_fetch.sh "$(git rev-parse HEAD^)" "${RUNNER_TEMP}/prev-weights")" || fetch_rc=$?
           case "${fetch_rc}" in
-            0) prev="${fetched}" ;;
-            3) echo "::notice title=NO EARLIER SHARD WEIGHTS::the table starts from this run's timings" ;;
-            *) echo "::warning title=SHARD WEIGHTS FETCH FAILED::the table starts from this run's timings" ;;
+            0) prev="${fetched}"; prev_args=(-prev "${RUNNER_TEMP}/prev-weights") ;;
+            3) echo "::notice title=NO EARLIER SHARD WEIGHTS::no earlier main push has the artifact; the table starts from this run's timings" ;;
+            *) echo "::warning title=SHARD WEIGHTS FETCH FAILED::shard_weights_fetch.sh exited ${fetch_rc}; nothing is written, the previous shard weights stay the newest"; exit 0 ;;
           esac
           out="${RUNNER_TEMP}/shard-weights"
           merge_rc=0
           go run -trimpath -mod=readonly ./internal/cigates/shardplan/cmd/shardplan weights-merge -mod "$(go list -m)" \
-            -splits ci/go_test_splits.tsv -rsplits ci/go_race_splits.tsv -prev "${RUNNER_TEMP}/prev-weights" \
+            -splits ci/go_test_splits.tsv -rsplits ci/go_race_splits.tsv -packages "${RUNNER_TEMP}/root-packages.txt" "${prev_args[@]}" \
             -legs "${RUNNER_TEMP}/leg-timings" -out "${out}" || merge_rc=$?
           if [ "${merge_rc}" -ne 0 ]; then
             echo "::warning title=NO SHARD WEIGHTS WRITTEN::shardplan weights-merge exited ${merge_rc}; the previous shard weights stay the newest"

@@ -14,8 +14,13 @@
 # SHARD_WEIGHTS_DEPTH (default 20) is how many first-parent ancestors are looked at, SHA included: at most that many list calls.
 #
 # stdout, on success only: one line `shard-weights <head_sha> <run_id>`, exit 0.
-# A MISS is not a failure of the caller: one line `shard-weights: miss (<reason>)` on stderr, exit 3. A line break in a
-# value of the miss line is written as \n or \r. A relative OUT_DIR or TMPDIR that starts with "-" is read as ./-...
+# A MISS (no run of an ancestor has the artifact): one line `shard-weights: miss (<reason>)` on stderr, exit 3. The caller
+# may start a new table.
+# An ERROR (the ancestors or a run list cannot be read, no staging directory, a copy into OUT_DIR that failed and may have
+# left part of a table there): one line `shard-weights: error (<reason>)` on stderr, exit 4. The caller must not read
+# OUT_DIR and must not write a table that restarts the history.
+# A line break in a value of the miss or error line is written as \n or \r. A relative OUT_DIR or TMPDIR that starts with
+# "-" is read as ./-...
 # Exit 2: usage error or missing environment.
 set -euo pipefail
 
@@ -52,30 +57,38 @@ case "${tmp_base}" in
   -*) tmp_base="./${tmp_base}" ;;
 esac
 
-miss() {
+one_line() {
   local why="${1//$'\n'/\\n}"
-  why="${why//$'\r'/\\r}"
-  printf 'shard-weights: miss (%s)\n' "${why}" >&2
+  printf '%s' "${why//$'\r'/\\r}"
+}
+
+miss() {
+  printf 'shard-weights: miss (%s)\n' "$(one_line "$1")" >&2
   exit 3
 }
 
-ancestors="$(git rev-list --first-parent -n "${depth}" "${start}" 2>/dev/null)" || miss "cannot list the first-parent ancestors of ${start}"
+fail() {
+  printf 'shard-weights: error (%s)\n' "$(one_line "$1")" >&2
+  exit 4
+}
+
+ancestors="$(git rev-list --first-parent -n "${depth}" "${start}" 2>/dev/null)" || fail "cannot list the first-parent ancestors of ${start}"
 [ -n "${ancestors}" ] || miss "no first-parent ancestors of ${start}"
 
 tried=0
 while IFS= read -r sha; do
   [ -n "${sha}" ] || continue
   runs="$("${gh_bin}" api "repos/${GITHUB_REPOSITORY}/actions/workflows/go-quality.yml/runs?branch=main&event=push&head_sha=${sha}&per_page=100" \
-    --jq '.workflow_runs[] | [.id, .head_sha] | @tsv' 2>/dev/null)" || miss "the run list of ${sha} could not be read"
+    --jq '.workflow_runs[] | [.id, .head_sha] | @tsv' 2>/dev/null)" || fail "the run list of ${sha} could not be read"
   [ -n "${runs}" ] || continue
   while IFS=$'\t' read -r run_id run_sha; do
     [ "${run_sha}" = "${sha}" ] || continue
     tried=$((tried + 1))
-    tmp="$(mktemp -d "${tmp_base}/shard-weights.XXXXXX" 2>/dev/null)" || miss "no staging directory under ${tmp_base}"
+    tmp="$(mktemp -d "${tmp_base}/shard-weights.XXXXXX" 2>/dev/null)" || fail "no staging directory under ${tmp_base}"
     if "${gh_bin}" run download "${run_id}" -R "${GITHUB_REPOSITORY}" -n shard-weights -D "${tmp}" >/dev/null 2>&1; then
       if ! mkdir -p "${out_dir}" 2>/dev/null || ! cp -R "${tmp}/." "${out_dir}/" 2>/dev/null; then
         rm -rf "${tmp}" 2>/dev/null || true
-        miss "the weights of run ${run_id} could not be copied into ${out_dir}"
+        fail "the weights of run ${run_id} could not be copied into ${out_dir}"
       fi
       rm -rf "${tmp}" 2>/dev/null || true
       printf 'shard-weights %s %s\n' "${sha}" "${run_id}"

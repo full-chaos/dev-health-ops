@@ -17,7 +17,9 @@ type WeightsLeg struct {
 }
 
 // WeightsConfig holds the inputs of one merge: the root module path, the split tables (only a test of a split package
-// gets a test row), the previous artifact's tables by file name (a missing one is empty) and the legs of one run.
+// gets a test row), the root module's package list (go list ./... at the root: only its packages get rows, so a nested
+// module below the root path and a gone package get none), the previous artifact's tables by file name (a missing one is
+// empty) and the legs of one run.
 type WeightsConfig struct {
 	Mod      string
 	Splits   Table
@@ -53,24 +55,34 @@ type weightsRow struct {
 }
 
 type weightsKind struct {
-	race   bool
-	splits map[string]bool
-	pkg    map[string]float64
-	test   map[string]float64
+	race    bool
+	splits  map[string]bool
+	pkg     map[string]float64
+	test    map[string]float64
+	spoiled map[string]bool
 }
 
 // WeightsMerge is one write of the shard-weights artifact: the timings of the legs that passed, merged into the previous
 // tables. A key measured in this run appends its value to its window (the last WeightsWindow values); a key not measured
 // keeps its window and ages by one, and is dropped past WeightsMaxAge. A test row's weight is the median of its window,
 // rounded; a race row's is the largest value, rounded up; both at least 1. A leg whose outcome is not success (a red, a
-// cancelled or a timed-out leg) adds nothing. No leg read is an error (exit 2): the previous artifact stays the newest.
+// cancelled or a timed-out leg) adds nothing, and a package it ran is not measured in this run (the parts on the passed
+// legs are not its wall time): it ages. Only the packages of the root module's list get rows. No package list, or no leg
+// read, is an error (exit 2): the previous artifact stays the newest.
 func WeightsMerge(c WeightsConfig) (map[string]string, Result) {
 	if c.Mod == "" {
 		return nil, Result{Stderr: weightsPrefix + "the module path is not given\n", Code: 2}
 	}
+	root := map[string]bool{}
+	for _, f := range rows(c.Packages) {
+		root[keyOf(c.Mod, f[0])] = true
+	}
+	if len(root) == 0 {
+		return nil, Result{Stderr: weightsPrefix + "the root module's package list is empty or not given\n", Code: 2}
+	}
 	kinds := map[string]*weightsKind{
-		"test": {splits: splitKeys(c.Splits), pkg: map[string]float64{}, test: map[string]float64{}},
-		"race": {race: true, splits: splitKeys(c.Rsplits), pkg: map[string]float64{}, test: map[string]float64{}},
+		"test": {splits: splitKeys(c.Splits), pkg: map[string]float64{}, test: map[string]float64{}, spoiled: map[string]bool{}},
+		"race": {race: true, splits: splitKeys(c.Rsplits), pkg: map[string]float64{}, test: map[string]float64{}, spoiled: map[string]bool{}},
 	}
 	read, skipped := 0, 0
 	var dropped []string
@@ -85,17 +97,30 @@ func WeightsMerge(c WeightsConfig) (map[string]string, Result) {
 				outcome = "none"
 			}
 			dropped = append(dropped, leg.Name+" "+outcome)
+			kind.spoil(c.Mod, root, leg.Rows)
 			continue
 		}
 		read++
-		skipped += kind.measure(c.Mod, leg.Rows)
+		skipped += kind.measure(c.Mod, root, leg.Rows)
 	}
 	if read == 0 {
 		return nil, Result{Stderr: weightsPrefix + "no leg passed (" + strings.Join(dropped, ", ") + "): nothing measured, the previous artifact stays the newest\n", Code: 2}
 	}
+	unmeasured := 0
+	for _, k := range kinds {
+		for key := range k.spoiled {
+			unmeasured++
+			delete(k.pkg, key)
+			for tk := range k.test {
+				if strings.HasPrefix(tk, key+"\t") {
+					delete(k.test, tk)
+				}
+			}
+		}
+	}
 	out := map[string]string{}
 	counts := make([]string, 0, len(WeightsTables))
-	stale := 0
+	stale, gone := 0, 0
 	for _, name := range WeightsTables {
 		k := kinds[strings.SplitN(name, "-", 2)[0]]
 		tests := strings.HasSuffix(name, "-tests.tsv")
@@ -107,6 +132,10 @@ func WeightsMerge(c WeightsConfig) (map[string]string, Result) {
 		stale += bad
 		merged := map[string]weightsRow{}
 		for key, r := range prev {
+			if !root[strings.SplitN(key, "\t", 2)[0]] {
+				gone++
+				continue
+			}
 			if _, ok := measured[key]; ok {
 				continue
 			}
@@ -129,7 +158,9 @@ func WeightsMerge(c WeightsConfig) (map[string]string, Result) {
 	if len(dropped) > 0 {
 		msg += ", " + itoa(len(dropped)) + " dropped (" + strings.Join(dropped, ", ") + ")"
 	}
-	msg += "; " + itoa(skipped) + " timing row(s) and " + itoa(stale) + " previous row(s) unreadable; " + strings.Join(counts, ", ") + "\n"
+	msg += "; " + itoa(unmeasured) + " package(s) not measured (a dropped leg ran them too); " + itoa(skipped) + " timing row(s) and " +
+		itoa(stale) + " previous row(s) unreadable; " + itoa(gone) + " previous row(s) of packages not in the root list dropped; " +
+		strings.Join(counts, ", ") + "\n"
 	return out, Result{Stderr: msg}
 }
 
@@ -144,7 +175,7 @@ func splitKeys(t Table) map[string]bool {
 // measure adds the rows of one passed leg: the package events summed per package (a split package's parts and a package
 // run in chunks add up to the package), the top-level tests of a split package at their largest value. It returns how many
 // rows it could not read.
-func (k *weightsKind) measure(mod, text string) int {
+func (k *weightsKind) measure(mod string, root map[string]bool, text string) int {
 	bad := 0
 	for _, line := range lines(text) {
 		f := strings.Split(line, "\t")
@@ -160,10 +191,10 @@ func (k *weightsKind) measure(mod, text string) int {
 			bad++
 			continue
 		}
-		if f[0] != mod && !strings.HasPrefix(f[0], mod+"/") {
+		key := keyOf(mod, f[0])
+		if !root[key] {
 			continue
 		}
-		key := keyOf(mod, f[0])
 		switch {
 		case f[1] == "":
 			k.pkg[key] += sec
@@ -177,6 +208,19 @@ func (k *weightsKind) measure(mod, text string) int {
 		}
 	}
 	return bad
+}
+
+// spoil marks the root packages that a dropped leg ran: their parts or chunks on the passed legs are not their wall time.
+func (k *weightsKind) spoil(mod string, root map[string]bool, text string) {
+	for _, line := range lines(text) {
+		f := strings.Split(line, "\t")
+		if len(f) != 4 {
+			continue
+		}
+		if key := keyOf(mod, f[0]); root[key] {
+			k.spoiled[key] = true
+		}
+	}
 }
 
 func round2(v float64) float64 {

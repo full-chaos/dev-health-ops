@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -39,7 +40,9 @@ import (
 )
 
 // AuthAggregate is one routing unit of the /api/v1/auth/* proxy to
-// auth-service (CHAOS-10231). Each has one flag; off, go-api serves it.
+// auth-service (CHAOS-10231). Each has one flag; off, go-api serves it. The
+// oauth aggregate (CHAOS-12255) is auth-service's OAuth authorize pair, which
+// go-api does not serve with its flag off.
 type AuthAggregate string
 
 const (
@@ -49,10 +52,11 @@ const (
 	AuthSocial      AuthAggregate = "social"
 	AuthOIDC        AuthAggregate = "oidc"
 	AuthSAML        AuthAggregate = "saml"
+	AuthOAuth       AuthAggregate = "oauth"
 )
 
 // AuthAggregates is every aggregate, in flag order.
-var AuthAggregates = []AuthAggregate{AuthSessions, AuthLocalLogin, AuthCredentials, AuthSocial, AuthOIDC, AuthSAML}
+var AuthAggregates = []AuthAggregate{AuthSessions, AuthLocalLogin, AuthCredentials, AuthSocial, AuthOIDC, AuthSAML, AuthOAuth}
 
 // EnvAuthProxyURL is auth-service's base URL (scheme and host only).
 const EnvAuthProxyURL = "AUTH_PROXY_URL"
@@ -491,10 +495,12 @@ func oauthPairAggregate(method, pattern string) (AuthAggregate, bool) {
 // ownerAuthenticatedRoutes are the proxied routes that auth-service alone authenticates, validates and limits once
 // their aggregate is on: go-api forwards them unread, with no guard, body validator or rate limiter of its own, and
 // its scope layers skip them (ScopeExemptRoutes), so a token addressed to auth-service never reaches go-api's verifier
-// or stores (D6440). With the aggregate off the route keeps go-api's whole local chain.
+// or stores (D6440). With the aggregate off the route keeps go-api's whole local chain. POST /oauth/authorize has no
+// local chain: go-api mounts it only with its aggregate on (oauthRoutes).
 var ownerAuthenticatedRoutes = map[string]AuthAggregate{
 	"POST /api/v1/auth/change-password": AuthCredentials,
 	"POST /api/v1/auth/switch-org":      AuthSessions,
+	"POST /oauth/authorize":             AuthOAuth,
 }
 
 // ScopeExemptRoutes is the set of "METHOD path" routes the scope layers skip because auth-service authenticates
@@ -507,6 +513,13 @@ func (c AuthProxyConfig) ScopeExemptRoutes() map[string]bool {
 		}
 	}
 	return out
+}
+
+// oauthProxyRoutes are the routes of auth-service's OAuth authorization server go-api forwards under AUTH_PROXY_OAUTH
+// (oauthRoutes), at the same path: the authorize pair alone. go-api has no route of its own there.
+var oauthProxyRoutes = map[string]AuthAggregate{
+	"GET /oauth/authorize":  AuthOAuth,
+	"POST /oauth/authorize": AuthOAuth,
 }
 
 // patternAggregate is both maps by pattern alone: every mapped pattern has
@@ -606,7 +619,7 @@ func newAuthProxy(cfg AuthProxyConfig, logger *slog.Logger) *authProxy {
 // listener is given; no series is seeded for a route that is not registered.
 var proxiedRouteKeys = func() map[string]AuthAggregate {
 	out := map[string]AuthAggregate{}
-	for _, routes := range []map[string]AuthAggregate{sessionProxyRoutes, routeProxyRoutes} {
+	for _, routes := range []map[string]AuthAggregate{sessionProxyRoutes, routeProxyRoutes, oauthProxyRoutes} {
 		for key, aggregate := range routes {
 			out[key] = aggregate
 		}
@@ -683,6 +696,11 @@ func (p *authProxy) inner(pattern string, local http.Handler) http.Handler {
 	if !mapped || !p.cfg.Enabled(aggregate) {
 		return local
 	}
+	return p.forwarder(aggregate)
+}
+
+// forwarder is the innermost handler of a forwarded route: it forwards with the body sessionRoute kept.
+func (p *authProxy) forwarder(aggregate AuthAggregate) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		state, ok := r.Context().Value(proxyStateKey{}).(*proxyState)
 		if !ok {
@@ -692,6 +710,53 @@ func (p *authProxy) inner(pattern string, local http.Handler) http.Handler {
 			return
 		}
 		p.forward(w, r, aggregate, state)
+	})
+}
+
+// oauthAuthorizeLimit is go-api's limit in front of the forwarded GET /oauth/authorize, per client address: the count
+// auth-service allows one OAuth client a minute (auth_svc_oauth_authorize_client).
+var oauthAuthorizeLimit = httpapi.Limit{ID: "auth_oauth_authorize_ip", Count: 60, Window: time.Minute}
+
+// maxOAuthProxyBody bounds a POST /oauth/authorize body at auth-service's own bound (maxOAuthBody).
+const maxOAuthProxyBody = 16 << 10
+
+// oauthAuthorizeKey is the key of oauthAuthorizeLimit: the client address go-api trusts (clientip).
+func oauthAuthorizeKey(r *http.Request) string {
+	if address := clientip.FromRequest(r); address != "" {
+		return address
+	}
+	return "unknown"
+}
+
+// oauthRoutes are go-api's routes for oauthProxyRoutes while AUTH_PROXY_OAUTH is on; off, none. The GET is public:
+// go-api's limiter runs, then the forward with the query unchanged. The POST is owner-authenticated
+// (ownerAuthenticatedRoutes): go-api refuses a body over maxOAuthProxyBody, a body that is not a form and an
+// impersonating admin bearer, and forwards the rest unread.
+func (p *authProxy) oauthRoutes(limits httpapi.CounterStore) []httpapi.Route {
+	if !p.cfg.Enabled(AuthOAuth) {
+		return nil
+	}
+	limited := httpapi.LimitWithDependency(httpapi.NewKeyedLimiter(limits, oauthAuthorizeLimit), oauthAuthorizeKey, WriteError)
+	decide := p.forwarder(AuthOAuth)
+	if p.refuseImpersonating != nil {
+		decide = p.refuseImpersonating(decide)
+	}
+	return []httpapi.Route{
+		{Method: http.MethodGet, Pattern: "/oauth/authorize", Handler: p.sessionRoute(AuthOAuth, limited(p.forwarder(AuthOAuth))), EmptyBody: true},
+		{Method: http.MethodPost, Pattern: "/oauth/authorize", Handler: p.sessionRoute(AuthOAuth, requireForm(decide)), MaxBodyBytes: maxOAuthProxyBody},
+	}
+}
+
+// requireForm refuses with 415 a body auth-service reads as no form: a Content-Type other than
+// application/x-www-form-urlencoded.
+func requireForm(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || media != "application/x-www-form-urlencoded" {
+			policy.WriteDetail(w, http.StatusUnsupportedMediaType, "Unsupported Media Type", nil)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

@@ -160,7 +160,7 @@ func (service *NativeDispatchSyncRunService) nowUTC() time.Time {
 // "worker_job_routes ... moved OUT of this posture entirely ... attributes
 // [it] exclusively to the coordinator role") and dev-health-worker (the
 // binary that hosts this service) never opts into a coordinator pool
-// (internal/workerservice/dependencies.go's openWorkerDatabase never calls
+// (internal/workerservice/worker_database.go's openWorkerDatabase never calls
 // RuntimeConfig.WithCoordinator). A tx-scoped route read here would 42501
 // in production; it only looked safe in this package's own integration
 // tests because those fixtures run one ungated role against one pool.

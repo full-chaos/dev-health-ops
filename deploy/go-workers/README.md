@@ -961,7 +961,7 @@ with the mechanism they described.
 even though every selected queue's kinds are registered, route to `river`,
 and were successfully constructed. Nothing in that reason string mentions
 shutdown or drain budget — `queuesReady()`
-(`internal/workerservice/dependencies.go`) wraps every `ValidateStartup`
+(`internal/workerservice/dependency_readiness.go`) wraps every `ValidateStartup`
 failure in the same generic reason code, so this reads identically to an
 actual handler-coverage mismatch.
 

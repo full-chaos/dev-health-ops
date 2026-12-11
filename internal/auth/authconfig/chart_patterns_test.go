@@ -25,7 +25,7 @@ var chartPatternSites = []struct {
 	{"authService.accessToken.class=eddsa needs authService.accessToken.issuerURL", issuerURLPattern},
 }
 
-// chartPatternLiteral returns the first regexMatch literal on the one line of text that holds marker.
+// chartPatternLiteral returns the one regexMatch literal on the one line of text that holds marker.
 func chartPatternLiteral(text, marker string) (string, error) {
 	var found []string
 	for _, line := range strings.Split(text, "\n") {
@@ -36,11 +36,11 @@ func chartPatternLiteral(text, marker string) (string, error) {
 	if len(found) != 1 {
 		return "", fmt.Errorf("%d lines hold %q, want 1", len(found), marker)
 	}
-	m := chartRegexMatch.FindStringSubmatch(found[0])
-	if m == nil {
-		return "", fmt.Errorf("the line that holds %q has no regexMatch literal", marker)
+	m := chartRegexMatch.FindAllStringSubmatch(found[0], -1)
+	if len(m) != 1 {
+		return "", fmt.Errorf("the line that holds %q has %d regexMatch literals, want 1", marker, len(m))
 	}
-	return strconv.Unquote(m[1])
+	return strconv.Unquote(m[0][1])
 }
 
 // chartPatternDrift names each site whose literal is not the Go pattern.

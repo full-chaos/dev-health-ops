@@ -48,7 +48,14 @@ From the image that removes the not-owned branches of auth-service and `auth-mig
 
 1. Read the baseline. At phase 3, run `users-reconcile` as a Job (`authService.backfill.enabled: true`, `verb: users-reconcile`, a new `runId`) and read its log as in step 4. It must print the four zero lines.
 2. **U1.** In a low-traffic window, after the status notice of the Rules, set `authService.phase: 4`, remove `authService.loginStage` (it exists only at phase 3) and `authService.usersOwnedStage`, and set `authService.backfill.enabled: true`, `verb: users-backfill`, `dryRun: false` and a new `runId`. Upgrade. go-api forwards the credential routes, auth-service owns users, and the hooks widen the grants. The auth-service pods carry the label `dev-health.io/auth-users-owned=true`. The Job runs the seed tool (`users-backfill` is insert-only, the full copy is removed): it creates the auth users that are still missing and never changes an existing auth user. A changed public row shows in the reconcile of step 4; it is not copied.
-3. Wait for the go-api and auth-service rollouts to finish. Run `RELEASE=<release> NAMESPACE=<ns> deploy/scripts/auth-users-owned-barrier.sh up-owned`. Keep the `barrier_ok ... time=` line.
+3. Wait for the go-api and auth-service rollouts to finish. Run `RELEASE=<release> NAMESPACE=<ns> deploy/scripts/auth-users-owned-barrier.sh up-go-api`. Keep the `barrier_ok ... time=` line. It passes only when the go-api Deployment is settled, no old ReplicaSet has a pod, every go-api pod (a terminating one counts) has `AUTH_USERS_OWNED=true` and `AUTH_PROXY_CREDENTIALS=true`, and the admin users scan above finds nothing. Do not run `up-owned` here: it is the check before an owned auth-service rolls, and it fails once an auth-service pod is owned. Then read that every auth-service pod is owned:
+
+   ```bash
+   kubectl get pods -n <namespace> --request-timeout=30s -l app.kubernetes.io/instance=<release>,app.kubernetes.io/component=auth-service \
+     -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{.metadata.labels.dev-health\.io/auth-users-owned}{"\n"}{end}'
+   ```
+
+   Every line must end in `|true`. A line that does not, or no line at all, means STOP.
 4. Read the users-owned gap with the read-only reconcile Job. Upgrade once more with `authService.backfill.enabled: true`, `verb: users-reconcile` and a new `runId`. Then read its log (counts only, no values):
 
    ```bash

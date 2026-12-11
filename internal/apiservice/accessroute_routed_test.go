@@ -619,8 +619,9 @@ func TestGoAPIAccessRowsAreTheFullInventory(t *testing.T) {
 	}
 	// CHAOS-13881 retired the OAuth provider create route and the token half of the /oauth/{first}/{second} PATCH (206 before).
 	// CHAOS-10014 added the two admin cancel routes (204 before). CHAOS-14958 added the four SSO domain proof routes (206 before).
-	if user != 210 {
-		t.Errorf("%d user rows, want 210", user)
+	// CHAOS-12255 added the OAuth decision POST /oauth/authorize (210 before).
+	if user != 211 {
+		t.Errorf("%d user rows, want 211", user)
 	}
 }
 

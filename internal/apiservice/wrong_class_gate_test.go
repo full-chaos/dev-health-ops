@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -136,8 +137,25 @@ func newGateRig(t *testing.T) *gateRig {
 		t.Fatal(err)
 	}
 	guard.SetShadow(shadow)
+	// auth-service behind the OAuth authorize pair (AUTH_PROXY_OAUTH on, its rows are in the inventory): the GET's
+	// redirect, and its bearer refusal for every decision go-api forwards.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("Location", "https://web.example.test/oauth/consent")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+	}))
+	t.Cleanup(upstream.Close)
+	upstreamURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	deps := Deps{Pool: pool, ClickHouse: clickHouse, Auth: auth, Guard: guard, Limits: limiter, ACRWorkload: workload, ServiceAccounts: stubAccounts{},
-		SSODomains: ssoDomainsDown{}}
+		SSODomains: ssoDomainsDown{}, AuthProxy: AuthProxyConfig{Upstream: upstreamURL, On: map[AuthAggregate]bool{AuthOAuth: true}}}
 	scopeRows, err := goAPIScopeRows()
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +231,10 @@ func (rig *gateRig) serve(listener string, request *http.Request) gateCell {
 	rig.counts.reset()
 	rig.limiter.reset()
 	rig.decider.take()
+	// The OAuth decision refuses a body that is not a form before its guard runs: a carrier that sends no body sends a form.
+	if request.Method == http.MethodPost && request.URL.Path == "/oauth/authorize" && request.Header.Get("Content-Type") == "" {
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
 	recorder := httptest.NewRecorder()
 	rig.handlers[listener].ServeHTTP(recorder, request)
 	rig.shadow.Wait()

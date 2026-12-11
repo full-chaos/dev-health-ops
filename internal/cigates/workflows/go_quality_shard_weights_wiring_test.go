@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// CHAOS-15209 S3b part B: the go-quality plan job fetches the shard-weights artifact once per run, packs the three tables the
+// CHAOS-15209 S3b part B: the go-quality plan job fetches the shard-weights artifact once per run, packs the package table the
 // planners read into one bundle file and uploads it as the run artifact shard-weights-handoff (retention 1 day). Each test and race
 // leg downloads it in one step, with continue-on-error, and passes its directory and the plan job's digest to the leg step by env;
 // ci/check_go.sh shard_weights_init then checks the digest (a mismatch fails the leg) or, with no bundle, plans from the committed
@@ -31,7 +31,14 @@ var shardWeightsLegEnv = map[string]string{
 	"DEV_HEALTH_SHARD_WEIGHTS_RECEIPT": "shard_weights_receipt",
 }
 
-const shardWeightsLegBundleEnv = "${{ steps.shard-weights-download.outcome == 'success' && format('{0}/shard-weights-handoff', runner.temp) || '' }}"
+const shardWeightsLegBundleEnv = "${{ " + shardWeightsLegCond + " && needs.go-quality-plan.outputs.shard_weights_sha256 != '' && format('{0}/shard-weights-handoff', runner.temp) || '' }}"
+
+// the run artifact name carries the digest of the plan job: a re-run of the plan job that finds other bytes uploads another name,
+// and a leg downloads only the bundle of the digest it checks (r1 P1-1 of #7651).
+const (
+	shardWeightsUploadName   = "shard-weights-handoff-${{ steps.shard-weights.outputs.sha256 }}"
+	shardWeightsDownloadName = "shard-weights-handoff-${{ needs.go-quality-plan.outputs.shard_weights_sha256 }}"
+)
 
 func shardWeightsPlanViolations(t *testing.T, root string) []string {
 	t.Helper()
@@ -106,8 +113,11 @@ func shardWeightsPlanViolations(t *testing.T, root string) []string {
 	if upload["continue-on-error"] != true {
 		add("the upload step must be continue-on-error: a failed upload never fails the plan job")
 	}
-	if asString(with["name"]) != "shard-weights-handoff" || asString(with["path"]) != "${{ runner.temp }}/shard-weights-handoff" {
-		add("the upload name %q and path %q, want shard-weights-handoff and ${{ runner.temp }}/shard-weights-handoff", asString(with["name"]), asString(with["path"]))
+	if asString(with["name"]) != shardWeightsUploadName || asString(with["path"]) != "${{ runner.temp }}/shard-weights-handoff" {
+		add("the upload name %q and path %q, want %q and ${{ runner.temp }}/shard-weights-handoff", asString(with["name"]), asString(with["path"]), shardWeightsUploadName)
+	}
+	if with["overwrite"] != true {
+		add("the upload has no overwrite: true: a re-run of the plan job would be refused (CHAOS-14497) and the legs would read an older bundle")
 	}
 	if fmt.Sprint(with["retention-days"]) != "1" {
 		add("the upload retention-days is %q, want 1: the bundle only lives for its run", fmt.Sprint(with["retention-days"]))
@@ -147,7 +157,10 @@ func TestThePlanJobShardWeightsPlantedDefectsAreCaught(t *testing.T) {
 		{"an inline expression in run", mutation{gq, shardWeightsPack, `bash ci/shard_weights_handoff.sh pack "${{ github.sha }}" "${RUNNER_TEMP}/shard-weights-handoff"`}, "holds a ${{ }} expression"},
 		{"an upload that can fail the job", mutation{gq, uploadHead, "        id: shard-weights-upload\n        if: steps.shard-weights.outputs.sha256 != ''\n"}, "upload step must be continue-on-error"},
 		{"an upload on a miss", mutation{gq, uploadHead, "        id: shard-weights-upload\n        continue-on-error: true\n"}, "nothing to upload on a miss"},
-		{"a retention longer than the run", mutation{gq, "          name: shard-weights-handoff\n          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 1\n", "          name: shard-weights-handoff\n          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 14\n"}, "retention-days is"},
+		{"a retention longer than the run", mutation{gq, "          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 1\n", "          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 14\n"}, "retention-days is"},
+		{"an upload name without the digest", mutation{gq, "          name: " + shardWeightsUploadName + "\n", "          name: shard-weights-handoff\n"}, "the upload name"},
+		{"an upload name with another digest", mutation{gq, "          name: " + shardWeightsUploadName + "\n", "          name: shard-weights-handoff-${{ steps.shard-weights.outputs.receipt }}\n"}, "the upload name"},
+		{"an upload that a re-run refuses", mutation{gq, "          if-no-files-found: ignore\n          overwrite: true\n", "          if-no-files-found: ignore\n"}, "no overwrite: true"},
 		{"a leg that fetches by itself", mutation{gq, "        run: bash ci/check_go.sh ci-leg ${{ matrix.args }}", "        run: bash ci/shard_weights_fetch.sh \"${GITHUB_SHA}\" /tmp/x && bash ci/check_go.sh ci-leg ${{ matrix.args }}"}, "a leg never fetches by itself"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -205,8 +218,8 @@ func shardWeightsLegViolations(t *testing.T, root string) []string {
 		}
 	}
 	with := asMap(download["with"])
-	if asString(with["name"]) != "shard-weights-handoff" || asString(with["path"]) != "${{ runner.temp }}/shard-weights-handoff" {
-		add("the download name %q and path %q, want shard-weights-handoff and ${{ runner.temp }}/shard-weights-handoff", asString(with["name"]), asString(with["path"]))
+	if asString(with["name"]) != shardWeightsDownloadName || asString(with["path"]) != "${{ runner.temp }}/shard-weights-handoff" {
+		add("the download name %q and path %q, want %q and ${{ runner.temp }}/shard-weights-handoff", asString(with["name"]), asString(with["path"]), shardWeightsDownloadName)
 	}
 	env := asMap(step["env"])
 	for name, output := range shardWeightsLegEnv {
@@ -216,7 +229,7 @@ func shardWeightsLegViolations(t *testing.T, root string) []string {
 		}
 	}
 	if got := asString(env["DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR"]); got != shardWeightsLegBundleEnv {
-		add("DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR is %q, want %q (set only when the download succeeded)", got, shardWeightsLegBundleEnv)
+		add("DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR is %q, want %q (set for a test or race leg whenever the plan job has a digest, so a failed download warns in the leg)", got, shardWeightsLegBundleEnv)
 	}
 	if _, ok := env["DEV_HEALTH_SHARD_WEIGHTS_B64"]; ok {
 		add("DEV_HEALTH_SHARD_WEIGHTS_B64 is still set: the tables no longer travel as an environment value")
@@ -234,7 +247,7 @@ func TestEveryTestAndRaceLegReadsTheShardWeightsDigest(t *testing.T) {
 func TestEveryTestAndRaceLegShardWeightsPlantedDefectsAreCaught(t *testing.T) {
 	root := rootOf(t)
 	const gq = ".github/workflows/go-quality.yml"
-	const dlUses = "        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8\n        with:\n          name: shard-weights-handoff\n"
+	const dlUses = "        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8\n        with:\n          name: " + shardWeightsDownloadName + "\n"
 	bundleEnv := "          DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR: " + shardWeightsLegBundleEnv + "\n"
 	for _, c := range []struct {
 		name string
@@ -245,7 +258,10 @@ func TestEveryTestAndRaceLegShardWeightsPlantedDefectsAreCaught(t *testing.T) {
 		{"a download in the static and plan-reads legs", mutation{gq, " && needs.go-quality-plan.outputs.shard_weights_sha256 != '' && " + shardWeightsLegCond, " && needs.go-quality-plan.outputs.shard_weights_sha256 != ''"}, "static and plan-reads legs"},
 		{"a download on a miss", mutation{gq, " && needs.go-quality-plan.outputs.shard_weights_sha256 != '' && " + shardWeightsLegCond, " && " + shardWeightsLegCond}, "a miss download nothing"},
 		{"no bundle directory env on the leg", mutation{gq, bundleEnv, ""}, "DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR is"},
-		{"the bundle directory set when the download failed", mutation{gq, "steps.shard-weights-download.outcome == 'success' && ", ""}, "DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR is"},
+		{"the bundle directory set only when the download succeeded", mutation{gq, "needs.go-quality-plan.outputs.shard_weights_sha256 != '' && format('{0}/shard-weights-handoff', runner.temp)", "steps.shard-weights-download.outcome == 'success' && format('{0}/shard-weights-handoff', runner.temp)"}, "DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR is"},
+		{"the bundle directory set on every leg", mutation{gq, "${{ " + shardWeightsLegCond + " && needs.go-quality-plan.outputs.shard_weights_sha256 != '' && format(", "${{ needs.go-quality-plan.outputs.shard_weights_sha256 != '' && format("}, "DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR is"},
+		{"a download name without the digest", mutation{gq, "          name: " + shardWeightsDownloadName + "\n", "          name: shard-weights-handoff\n"}, "the download name"},
+		{"a download name with another digest", mutation{gq, "          name: " + shardWeightsDownloadName + "\n", "          name: shard-weights-handoff-${{ needs.go-quality-plan.outputs.shard_weights_receipt }}\n"}, "the download name"},
 		{"the digest env for every leg", mutation{gq, "${{ " + shardWeightsLegCond + " && needs.go-quality-plan.outputs.shard_weights_sha256 || '' }}", "${{ needs.go-quality-plan.outputs.shard_weights_sha256 }}"}, "DEV_HEALTH_SHARD_WEIGHTS_SHA256 is"},
 		{"no digest env", mutation{gq, "          DEV_HEALTH_SHARD_WEIGHTS_SHA256: ${{ " + shardWeightsLegCond + " && needs.go-quality-plan.outputs.shard_weights_sha256 || '' }}\n", ""}, "DEV_HEALTH_SHARD_WEIGHTS_SHA256 is"},
 		{"no receipt env", mutation{gq, "          DEV_HEALTH_SHARD_WEIGHTS_RECEIPT: ${{ " + shardWeightsLegCond + " && needs.go-quality-plan.outputs.shard_weights_receipt || '' }}\n", ""}, "DEV_HEALTH_SHARD_WEIGHTS_RECEIPT is"},

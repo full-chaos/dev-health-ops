@@ -200,7 +200,7 @@ func isFeatureLabelKey(e ast.Expr) bool {
 	return ok && value == "feature"
 }
 
-// useClass is "gate-arg" for an argument of a gate call, "label" for the value of a "feature" pair (a call argument
+// useClass is "gate:<family>" for an argument of a gate call, "label" for the value of a "feature" pair (a call argument
 // pair or a map/composite key) and "use" for anything else.
 func (c *gateCensus) useClass(scope fileScope, use ast.Node, parent ast.Node) string {
 	switch p := parent.(type) {
@@ -209,8 +209,8 @@ func (c *gateCensus) useClass(scope fileScope, use ast.Node, parent ast.Node) st
 			if arg != use {
 				continue
 			}
-			if gateFamily(scope, p) != "" {
-				return "gate-arg"
+			if family := gateFamily(scope, p); family != "" {
+				return "gate:" + family
 			}
 			if i > 0 && isFeatureLabelKey(p.Args[i-1]) {
 				return "label"
@@ -224,10 +224,15 @@ func (c *gateCensus) useClass(scope fileScope, use ast.Node, parent ast.Node) st
 	return "use"
 }
 
-// resolve is the registry key a node names: a string literal in the key set or a reference to a pass-1 const.
+// resolve is the registry key a node names: a string literal in the key set that is a direct call argument, or a
+// reference to a pass-1 const wherever it stands.
 func (c *gateCensus) resolve(scope fileScope, n ast.Node, parent ast.Node) (string, bool) {
 	switch x := n.(type) {
 	case *ast.BasicLit:
+		call, isArg := parent.(*ast.CallExpr)
+		if !isArg || !slices.Contains(call.Args, ast.Expr(x)) {
+			return "", false
+		}
 		value, ok := stringLiteral(x)
 		return value, ok && c.keys[value]
 	case *ast.SelectorExpr:
@@ -287,19 +292,7 @@ func (c *gateCensus) match(f *ast.File, stack []ast.Node) []string {
 
 func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 	scope := newFileScope(c.dir, f)
-	defs := map[ast.Expr]bool{}
-	if gen, ok := root.(*ast.GenDecl); ok {
-		for _, spec := range gen.Specs {
-			if vs, ok := spec.(*ast.ValueSpec); ok && len(vs.Names) == len(vs.Values) {
-				for _, value := range vs.Values {
-					if key, ok := stringLiteral(value); ok && c.keys[key] {
-						defs[value] = true
-					}
-				}
-			}
-		}
-	}
-	var uses []string
+	var uses, gateArgs []string
 	var gates, stores []token.Pos
 	var stack []ast.Node
 	ast.Inspect(root, func(n ast.Node) bool {
@@ -324,22 +317,22 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 				stores = append(stores, call.Pos())
 			}
 		}
-		if lit, ok := n.(*ast.BasicLit); ok && defs[lit] {
-			return true
-		}
 		key, ok := c.resolve(scope, n, parent)
 		if !ok {
 			return true
 		}
 		class := c.useClass(scope, n, parent)
 		c.stats[astcensus.Key(c.rel, fn, class+":"+key)]++
-		if class == "use" {
+		switch {
+		case class == "use":
 			uses = append(uses, key)
+		case strings.HasPrefix(class, "gate:"):
+			gateArgs = append(gateArgs, class+":"+key)
 		}
 		return true
 	})
 	if len(uses) == 0 {
-		return nil
+		return gateArgs
 	}
 	c.uses += len(uses)
 	firstStore := token.Pos(0)
@@ -351,10 +344,10 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 	for _, pos := range gates {
 		if firstStore == 0 || pos < firstStore {
 			c.gated++
-			return nil
+			return gateArgs
 		}
 	}
-	return uses
+	return append(gateArgs, uses...)
 }
 
 // problems scans root and lists every census problem: rows that differ from the sites, registry findings and a
@@ -625,19 +618,13 @@ func TestGateCensusCountsOnlyConstRefsAndCallArgLiterals(t *testing.T) {
 	})
 }
 
-const whyTable = "a registry or data table: it lists feature keys as data and reads no organization state"
+const whyGateCall = "the gate call: a removed or moved gate call leaves this row stale"
 
-const whyKeyList = "the key list OperationalAllowed passes to Store.Decide, one decision per key"
-
-const whyScheduledJobsName = "the literal is the scheduled_jobs table name, not the feature key"
+const whyScheduledJobsName = "the literal is the scheduled_jobs table name in an error label or a proof case, not the feature key"
 
 const whyAuditLogAccount = "the literal is the audit_log provider budget account, not the feature key"
 
-const whyWebhooksQueue = "the literal is the webhooks queue name, not the feature key"
-
 const whyWorkGraphCompute = "the literal is the work_graph compute type, not the feature key"
-
-const whyAskDevCategory = "the literal is the ask_dev settings category, not the feature key"
 
 const whyEntitlementRead = "it is the entitlement read: it loads the feature row or state of the key that the gate callers decide on"
 
@@ -659,95 +646,128 @@ func addRows(rows map[string]astcensus.Row, rel, fn, why string, keys ...string)
 	}
 }
 
-// gateRows is every function that names a feature key without a licensing gate before its first store call, one row
-// per file, function and key with the count of its uses and the reason.
+// gateRows pins every gate call (a gate-argument key, by gate family) and lists every function that names a feature key
+// without a licensing gate before its first store call, one row per file, function and kind with its count and reason.
 func gateRows() map[string]astcensus.Row {
 	rows := map[string]astcensus.Row{}
-	addRows(rows, "internal/admincli/features.go", "<decl>", whyTable,
-		"acr_service_model", "agent_context_runtime", "api_access", "ask_dev", "ask_dev_contextual_entrypoints",
-		"ask_dev_wave_3_1", "audit_log", "basic_analytics", "byo_llm", "canonical_incident_ingestion", "capacity_forecast",
-		"custom_branding", "custom_retention", "customer_push_ingest", "data_export", "git_sync", "github_integration",
-		"gitlab_integration", "investment_view", "ip_allowlist", "jira_integration", "linear_integration",
-		"llm_categorization", "multi_org", "platform_model_fallback", "priority_support", "quadrant_analysis",
-		"scheduled_jobs", "sso_oidc", "sso_saml", "team_management", "webhooks", "work_graph", "work_items_sync")
-	addRows(rows, "internal/api/licensing/decide.go", "<decl>", whyTable,
-		"acr_service_model", "agent_context_runtime", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
-		"customer_push_ingest", "platform_model_fallback", "platform_model_fallback")
-	addRows(rows, "internal/api/licensing/registry.go", "<decl>", whyTable,
-		"agent_context_runtime", "api_access", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
-		"audit_log", "basic_analytics", "byo_llm", "canonical_incident_ingestion", "capacity_forecast", "custom_branding",
-		"custom_retention", "customer_push_ingest", "data_export", "git_sync", "github_integration", "gitlab_integration",
-		"investment_view", "ip_allowlist", "jira_integration", "linear_integration", "llm_categorization", "multi_org",
-		"priority_support", "quadrant_analysis", "scheduled_jobs", "sso_oidc", "sso_saml", "team_management", "webhooks",
-		"work_graph", "work_items_sync")
-	addRows(rows, "internal/api/licensing/registry.go", "EntitlementDecisionKeys", whyTable,
-		"acr_service_model", "agent_context_runtime", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
-		"canonical_incident_ingestion", "customer_push_ingest", "platform_model_fallback")
-	addRows(rows, "internal/api/orgs/entitlements_data.go", "<decl>", whyTable,
-		"agent_context_runtime", "api_access", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
-		"audit_log", "basic_analytics", "byo_llm", "canonical_incident_ingestion", "capacity_forecast", "custom_branding",
-		"custom_retention", "customer_push_ingest", "data_export", "git_sync", "github_integration", "gitlab_integration",
-		"investment_view", "ip_allowlist", "jira_integration", "linear_integration", "llm_categorization", "multi_org",
-		"priority_support", "quadrant_analysis", "scheduled_jobs", "sso_oidc", "sso_saml", "team_management", "webhooks",
-		"work_graph", "work_items_sync")
+	addRows(rows, "internal/api/externalingest/auth.go", "Deps.requireIngestScope", whyGateCall,
+		"gate:Store.Decide:customer_push_ingest")
+	addRows(rows, "internal/api/externalingest/handlers.go", "Deps.handleAcceptBatch", whyGateCall,
+		"gate:Store.Decide:canonical_incident_ingestion")
+	addRows(rows, "internal/api/externalingest/handlers.go", "Deps.handleAvailability", whyGateCall,
+		"gate:Store.Decide:canonical_incident_ingestion", "gate:Store.Decide:customer_push_ingest")
+	addRows(rows, "internal/api/externalingest/handlers.go", "Deps.handleValidate", whyGateCall,
+		"gate:Store.Decide:canonical_incident_ingestion")
+	addRows(rows, "internal/api/sso/gate.go", "handlers.entitled", whyGateCall,
+		"gate:ProcessHasFeature:sso_saml")
 	addRows(rows, "internal/api/sso/gate.go", "handlers.providerGate", whyRefusalBody,
 		"sso_saml")
 	addRows(rows, "internal/api/sso/gate.go", "handlers.requireEntitlement", whyRefusalBody,
 		"sso_saml")
+	addRows(rows, "internal/api/sso/sso.go", "handlers.gate", whyGateCall,
+		"gate:ProcessHasFeature:sso_saml")
+	addRows(rows, "internal/api/sso/sso.go", "newHandlers", whyGateCall,
+		"gate:OrgHasFeature:sso_saml")
+	addRows(rows, "internal/api/syncadmin/create_config.go", "handlers.checkSchedule", whyGateCall,
+		"gate:OrgHasFeature:scheduled_jobs")
+	addRows(rows, "internal/api/syncadmin/repositories_write.go", "handlers.requireCanonicalIncident", whyGateCall,
+		"gate:Store.Decide:canonical_incident_ingestion")
 	addRows(rows, "internal/api/syncadmin/runs.go", "handlers.listJobs", whyScheduledJobsName,
 		"scheduled_jobs")
+	addRows(rows, "internal/api/syncadmin/syncadmin.go", "handlers.canonicalIncidentEnabled", whyGateCall,
+		"gate:Store.Decide:canonical_incident_ingestion")
+	addRows(rows, "internal/api/webhookintake/pagerduty.go", "Deps.handlePagerDutyWebhook", whyGateCall,
+		"gate:Store.Decide:canonical_incident_ingestion", "gate:Store.Decide:canonical_incident_ingestion")
 	addRows(rows, "internal/apiservice/acr/access.go", "principalAccessBody", whyResponseField,
 		"agent_context_runtime", "ask_dev")
 	addRows(rows, "internal/apiservice/acr/access.go", "principalAccessHandler", whyResponseField,
 		"agent_context_runtime", "ask_dev")
+	addRows(rows, "internal/apiservice/acr/access_store.go", "AccessStore.postgresFacts", whyGateCall,
+		"gate:Store.Decide:agent_context_runtime", "gate:Store.Decide:ask_dev")
 	addRows(rows, "internal/apiservice/acr/handlers.go", "entitlementHandler", whyResponseField,
 		"acr_service_model", "agent_context_runtime", "platform_model_fallback")
-	addRows(rows, "internal/apiservice/admin/orgdeletion_targets.go", "<decl>", whyScheduledJobsName,
-		"scheduled_jobs", "scheduled_jobs")
+	addRows(rows, "internal/apiservice/acr/store.go", "PostgresEntitlementStore.Lookup", whyGateCall,
+		"gate:Store.Decide:acr_service_model", "gate:Store.Decide:agent_context_runtime",
+		"gate:Store.Decide:platform_model_fallback")
+	addRows(rows, "internal/apiservice/acr/store.go", "PostgresEntitlementStore.Ready", whyGateCall,
+		"gate:Store.Decide:agent_context_runtime")
+	addRows(rows, "internal/apiservice/admin/auditlogs.go", "handlers.getAuditLog", whyGateCall,
+		"gate:admin requireFeature:audit_log")
+	addRows(rows, "internal/apiservice/admin/auditlogs.go", "handlers.getResourceAuditHistory", whyGateCall,
+		"gate:admin requireFeature:audit_log")
+	addRows(rows, "internal/apiservice/admin/auditlogs.go", "handlers.getUserAuditActivity", whyGateCall,
+		"gate:admin requireFeature:audit_log")
+	addRows(rows, "internal/apiservice/admin/auditlogs.go", "handlers.listAuditLogs", whyGateCall,
+		"gate:admin requireFeature:audit_log")
+	addRows(rows, "internal/apiservice/admin/ipallowlist.go", "handlers.checkIPAllowed", whyGateCall,
+		"gate:admin gatedOrg:ip_allowlist")
+	addRows(rows, "internal/apiservice/admin/ipallowlist.go", "handlers.createIPAllowlistEntry", whyGateCall,
+		"gate:admin gatedOrg:ip_allowlist")
+	addRows(rows, "internal/apiservice/admin/ipallowlist.go", "handlers.deleteIPAllowlistEntry", whyGateCall,
+		"gate:admin gatedOrg:ip_allowlist")
+	addRows(rows, "internal/apiservice/admin/ipallowlist.go", "handlers.getIPAllowlistEntry", whyGateCall,
+		"gate:admin gatedOrg:ip_allowlist")
+	addRows(rows, "internal/apiservice/admin/ipallowlist.go", "handlers.listIPAllowlist", whyGateCall,
+		"gate:admin gatedOrg:ip_allowlist")
+	addRows(rows, "internal/apiservice/admin/ipallowlist.go", "handlers.updateIPAllowlistEntry", whyGateCall,
+		"gate:admin gatedOrg:ip_allowlist")
+	addRows(rows, "internal/apiservice/admin/llmsettings.go", "handlers.byoLLMAccessOrg", whyGateCall,
+		"gate:FeatureFlagState:byo_llm")
+	addRows(rows, "internal/apiservice/admin/pagerduty_authorize.go", "handlers.requireCanonicalIncidentIngestion", whyGateCall,
+		"gate:LoadState/Decide:canonical_incident_ingestion", "gate:LoadState/Decide:canonical_incident_ingestion")
+	addRows(rows, "internal/apiservice/admin/retention.go", "handlers.createRetentionPolicy", whyGateCall,
+		"gate:admin gatedOrg:custom_retention")
+	addRows(rows, "internal/apiservice/admin/retention.go", "handlers.deleteRetentionPolicy", whyGateCall,
+		"gate:admin gatedOrg:custom_retention")
+	addRows(rows, "internal/apiservice/admin/retention.go", "handlers.executeRetentionPolicy", whyGateCall,
+		"gate:admin gatedOrg:custom_retention")
+	addRows(rows, "internal/apiservice/admin/retention.go", "handlers.getRetentionPolicy", whyGateCall,
+		"gate:admin gatedOrg:custom_retention")
+	addRows(rows, "internal/apiservice/admin/retention.go", "handlers.listRetentionPolicies", whyGateCall,
+		"gate:admin gatedOrg:custom_retention")
+	addRows(rows, "internal/apiservice/admin/retention.go", "handlers.listRetentionResourceTypes", whyGateCall,
+		"gate:ProcessHasFeature:custom_retention", "gate:admin requireFeature:custom_retention")
+	addRows(rows, "internal/apiservice/admin/retention.go", "handlers.updateRetentionPolicy", whyGateCall,
+		"gate:admin gatedOrg:custom_retention")
+	addRows(rows, "internal/apiservice/admin/servicemodel.go", "handlers.loadServiceModelState", whyGateCall,
+		"gate:LoadState/Decide:acr_service_model", "gate:LoadState/Decide:acr_service_model",
+		"gate:LoadState/Decide:agent_context_runtime", "gate:LoadState/Decide:agent_context_runtime")
 	addRows(rows, "internal/apiservice/admin/servicemodel.go", "handlers.putServiceModel", whyGateInCallee,
 		"acr_service_model", "acr_service_model")
 	addRows(rows, "internal/apiservice/admin/servicemodel.go", "loadServiceModelOverride", whyOverrideRead,
 		"acr_service_model")
-	addRows(rows, "internal/apiservice/admin/settings.go", "<decl>", whyAskDevCategory,
-		"ask_dev")
-	addRows(rows, "internal/apiservice/admin/settings.go", "rejectSettingsCategory", whyAskDevCategory,
-		"ask_dev")
+	addRows(rows, "internal/apiservice/customerpush/gate.go", "handlers.requireAccess", whyGateCall,
+		"gate:FeatureFlagState:customer_push_ingest")
 	addRows(rows, "internal/auth/identity/oidc/entitlement.go", "LicensingEntitlements.DeniedDetail", whyRefusalBody,
 		"sso_saml")
+	addRows(rows, "internal/auth/identity/oidc/entitlement.go", "LicensingEntitlements.SSOAllowed", whyGateCall,
+		"gate:OrgHasFeature:sso_saml", "gate:ProcessHasFeature:sso_saml")
+	addRows(rows, "internal/auth/identity/saml/entitlements.go", "LicensingEntitlements.OrgHasSSO", whyGateCall,
+		"gate:OrgHasFeature:sso_saml", "gate:ProcessHasFeature:sso_saml")
 	addRows(rows, "internal/auth/identity/saml/entitlements.go", "notLicensedBody", whyRefusalBody,
 		"sso_saml")
-	addRows(rows, "internal/cigates/docstools/queuemap.go", "<decl>", whyWebhooksQueue,
-		"webhooks", "webhooks")
 	addRows(rows, "internal/llmorgsettings/featuregate.go", "loadByoLLMFeatureState", whyEntitlementRead,
 		"byo_llm", "byo_llm")
+	addRows(rows, "internal/llmorgsettings/modelgate.go", "PgSource.Inputs", whyGateCall,
+		"gate:Store.Decide:acr_service_model", "gate:Store.Decide:platform_model_fallback")
+	addRows(rows, "internal/providersync/incident_entitlement.go", "PostgresIncidentEntitlement.require", whyGateCall,
+		"gate:LoadState/Decide:canonical_incident_ingestion", "gate:LoadState/Decide:canonical_incident_ingestion")
 	addRows(rows, "internal/providersync/launchdarkly_route.go", "LaunchDarklyRouteHandler.Collect", whyAuditLogAccount,
-		"audit_log")
-	addRows(rows, "internal/providersync/request_plan.go", "ProviderRequestPlan", whyAuditLogAccount,
 		"audit_log")
 	addRows(rows, "internal/queryapi/reports/writeproofcases/cases.go", "Build", whyScheduledJobsName,
 		"scheduled_jobs", "scheduled_jobs")
-	addRows(rows, "internal/queryapi/reports/writeproofcases/cases.go", "tables", whyScheduledJobsName,
-		"scheduled_jobs")
 	addRows(rows, "internal/scheduler/fixed/ask_dev_admission.go", "postgresAskDevRetentionAdmission.State", whyEntitlementRead,
 		"ask_dev")
 	addRows(rows, "internal/scheduler/sync/materializer.go", "canonicalIncidentDecisionForUpdateViaLicensing", whyEntitlementRead,
 		"canonical_incident_ingestion")
-	addRows(rows, "internal/storage/postgres/api_authorization.go", "apiPosture", whyScheduledJobsName,
-		"scheduled_jobs")
-	addRows(rows, "internal/storage/postgres/domain_authorization.go", "coordinatorPosture", whyScheduledJobsName,
-		"scheduled_jobs")
-	addRows(rows, "internal/storage/postgres/domain_authorization.go", "domainPosture", whyScheduledJobsName,
-		"scheduled_jobs")
-	addRows(rows, "internal/storage/postgres/query_api_authorization.go", "queryAPIPosture", whyScheduledJobsName,
-		"scheduled_jobs")
-	addRows(rows, "internal/streamhandlers/external_postgres.go", "<decl>", whyKeyList,
-		"canonical_incident_ingestion", "customer_push_ingest")
+	addRows(rows, "internal/scheduler/sync/materializer.go", "canonicalIncidentDecisionForUpdateViaLicensing", whyGateCall,
+		"gate:LoadState/Decide:canonical_incident_ingestion", "gate:LoadState/Decide:canonical_incident_ingestion")
+	addRows(rows, "internal/scheduler/sync/materializer.go", "canonicalIncidentDecisionViaLicensing", whyGateCall,
+		"gate:LoadState/Decide:canonical_incident_ingestion", "gate:LoadState/Decide:canonical_incident_ingestion")
 	addRows(rows, "internal/syncbudget/providers.go", "estimateLaunchDarkly", whyAuditLogAccount,
 		"audit_log")
 	addRows(rows, "internal/syncdispatchruntime/native_finalize_sync_run.go", "NativeFinalizeSyncRunService.insertComputeCheckpoint", whyWorkGraphCompute,
 		"work_graph")
-	addRows(rows, "internal/workerservice/operational.go", "buildOperationalWorker", whyWebhooksQueue,
-		"webhooks")
 	return rows
 }
 
@@ -760,7 +780,7 @@ func TestEveryFunctionNamingAFeatureKeyCallsTheGateFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	census.minFiles, census.minUses, census.minGated = 2800, 150, 3
+	census.minFiles, census.minUses, census.minGated = 2800, 25, 3
 	problems, err := census.problems(root, gateRows())
 	if err != nil {
 		t.Fatal(err)

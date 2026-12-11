@@ -97,8 +97,8 @@ func manifestValue(value string) (int64, string) {
 	return n, ""
 }
 
-// SplitManifest is load_providersync_test_shard_manifest (providersync) or load_split_test_shard_manifest TARGET of
-// ci/check_go.sh: the shards, integration-test-weight and ordinary-test-weight rows, once each, positive, two shards or more.
+// SplitManifest reads a target's test shard manifest, as the bash loaders of ci/check_go.sh read it before CHAOS-15237: the
+// shards, integration-test-weight and ordinary-test-weight rows, once each, positive, two shards or more.
 func SplitManifest(t SplitTarget) (SplitManifestRows, Result) {
 	label := t.manifestLabel()
 	path := t.Manifest.Path
@@ -171,7 +171,7 @@ type measuredRow struct {
 	centis int64
 }
 
-// measuredWeights is load_providersync_measured_weights: "TestName<TAB>seconds" rows (a final line with no newline is read
+// measuredWeights reads the providersync measured weights: "TestName<TAB>seconds" rows (a final line with no newline is read
 // too), each a top-level test name once with a positive number of at most two decimals, read in 10 ms units, none over the
 // shard budget.
 func (t SplitTarget) measuredWeights() ([]measuredRow, Result) {
@@ -221,13 +221,13 @@ func (t SplitTarget) measuredWeights() ([]measuredRow, Result) {
 	return rows, Result{}
 }
 
-// awkCentis is awk's printf "%d", s * 100 + 0.5: the seconds in 10 ms units, rounded half up. A value past int64 reads as
-// the largest one (it is over any budget).
+// awkCentis is awk's printf "%d", s * 100 + 0.5: the seconds in 10 ms units, rounded half up. Past int64, GNU awk and mawk (as
+// on CI) print a count bash's [ -gt 0 ] cannot read, so the loader refuses the row as not positive: 0 here.
 func awkCentis(secs string) int64 {
 	f, _ := strconv.ParseFloat(secs, 64)
 	v := f*100 + 0.5
-	if v >= 9.2e18 {
-		return 1<<63 - 1
+	if v >= 0x1p63 {
+		return 0
 	}
 	return int64(v)
 }

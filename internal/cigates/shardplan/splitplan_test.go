@@ -230,7 +230,7 @@ func TestSplitPlanRefusesAProvidersyncShardOverTheBudget(t *testing.T) {
 		psManifest+" or refresh "+psWeights)
 }
 
-// A shard that plans no test fails after the scope line, as split_plan_scope prints it.
+// A shard that plans no test fails after the scope line is printed.
 func TestSplitPlanFailsAShardThatPlansNothingAfterTheScopeLine(t *testing.T) {
 	t.Parallel()
 	r, _ := shardplan.SplitPlan(dailyTarget("shards\t3\nintegration-test-weight\t100\nordinary-test-weight\t1\n"),
@@ -256,4 +256,15 @@ func TestSplitPlanRefusesMalformedRecords(t *testing.T) {
 			t.Errorf("records %q: exit %d, stderr %q, assignment %q", in, r.Code, r.Stderr, assign)
 		}
 	}
+}
+
+// A 10 ms count past int64 is refused as not positive, as the bash refuses what awk prints for it on CI; a count just under it
+// is read and meets the per-test budget.
+func TestSplitPlanRefusesAWeightPastInt64AsNotPositive(t *testing.T) {
+	t.Parallel()
+	recs := records("TestA", "integration", "TestB", "integration")
+	r, _ := shardplan.SplitPlan(providerTarget(psRows, "TestA\t1\nTestB\t100000000000000000\n"), recs)
+	refusedWith(t, "1e17 s", r, "provider test weights "+psWeights+":2 seconds must be positive")
+	r, _ = shardplan.SplitPlan(providerTarget(psRows, "TestA\t1\nTestB\t90000000000000000\n"), recs)
+	refusedWith(t, "9e16 s", r, "providersync test 'TestB' measures 90000000000000000 s, over the shard budget of 990 s (75% of the go test timeout); one test cannot be split, so speed it up")
 }

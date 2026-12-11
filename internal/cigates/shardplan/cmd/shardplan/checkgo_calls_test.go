@@ -42,6 +42,8 @@ var checkGoPlannerFunctions = []string{
 	"race_shard_packages", "check_race_shard_plan", "go_run_name_ok", "byte_len", "go_run_name_chunks", "go_test_run_chunks",
 	"check_race_shard", "check_race_weights_text", "check_race_weights_rows", "check_providersync_race_shard", "auth_leg_args",
 	"auth_leg_split_weights", "auth_leg_plan", "auth_leg_units",
+	"split_target_prefix", "go_test_name_ok", "discover_providersync_tests", "discover_split_tests", "split_plan_read",
+	"plan_providersync_test_shards", "plan_split_test_shards",
 }
 
 // checkGoPlannerSettings are the top-level settings of ci/check_go.sh the functions read, each one line.
@@ -51,6 +53,10 @@ var checkGoPlannerSettings = []string{
 	"GO_RACE_SERIAL_WEIGHTING", "GO_RACE_BATCH_OVERLAP", "GO_RACE_APART", "GO_RACE_EXCLUDED_PACKAGES", "AUTH_RACE_SPLITS",
 	"AUTH_RACE_SPLIT_WEIGHTS", "AUTH_RACE_INTEGRATION_WEIGHTS", "AUTH_RACE_INTEGRATION_SPLITS", "AUTH_RACE_INTEGRATION_SPLIT_WEIGHTS",
 	"SHARD_WEIGHTS_READ", "TEST_DEFW", "GO_TEST_LAX", "GO_RACE_LAX",
+	"DEV_HEALTH_GO_PROVIDER_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_PROVIDER_TEST_WEIGHTS", "DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET",
+	"DEV_HEALTH_GO_DAILY_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_WORKERSERVICE_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_QAPISERVER_TEST_SHARD_MANIFEST",
+	"DEV_HEALTH_GO_REMAINING_TEST_SHARD_MANIFEST", "PROVIDER_INTEGRATION_PACKAGE_KEY", "DAILY_INTEGRATION_PACKAGE_KEY",
+	"WORKERSERVICE_INTEGRATION_PACKAGE_KEY", "QAPISERVER_INTEGRATION_PACKAGE_KEY", "REMAINING_INTEGRATION_PACKAGE_KEY", "SPLIT_TEST_TARGETS",
 }
 
 // plannerStubs replace what the families do not test: the planner build (the recording stand-in instead), the security
@@ -85,7 +91,30 @@ var plannerFamilies = []struct {
 	{"auth-cut", false, `auth_leg_plan() { cat "${CELL_AUTH_PLANS}/$1"; }` + "\n(auth_leg_units race 1 3) >/dev/null || true\n(auth_leg_units race-integration 1 4) >/dev/null || true"},
 	{"providersync", false, "(check_providersync_race_shard 2 3) >/dev/null || true"},
 	{"race-leg", false, "MODULE_DIRS=(.)\n" + `race_shard_packages() { if [ -z "${5:-}" ]; then cat "${CELL_RACE_ITEMS}"; fi; }` + "\ncheck_providersync_race_shard() { :; }\ncheck_race_shard 1 1 >/dev/null"},
+	{"split", false, splitDriver},
 }
+
+// splitDriver plans providersync and each split target (CHAOS-15237) with their discovery I/O stubbed: a package's
+// integration build lists plain_test.go and tag_test.go (tag_test.go integration-only), whose top-level tests and tag-only hook
+// are the split fixtures (splitFixtures). Each target runs in its own subshell: the recording stand-in keeps a copy of the
+// -assign temp file, so split_plan_read finds no assignment and stops the target after its two calls.
+const splitDriver = `integration_test_files() {
+	declare -gA TEST_FILES_TAGGED=() TEST_FILE_TAG_ONLY=()
+	TEST_FILES_TAGGED["$2"]="plain_test.go"$'\n'"tag_test.go"$'\n'
+	TEST_FILE_TAG_ONLY["${ROOT}/${2#./}/tag_test.go"]=1
+}
+scan_listed_go_tests() {
+	local k="${2#"${ROOT}/"}"
+	k="${k//\//__}"
+	declare -gA SCAN_TESTS=() SCAN_RUNS=() SCAN_HOOK=()
+	SCAN_TESTS["$2/plain_test.go"]="$(cat "${CELL_SPLIT}/${k}.plain")"$'\n'
+	SCAN_TESTS["$2/tag_test.go"]="$(cat "${CELL_SPLIT}/${k}.tag")"$'\n'
+}
+split_package_hook() { cat "${CELL_SPLIT}/${1//\//__}.hook"; }
+(plan_providersync_test_shards) >/dev/null 2>&1 || true
+for t in "${SPLIT_TEST_TARGETS[@]}"; do
+	(plan_split_test_shards "${t}") >/dev/null 2>&1 || true
+done`
 
 // recordingPlanner is the stand-in for the built planner: it keeps each call and answers it with the verb (this test binary).
 const recordingPlanner = `#!/usr/bin/env bash
@@ -186,6 +215,12 @@ func checkGoPlannerScript(t *testing.T, text string) string {
 		}
 		b.WriteString(body)
 	}
+	// The split targets' state (CHAOS-15237): the PREFIX_* declarations the split wrappers and split_plan_read fill.
+	declares := regexp.MustCompile("(?ms)^for split_declare_target in .*?^PROVIDER_TEST_SHARD_COUNT=0$").FindString(text)
+	if declares == "" {
+		t.Fatal("ci/check_go.sh has no split target declarations from the split_declare_target loop to PROVIDER_TEST_SHARD_COUNT=0")
+	}
+	b.WriteString(declares + "\n")
 	b.WriteString(plannerStubs)
 	return b.String()
 }
@@ -273,6 +308,12 @@ func (in recordedInputs) plannerCellFiles(t *testing.T, dir string, keys []strin
 	sort.Strings(authIntegrationPlan)
 	write("auth-plans/race", lineText(authRacePlan))
 	write("auth-plans/race-integration", lineText(authIntegrationPlan))
+	for _, f := range in.splitFixtures(t) {
+		key := strings.ReplaceAll(f.pkg, "/", "__")
+		write("split/"+key+".plain", strings.Join(f.plain, "\n"))
+		write("split/"+key+".tag", strings.Join(f.tagged, "\n"))
+		write("split/"+key+".hook", f.hook)
+	}
 	tmp := filepath.Join(dir, "tmp")
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		t.Fatal(err)
@@ -285,6 +326,7 @@ func (in recordedInputs) plannerCellFiles(t *testing.T, dir string, keys []strin
 		"CELL_AUTH_RACE_LIST=" + write("auth-race.txt", lineText(importPathsOf(authRace))), "CELL_NAMES=" + filepath.Join(dir, "names"),
 		"CELL_PS_JSON=" + write("ps.json", lineText(stream)), "CELL_TEST_PLAN=" + write("test-plan.txt", lineText(testPlan)),
 		"CELL_RACE_ITEMS=" + write("race-items.txt", lineText(raceItems)), "CELL_AUTH_PLANS=" + filepath.Join(dir, "auth-plans"),
+		"CELL_SPLIT=" + filepath.Join(dir, "split"),
 	}
 }
 
@@ -508,7 +550,59 @@ func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]p
 			"rowprefix": key + "\t", "rowunit": "s", "label": "ci/go_race_split_weights.tsv (" + key + ")"})
 		return key
 	})
+	for _, f := range in.splitFixtures(t) {
+		add("split", "split-manifest", map[string]string{"target": f.target, "manifest": f.manifest})
+		flags := map[string]string{"target": f.target, "prefix": f.prefix, "manifest": f.manifest, "unfiltered": f.hook, "assign": "@any"}
+		if f.target == "providersync" {
+			flags["weights"], flags["budget"] = filepath.Join(in.root, "ci", "go_providersync_test_weights.tsv"), "99000"
+		}
+		var records []string
+		for _, n := range f.plain {
+			records = append(records, n+"\tordinary")
+		}
+		for _, n := range f.tagged {
+			records = append(records, n+"\tintegration")
+		}
+		sort.Strings(records)
+		expected["split"] = append(expected["split"], wantCall{verb: "split-plan", flags: flags, stdin: lineText(records)})
+	}
 	return expected
+}
+
+// splitFixture is the discovered tests of one target the split family plans: its untagged and integration-tagged top-level
+// tests and its tag-only hook.
+type splitFixture struct {
+	target   string
+	prefix   string
+	pkg      string
+	manifest string
+	hook     string
+	plain    []string
+	tagged   []string
+}
+
+// splitFixtures are the targets in the order check_go.sh plans them. providersync's tagged tests are the rows of its measured
+// weights plus four unmeasured ones, so its plan stays under the budget and every row names a discovered test.
+func (in recordedInputs) splitFixtures(t *testing.T) []splitFixture {
+	t.Helper()
+	var measured []string
+	for _, f := range tableRows(t, filepath.Join(in.root, "ci", "go_providersync_test_weights.tsv")) {
+		measured = append(measured, f[0])
+	}
+	names := func(kind string, n int) []string {
+		var out []string
+		for i := 0; i < n; i++ {
+			out = append(out, fmt.Sprintf("TestZzSplit%s%02d", kind, i))
+		}
+		return out
+	}
+	return []splitFixture{
+		{"providersync", "PROVIDER", "internal/providersync", filepath.Join(in.root, "ci", "go_providersync_test_shards.tsv"), "internal/providersync/zz_integration_test.go TestMain", names("Plain", 3), append(measured, names("Tagged", 4)...)},
+		{"daily", "DAILY", "internal/jobs/metrics/daily", filepath.Join(in.root, "ci", "go_daily_test_shards.tsv"), "", names("Plain", 3), names("Tagged", 12)},
+		{"workerservice", "WORKERSERVICE", "internal/workerservice", filepath.Join(in.root, "ci", "go_workerservice_test_shards.tsv"), "", names("Plain", 2), names("Tagged", 6)},
+		{"queryapiserver", "QAPISERVER", "internal/queryapi/server", filepath.Join(in.root, "ci", "go_queryapi_server_test_shards.tsv"), "", names("Plain", 2), names("Tagged", 6)},
+		{"remaining", "REMAINING", "internal/jobs/metrics/remaining", filepath.Join(in.root, "ci", "go_remaining_test_shards.tsv"), "internal/jobs/metrics/remaining/zz_integration_test.go init", names("Plain", 2), names("Tagged", 6)},
+	}
 }
 
 // wiringProblems checks each captured call against the expected call of its site: the same verb, the same flags with the
@@ -546,6 +640,8 @@ func (in recordedInputs) wiringProblems(t *testing.T, calls map[string][]planner
 				switch {
 				case !ok:
 					problems = append(problems, fmt.Sprintf("%s: -%s %q, which the site does not pass", name, flag, value))
+				case expect == "@any":
+					// A temp file the site makes (split-plan -assign): the recording stand-in keeps a copy, so only its presence is checked.
 				case expect == "@stream":
 					if sortedText(readFile(t, value)) != stream {
 						problems = append(problems, fmt.Sprintf("%s: -%s is not the rows of ci/go_race_weights.d", name, flag))
@@ -627,6 +723,11 @@ func TestCheckGoPlannerCallsSeeAPlantedWiringEdit(t *testing.T) {
 		{"test guard -failthresh", `-failthresh "${DEV_HEALTH_GO_TEST_UNWEIGHTED_FAIL_SECONDS:-45}"`, "-failthresh 46", "test-guard", "-failthresh"},
 		{"test plan -defw", `-defw "${TEST_DEFW:-1}"`, "-defw 7", "test-plan", "-defw"},
 		{"test guard -warnonly", `-warnonly "${SHARD_WEIGHTS_READ:-}"`, "-warnonly 1", "test-guard", "-warnonly"},
+		{"providersync -budget", `-budget "${DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET}"`, "-budget 99001", "split", "-budget"},
+		{"providersync -unfiltered", `-unfiltered "${PROVIDER_UNFILTERED}"`, `-unfiltered ""`, "split", "-unfiltered"},
+		{"split -prefix", `-prefix "${prefix}"`, "-prefix DAILY", "split", "-prefix"},
+		{"split plan -manifest", `-manifest "${!manifest_var}" -unfiltered`, `-manifest "${DEV_HEALTH_GO_DAILY_TEST_SHARD_MANIFEST}" -unfiltered`, "split", "-manifest"},
+		{"providersync records", `"${PROVIDER_TEST_CLASS[${test_name}]}"`, `"integration"`, "split", "stdin"},
 	} {
 		if strings.Count(text, plant.from) != 1 {
 			t.Fatalf("%s: ci/check_go.sh holds %q %d times, not once: update this plant", plant.name, plant.from, strings.Count(text, plant.from))

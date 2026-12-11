@@ -24,8 +24,8 @@ want_password='AUTH PASSWORD on the restored copy: old password accepted=0 of 1,
 want_attempt_names='["auth-old","auth-new"]'
 want_hash_null=1
 
-# leak_shapes: a JWT (at a token boundary, a header that starts with an encoded { or whitespace, any claims segment of 3 or more characters, also one padded with spaces after the dot), a postgres DSN that carries a password, and a password= keyword or query value in any case and with any prefix (PGPASSWORD=, db_password=); any non-space first value character counts (fail closed), also ; and &.
-leak_shapes='(^|[^A-Za-z0-9_-])(eyJ|eyAi|ewo|IHsi|ICB7|CXs|Cns|DQp7)[A-Za-z0-9_-]*\.[[:space:]]*[A-Za-z0-9_-]{3,}\.|postgres(ql)?://[^[:space:]/@]+:[^[:space:]@]+@|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd][[:space:]]*=[[:space:]]*[^[:space:]]'
+# leak_shapes: a JWT (at a token boundary: the start of a line, a character outside [A-Za-z0-9_-], a JSON escape \n \r \t \b \f or \uXXXX, or a percent-encoded byte; a header that starts with an encoded { or whitespace, any claims segment of 3 or more characters, also one padded with spaces after the dot), a postgres DSN that carries a password, and a password= keyword or query value in any case and with any prefix (PGPASSWORD=, db_password=); any non-space first value character counts (fail closed), also ; and &.
+leak_shapes='(^|[^A-Za-z0-9_-]|\\[nrtbf]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})(eyJ|eyAi|ewo|IHsi|ICB7|CXs|Cns|DQp7)[A-Za-z0-9_-]*\.[[:space:]]*[A-Za-z0-9_-]{3,}\.|postgres(ql)?://[^[:space:]/@]+:[^[:space:]@]+@|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd][[:space:]]*=[[:space:]]*[^[:space:]]'
 
 # end_record closes every private NUL list: a reader that did not reach it stopped early (a read error looks like EOF to read).
 # A path record always starts with its directory and "/", so this record is never a path.
@@ -36,9 +36,9 @@ end_record=':end'
 # non-empty string is a secret, at any length": the drill writes only drill-made secrets (attempt-secrets.json: value;
 # drill-password-secrets.json: old, new) beside those four keys, so no short non-secret field exists to false-positive, and a
 # future secret of any length or shape is covered without a list of its key. A key of the four that holds an object or an array
-# is still searched (fail closed). The empty string is dropped: an empty line in the values file would match every file. A string holding a newline is split on it and only fragments of 4 or more characters are kept (a 1-3 character fragment would match almost every file).
+# is still searched (fail closed). The empty string is dropped: an empty line in the values file would match every file. A string holding a newline or a carriage return is split on them and only fragments of 4 or more characters are kept (a 1-3 character fragment would match almost every file).
 # shellcheck disable=SC2016 # a jq program, not shell text
-leak_jq='def vals: if type == "object" then to_entries[] | (.key | IN("email", "principal_id", "credential_id", "name")) as $skip | .value | if $skip and type == "string" then empty else vals end elif type == "array" then .[] | vals elif type == "string" then (if contains("\n") then split("\n")[] | select(length >= 4) else select(length > 0) end) else empty end;
+leak_jq='def vals: if type == "object" then to_entries[] | (.key | IN("email", "principal_id", "credential_id", "name")) as $skip | .value | if $skip and type == "string" then empty else vals end elif type == "array" then .[] | vals elif type == "string" then (if test("[\r\n]") then [splits("[\r\n]+")][] | select(length >= 4) else select(length > 0) end) else empty end;
   if length != 1 then error("want exactly one JSON document") else .[0] | vals end'
 
 # leak_values writes the secret values to look for into a 0600 file (never echoed, never in argv): the values the drill

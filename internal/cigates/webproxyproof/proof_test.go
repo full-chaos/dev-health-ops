@@ -130,29 +130,57 @@ func TestAuthWebProxyProofStackHasNoHostGlobalName(t *testing.T) {
 // keep them OFF (chris: login does not switch to the control plane until social login works).
 // CHAOS-13107: compose.yml turns production's set on (sessions, local login, credentials and social: the
 // local stack signs users in through auth-service, as production does); OIDC and SAML stay off there.
+var (
+	proxyFlagOn            = regexp.MustCompile(`(?im)^\s*AUTH_PROXY_(SESSIONS|LOCAL_LOGIN|CREDENTIALS|SOCIAL|OIDC|SAML)\s*[:=]\s*["']?(true|1|on)\b`)
+	proxyFlagOnButSessions = regexp.MustCompile(`(?im)^\s*AUTH_PROXY_(OIDC|SAML)\s*[:=]\s*["']?(true|1|on)\b`)
+)
+
+// proxyFlagOnProblems names each auth proxy flag the venue file rel turns on that it must keep off.
+func proxyFlagOnProblems(rel string, raw []byte) []string {
+	re := proxyFlagOn
+	if rel == "compose.yml" {
+		re = proxyFlagOnButSessions
+	}
+	if m := re.Find(raw); m != nil {
+		return []string{rel + " turns an auth proxy flag on: " + strings.TrimSpace(string(m))}
+	}
+	return nil
+}
+
 func TestAuthProxyFlagsAreOffOutsideTheProofOverrides(t *testing.T) {
 	root := authProofRoot(t)
-	on := regexp.MustCompile(`(?im)^\s*AUTH_PROXY_(SESSIONS|LOCAL_LOGIN|CREDENTIALS|SOCIAL|OIDC|SAML)\s*[:=]\s*["']?(true|1|on)\b`)
-	onButSessions := regexp.MustCompile(`(?im)^\s*AUTH_PROXY_(OIDC|SAML)\s*[:=]\s*["']?(true|1|on)\b`)
 	for _, rel := range []string{"compose.yml", "ci/auth_compose_proof.override.yml", "deploy/helm/dev-health/values.yaml"} {
 		raw, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			t.Fatal(err)
 		}
-		re := on
-		if rel == "compose.yml" {
-			re = onButSessions
-		}
-		if m := re.Find(raw); m != nil {
-			t.Errorf("%s turns an auth proxy flag on: %q", rel, strings.TrimSpace(string(m)))
+		for _, problem := range proxyFlagOnProblems(rel, raw) {
+			t.Error(problem)
 		}
 	}
 	over, err := os.ReadFile(filepath.Join(root, "ci", "auth_webproof_compose.override.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !on.Match(over) {
+	if !proxyFlagOn.Match(over) {
 		t.Error("the proof override does not turn the proxy flags on, so the proof would not exercise the proxy")
+	}
+}
+
+// AUTH_PROXY_OAUTH stays dark in every venue: a planted on line is refused in compose.yml and in the other venue files,
+// while compose.yml keeps production's four on.
+func TestAuthProxyFlagCheckRefusesAPlantedOAuthFlag(t *testing.T) {
+	for _, rel := range []string{"compose.yml", "ci/auth_compose_proof.override.yml", "deploy/helm/dev-health/values.yaml"} {
+		for _, line := range []string{`      AUTH_PROXY_OAUTH: "true"`, "AUTH_PROXY_OAUTH=1"} {
+			if len(proxyFlagOnProblems(rel, []byte("services:\n"+line+"\n"))) == 0 {
+				t.Errorf("%s: %q is not refused", rel, line)
+			}
+		}
+	}
+	production := "      AUTH_PROXY_SESSIONS: \"true\"\n      AUTH_PROXY_LOCAL_LOGIN: \"true\"\n      AUTH_PROXY_CREDENTIALS: \"true\"\n" +
+		"      AUTH_PROXY_SOCIAL: \"true\"\n"
+	if problems := proxyFlagOnProblems("compose.yml", []byte(production)); len(problems) != 0 {
+		t.Errorf("compose.yml's production set is refused: %v", problems)
 	}
 }
 

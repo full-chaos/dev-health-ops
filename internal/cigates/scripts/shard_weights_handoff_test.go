@@ -215,8 +215,8 @@ func TestShardWeightsHandoffPackOfAMissOrAnErrorWritesNoBundleAndEmptyOutputs(t 
 		src string
 		why string
 	}{
-		"a miss (exit 3)":              {"3", handoffArtifact(t, "", nil), "stub failure"},
-		"an error (exit 4)":            {"4", handoffArtifact(t, "", nil), "exited 4"},
+		"a miss (exit 3)":         {"3", handoffArtifact(t, "", nil), "stub failure"},
+		"an error (exit 4)":       {"4", handoffArtifact(t, "", nil), "exited 4"},
 		"a missing package table": {"0", handoffArtifact(t, "test-packages.tsv", nil), "test-packages.tsv"},
 	} {
 		r, o, bundleDir := pack(t, c.src, c.rc)

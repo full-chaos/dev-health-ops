@@ -106,7 +106,7 @@ type changeCaller struct {
 // CredentialRoutes returns go-api's password and e-mail verification routes.
 // Each registration is on a line of its own.
 func CredentialRoutes(deps CredentialDeps) ([]httpapi.Route, error) {
-	if deps.Flows == nil || deps.Sessions == nil || deps.Users == nil || deps.Issuer == nil || deps.Actors == nil {
+	if deps.Flows == nil || deps.Sessions == nil || deps.Users == nil || deps.Issuer == nil || oauthgrant.NilActors(deps.Actors) {
 		return nil, errors.New("authapi: credential routes need flows, sessions, users, an issuer and an actor check")
 	}
 	if deps.Logger == nil {

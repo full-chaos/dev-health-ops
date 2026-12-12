@@ -130,7 +130,7 @@ func New(cfg Config) (*Store, error) {
 		return nil, errors.New("oauthgrant: a schema is required")
 	case cfg.Sessions == nil:
 		return nil, errors.New("oauthgrant: a session store is required")
-	case cfg.Actors == nil:
+	case NilActors(cfg.Actors):
 		return nil, errors.New("oauthgrant: an actor check is required")
 	}
 	logger := cfg.Logger

@@ -3,8 +3,10 @@ package local
 import (
 	"go/parser"
 	"go/token"
+	"maps"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/passwordwriters"
 )
 
@@ -29,6 +31,7 @@ func TestRaisesTokenVersionReadsTheSetClauseOnly(t *testing.T) {
 	}
 }
 
+// The split and runtime-prefixed literals read alike through FileSites and through the census's stack-form match.
 func TestCensusReadsASplitLiteralAsOneStatement(t *testing.T) {
 	const src = "package x\n" +
 		"var a = \"UPDATE users SET \" + \"password_hash = $2\"\n" +
@@ -51,5 +54,25 @@ func TestCensusReadsASplitLiteralAsOneStatement(t *testing.T) {
 	}
 	if raisesTokenVersion(sites[2].SQL) {
 		t.Errorf("runtime-prefixed writer without token_version passed: %q", sites[2].SQL)
+	}
+
+	fromFileSites := map[string]int{}
+	for _, site := range sites {
+		if kind, ok := passwordWriteKind(site); ok {
+			fromFileSites[astcensus.Key("x.go", "<decl>", kind)]++
+		}
+	}
+	rule := passwordWriteRule
+	rule.MinFiles = 0
+	found, _, err := astcensus.Scan(plantPasswordWriteTree(t, map[string]string{"x.go": src}), rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{
+		astcensus.Key("x.go", "<decl>", updateWithoutTokenVersion): 2,
+		astcensus.Key("x.go", "<decl>", updateRaisesTokenVersion):  1,
+	}
+	if !maps.Equal(fromFileSites, want) || !maps.Equal(found, want) {
+		t.Errorf("FileSites kinds %v, stack-form census %v, want both %v", fromFileSites, found, want)
 	}
 }

@@ -94,7 +94,11 @@ func TestUsersVerbsStillDialWhenNoUsersWriteIsRefused(t *testing.T) {
 }
 
 // A verb that calls an operator method which writes users must be in
-// usersWriteVerbs, so a new write verb cannot skip the pre-dial refusal.
+// usersWriteVerbs, so a new write verb cannot skip the pre-dial refusal. Every
+// selector of a verb name counts once, so a method value or a parenthesized
+// call is a site too. No receiver is checked: any type's selector of the name
+// counts, which fails closed. Declarations and keyed literal fields are not
+// selectors and are not counted.
 var usersWriteCallRule = astcensus.Rule{
 	Dirs:     []string{"internal/adminops"},
 	MinFiles: 10,
@@ -103,11 +107,7 @@ var usersWriteCallRule = astcensus.Rule{
 }
 
 func matchUsersWriteCall(_ *ast.File, stack []ast.Node) []string {
-	call, ok := stack[len(stack)-1].(*ast.CallExpr)
-	if !ok {
-		return nil
-	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	sel, ok := stack[len(stack)-1].(*ast.SelectorExpr)
 	if !ok {
 		return nil
 	}
@@ -158,6 +158,43 @@ func TestUsersWriteCallCensusNamesAPlantedVerb(t *testing.T) {
 	want := astcensus.Key("internal/adminops/x.go", "runUsersPurge", "calls Operator.DeleteUser") + ": found 1, no row"
 	if len(problems) != 1 || problems[0] != want {
 		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
+}
+
+func TestUsersWriteCallCensusNamesEveryReferenceForm(t *testing.T) {
+	for _, tc := range []struct{ name, source, fn string }{
+		{"method value", "package adminops\n\nfunc runValue(op *Operator) {\n\tdel := op.DeleteUser\n\tdel(nil)\n}\n", "runValue"},
+		{"passed value", "package adminops\n\nfunc runPassed(op *Operator) {\n\tretry(nil, op.DeleteUser)\n}\n", "runPassed"},
+		{"parenthesized call", "package adminops\n\nfunc runParen(op *Operator) {\n\t(op.DeleteUser)(nil)\n}\n", "runParen"},
+		{"control other name", "package adminops\n\nfunc runOther(op *Operator) {\n\top.Delete(nil)\n}\n", ""},
+		{"control declaration", "package adminops\n\nfunc (o *Operator) DeleteUser() {}\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "internal", "adminops", "x.go")
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.source), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rule := usersWriteCallRule
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.fn == "" {
+				if len(problems) != 0 {
+					t.Fatalf("problems %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/adminops/x.go", tc.fn, "calls Operator.DeleteUser") + ": found 1, no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems %q, want exactly %q", problems, want)
+			}
+		})
 	}
 }
 

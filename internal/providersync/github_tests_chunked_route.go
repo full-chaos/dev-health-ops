@@ -1704,6 +1704,161 @@ func githubTestsFinalMetadataBatch(claim Claim, cursor githubTestsChunkCursor) (
 	}, nil
 }
 
+// githubTestsChunkBounds are the bounds of one CollectChunks walk, resolved from the handler for the claim's mode and
+// dataset (githubTestsChunkBoundsOf).
+type githubTestsChunkBounds struct {
+	maxRuns              int
+	artifactListingPages int
+	maxArtifacts         int
+	jobPages             int
+	maxArtifactBytes     int64
+	maxWalkRecords       int
+	lateMaxPages         int
+	deletionCeiling      int
+	lookback             time.Duration
+	lateLookback         time.Duration
+}
+
+// githubTestsChunkBoundsOf resolves and checks the bounds of the handler for the claim. It sends no request: a
+// configuration that can never produce a correct walk is refused before the first provider call.
+func githubTestsChunkBoundsOf(handler GitHubTestsRouteHandler, claim Claim) (githubTestsChunkBounds, error) {
+	runsCeiling, walkCeiling := githubTestsMaxRuns, githubTestsMaxWalkRecords
+	if claim.Mode == "backfill" && claim.Dataset == "cicd" {
+		runsCeiling, walkCeiling = githubTestsBackfillMaxRuns, githubTestsBackfillMaxWalkRecords
+	}
+	if claim.Mode == "incremental" && claim.Dataset == "cicd" {
+		walkCeiling = githubTestsScheduledCicdMaxWalkRecords
+	}
+	maxRuns := handler.MaxRuns
+	if maxRuns == 0 {
+		maxRuns = runsCeiling
+	}
+	// The artifacts listing pages: the run budget's pages, except an incremental cicd claim with the default bound
+	// (githubTestsScheduledCicdArtifactPages). The run bound and the walk bound do not change.
+	artifactListingPages := (maxRuns + nativePerPage - 1) / nativePerPage
+	if handler.MaxRuns == 0 && claim.Mode == "incremental" && claim.Dataset == "cicd" {
+		artifactListingPages = githubTestsScheduledCicdArtifactPages
+	}
+	maxArtifacts := handler.MaxArtifactsPerRun
+	if maxArtifacts == 0 {
+		maxArtifacts = githubTestsMaxArtifacts
+	}
+	jobPages := handler.MaxJobPages
+	if jobPages == 0 {
+		jobPages = nativeMaxPages
+	}
+	maxArtifactBytes := handler.MaxArtifactBytes
+	if maxArtifactBytes <= 0 {
+		maxArtifactBytes = githubTestsMaxDownloadSize
+	}
+	if maxRuns < 1 || maxRuns > runsCeiling || maxArtifacts < 1 || maxArtifacts > githubTestsMaxArtifacts || jobPages < 1 || jobPages > nativeMaxPages {
+		return githubTestsChunkBounds{}, ErrInvalidConfiguration
+	}
+	maxWalkRecords := handler.MaxWalkRecords
+	if maxWalkRecords == 0 {
+		maxWalkRecords = walkCeiling
+	}
+	if maxWalkRecords < 1 || maxWalkRecords > walkCeiling {
+		return githubTestsChunkBounds{}, ErrInvalidConfiguration
+	}
+	lateMaxPages := handler.lateRerunMaxPages()
+	if lateMaxPages < 1 || lateMaxPages > githubTestsLateRerunMaxPages {
+		return githubTestsChunkBounds{}, ErrInvalidConfiguration
+	}
+	if err := validatePerRunPageBudget(
+		"MaxJobPages", jobPages, githubTestsPerRunPerPage, githubTestsMaxJobsPerRun,
+	); err != nil {
+		return githubTestsChunkBounds{}, err
+	}
+	return githubTestsChunkBounds{
+		maxRuns:              maxRuns,
+		artifactListingPages: artifactListingPages,
+		maxArtifacts:         maxArtifacts,
+		jobPages:             jobPages,
+		maxArtifactBytes:     maxArtifactBytes,
+		maxWalkRecords:       maxWalkRecords,
+		lateMaxPages:         lateMaxPages,
+		deletionCeiling:      maxWalkRecords / 20,
+		lookback:             handler.refreshLookback(),
+		lateLookback:         handler.lateRerunLookback(),
+	}, nil
+}
+
+// githubTestsChunkWalk is the state of one CollectChunks invocation, shared by its steps. It is built once
+// (newGitHubTestsChunkWalk) and never copied: the counting doer holds the addresses of requests and rateObserved, the
+// artifact prefetch the address of rateObserved, and client points at the one counted copy of the unit client.
+type githubTestsChunkWalk struct {
+	ctx          context.Context
+	handler      GitHubTestsRouteHandler
+	claim        Claim
+	normalizedAt time.Time
+	emit         func(ChunkRouteEmission) error
+	// client is the counted copy of the unit client: its Doer is the counting doer (newGitHubTestsChunkWalk).
+	client *providerfoundation.HTTPClient
+	// baseClient keeps the client under the counting doer: the artifact prefetch counts on a doer of its own over it.
+	baseClient *providerfoundation.HTTPClient
+	// invocationBaseRequests is the request total of the prior invocations; requests counts the wire attempts of this
+	// invocation (newGitHubTestsChunkWalk).
+	invocationBaseRequests int
+	requests               int
+	rateObserved           githubTestsRateObserver
+	rateFloor              *githubTestsRateFloorGate
+	// runPrefetch is the current run's artifact prefetch (CHAOS-14542); the defer of CollectChunks closes what a run left.
+	runPrefetch *githubTestsArtifactPrefetcher
+	// The repository path and id, the branch policy per target branch, and the configured artifact name prefixes.
+	root           string
+	repoID         string
+	policyCache    map[string]githubTestsPolicy
+	configPrefixes []string
+	// The bounds of the claim (githubTestsChunkBoundsOf).
+	githubTestsChunkBounds
+	// cursor is the one cursor of the walk: every step reads and writes it.
+	cursor githubTestsChunkCursor
+	// Resume state of this invocation (CHAOS-14316). firstPage: only the invocation's first page resumes from the cursor.
+	// The re-seek's free pages and its record credit ride the cursor (ReseekPages, RecordCredit; CHAOS-14385).
+	firstPage bool
+	// coalesceHeld: the last emission was coalescable, so the executor may still hold it.
+	coalesceHeld bool
+	// handlerOpenRan: the open phase ran in this invocation, so its line is logged (logGitHubTestsOpenPhase).
+	handlerOpenRan bool
+	// chunkPrefixCount is the prefix exclusions of the chunk being built, in memory only: never on the cursor or the
+	// prepared chunk, so it is never carried to a resume (CHAOS-14559).
+	chunkPrefixCount int
+}
+
+// newGitHubTestsChunkWalk builds the walk of one CollectChunks invocation on the decoded cursor: the configured
+// artifact name prefixes, and the counted copy of the unit client with its rate floor.
+func newGitHubTestsChunkWalk(
+	ctx context.Context,
+	handler GitHubTestsRouteHandler,
+	claim Claim,
+	client *providerfoundation.HTTPClient,
+	normalizedAt time.Time,
+	emit func(ChunkRouteEmission) error,
+	cursor githubTestsChunkCursor,
+) *githubTestsChunkWalk {
+	w := &githubTestsChunkWalk{ctx: ctx, handler: handler, claim: claim, normalizedAt: normalizedAt, emit: emit, cursor: cursor, firstPage: true}
+	configPrefixes, configPrefixesInvalid := githubTestsConfigExcludePrefixesChecked(claim)
+	if configPrefixesInvalid {
+		slog.Warn("sync configuration artifact exclude prefixes are not valid; no artifact name prefix applies",
+			"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID)
+	}
+	w.configPrefixes = configPrefixes
+	// invocationBaseRequests is the running total every PRIOR chunk
+	// invocation already persisted onto the cursor. requests below counts
+	// only THIS invocation's physical wire attempts (via the counting Doer
+	// wrapping client.Doer, below) -- cursor.Requests is stamped as their
+	// sum at every point this invocation reports it, so a retried or
+	// ultimately-failed attempt is never dropped from the total.
+	w.invocationBaseRequests = w.cursor.Requests
+	counted := *client
+	w.rateFloor = &githubTestsRateFloorGate{}
+	w.baseClient = client
+	counted.Doer = githubTestsChunkCountingDoer{delegate: client.Doer, attempts: &w.requests, observed: &w.rateObserved, floor: w.rateFloor}
+	w.client = &counted
+	return w
+}
+
 func (handler GitHubTestsRouteHandler) CollectChunks(
 	ctx context.Context,
 	claim Claim,
@@ -1735,80 +1890,12 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 	}
 	cursor = githubTestsRestorePagesEntered(cursor)
 	cursor.OpenSkipEvent = nil
-	configPrefixes, configPrefixesInvalid := githubTestsConfigExcludePrefixesChecked(claim)
-	if configPrefixesInvalid {
-		slog.Warn("sync configuration artifact exclude prefixes are not valid; no artifact name prefix applies",
-			"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID)
-	}
-	// invocationBaseRequests is the running total every PRIOR chunk
-	// invocation already persisted onto the cursor. requests below counts
-	// only THIS invocation's physical wire attempts (via the counting Doer
-	// wrapping client.Doer, below) -- cursor.Requests is stamped as their
-	// sum at every point this invocation reports it, so a retried or
-	// ultimately-failed attempt is never dropped from the total.
-	invocationBaseRequests := cursor.Requests
-	requests := 0
-	counted := *client
-	var rateObserved githubTestsRateObserver
-	rateFloor := &githubTestsRateFloorGate{}
-	// baseClient keeps the client under the counting doer: the artifact prefetch counts on a doer of its own over it.
-	baseClient := client
-	counted.Doer = githubTestsChunkCountingDoer{delegate: client.Doer, attempts: &requests, observed: &rateObserved, floor: rateFloor}
-	client = &counted
+	w := newGitHubTestsChunkWalk(ctx, handler, claim, client, normalizedAt, emit, cursor)
 	// runPrefetch is the current run's artifact prefetch (CHAOS-14542). A run that ends early leaves it to this defer,
 	// which cancels it, waits for it and counts the requests it sent.
-	var runPrefetch *githubTestsArtifactPrefetcher
-	defer func() { requests += runPrefetch.close() }()
-	// chunkPrefixCount is the prefix exclusions of the chunk being built, in memory only: never on the cursor or the
-	// prepared chunk, so it is never carried to a resume (CHAOS-14559).
-	chunkPrefixCount := 0
-	logChunkPrefixSources := func(cursor githubTestsChunkCursor) {
-		if chunkPrefixCount == 0 {
-			return
-		}
-		slog.Info("github tests chunk excluded artifacts by name prefix",
-			"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
-			"repository", logging.ProviderText(cursor.Repo),
-			"excluded_"+githubTestsExclusionReasonPrefix, chunkPrefixCount,
-			"excluded_"+githubTestsExclusionReasonPrefix+"_source_name", githubTestsPrefixExclusionSourceName,
-		)
-		chunkPrefixCount = 0
-	}
-	emitFinalMetadata := func(cursor githubTestsChunkCursor) error {
-		cursor.Phase = "done"
-		// The totality gate runs here, not inline in the artifacts loop below,
-		// so it evaluates exactly once per walk regardless of which of the two
-		// callers below reached it -- the natural end of pagination, or a
-		// resume that landed directly on an already-`done` cursor.
-		if err := githubTestsCheckAllArtifactsUnreadable(cursor, claim); err != nil {
-			return err
-		}
-		batch, batchErr := githubTestsFinalMetadataBatch(claim, cursor)
-		if batchErr != nil {
-			return batchErr
-		}
-		if cursor.OpenFloorHit {
-			batch.Result[GitHubTestsResultKeyOpenPhaseRateFloor] = cursor.OpenFloorRemaining
-		}
-		if cursor.OpenSkipLimitHit {
-			batch.Result[GitHubTestsResultKeyOpenSkipLimit] = true
-		}
-		// CHAOS-4394 telemetry (dev_health_cicd_partial_success_total) is NOT
-		// recorded here. This closure runs once per attempt, including attempts
-		// whose completion later fails to commit (codex review round 1, P2):
-		// emit() only stages the batch for the executor to persist, and the
-		// durable transition happens later in PostgresRepository.Complete. A
-		// counter fired here would over-count a unit that gets recollected
-		// after a completion failure, and under-fire nothing on a genuine
-		// success -- both wrong. See
-		// internal/jobs/providerunit.Handler's post-Complete success branch,
-		// which fires this exactly once per unit, the same discipline
-		// observeTerminalWithCommittedRows/observeAllArtifactsUnreadable use.
-		logChunkPrefixSources(cursor)
-		return emitCursorPair(cursor, batch, emit)
-	}
-	if cursor.Phase == "done" {
-		return emitFinalMetadata(cursor)
+	defer func() { w.requests += w.runPrefetch.close() }()
+	if w.cursor.Phase == "done" {
+		return w.emitFinalMetadata(w.cursor)
 	}
 	// Configuration is settled BEFORE the first provider call. None of these
 	// bounds depends on the repository, and a configuration that can never
@@ -1816,573 +1903,628 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 	// (CHAOS-4142, codex round 2). It stays BELOW the `done` early return: a
 	// cursor that already finished its scan only republishes metadata, and
 	// refusing there would strand an otherwise complete unit.
-	runsCeiling, walkCeiling := githubTestsMaxRuns, githubTestsMaxWalkRecords
-	if claim.Mode == "backfill" && claim.Dataset == "cicd" {
-		runsCeiling, walkCeiling = githubTestsBackfillMaxRuns, githubTestsBackfillMaxWalkRecords
-	}
-	if claim.Mode == "incremental" && claim.Dataset == "cicd" {
-		walkCeiling = githubTestsScheduledCicdMaxWalkRecords
-	}
-	maxRuns := handler.MaxRuns
-	if maxRuns == 0 {
-		maxRuns = runsCeiling
-	}
-	// The artifacts listing pages: the run budget's pages, except an incremental cicd claim with the default bound
-	// (githubTestsScheduledCicdArtifactPages). The run bound and the walk bound do not change.
-	artifactListingPages := (maxRuns + nativePerPage - 1) / nativePerPage
-	if handler.MaxRuns == 0 && claim.Mode == "incremental" && claim.Dataset == "cicd" {
-		artifactListingPages = githubTestsScheduledCicdArtifactPages
-	}
-	maxArtifacts := handler.MaxArtifactsPerRun
-	if maxArtifacts == 0 {
-		maxArtifacts = githubTestsMaxArtifacts
-	}
-	jobPages := handler.MaxJobPages
-	if jobPages == 0 {
-		jobPages = nativeMaxPages
-	}
-	maxArtifactBytes := handler.MaxArtifactBytes
-	if maxArtifactBytes <= 0 {
-		maxArtifactBytes = githubTestsMaxDownloadSize
-	}
-	if maxRuns < 1 || maxRuns > runsCeiling || maxArtifacts < 1 || maxArtifacts > githubTestsMaxArtifacts || jobPages < 1 || jobPages > nativeMaxPages {
-		return ErrInvalidConfiguration
-	}
-	maxWalkRecords := handler.MaxWalkRecords
-	if maxWalkRecords == 0 {
-		maxWalkRecords = walkCeiling
-	}
-	if maxWalkRecords < 1 || maxWalkRecords > walkCeiling {
-		return ErrInvalidConfiguration
-	}
-	lateMaxPages := handler.lateRerunMaxPages()
-	if lateMaxPages < 1 || lateMaxPages > githubTestsLateRerunMaxPages {
-		return ErrInvalidConfiguration
-	}
-	if err := validatePerRunPageBudget(
-		"MaxJobPages", jobPages, githubTestsPerRunPerPage, githubTestsMaxJobsPerRun,
-	); err != nil {
-		return err
-	}
-	root := providerRelativePath(client, "repos", owner, repository)
-	var repo gitHubRepositoryPayload
-	if err := fetchObjectRoute(ctx, client, githubRepoRoute, root, &repo); err != nil {
-		return err
-	}
-	cursor.Repo = repo.FullName
-	repoID, err := resolveGitHubRepoID(ctx, handler.RepoIdentity, claim, repo)
+	bounds, err := githubTestsChunkBoundsOf(handler, claim)
 	if err != nil {
 		return err
 	}
-	cursor.Requests = invocationBaseRequests + requests
-	policyCache := map[string]githubTestsPolicy{}
-	// Resume state of this invocation (CHAOS-14316). firstPage: only the invocation's first page resumes from the cursor.
-	// The re-seek's free pages and its record credit ride the cursor (ReseekPages, RecordCredit; CHAOS-14385).
-	firstPage := true
-	walkBoundHit := func() bool { return githubTestsWalkRecords(cursor)-cursor.RecordCredit >= maxWalkRecords }
-	windowBoundHit := func() bool { return githubTestsWindowRecords(cursor)-cursor.RecordCredit >= maxWalkRecords }
-	reseek := githubTestsReseek
-	// creditRecords: the records of a run created in the boundary second of a re-seek range, read by the listing that
-	// re-sought, are not charged to the record bounds. Another listing earns no credit (its report rows of that second are
-	// first reads; a range end clears ReseekPages); credit already earned stays.
-	creditRecords := func(second int64, records int, deep bool) {
-		boundary, ok := githubTestsCutSecond(cursor.RangeHi)
-		if cursor.ReseekPages == 0 || !ok || second != boundary || records <= 0 {
-			return
-		}
-		cursor.RecordCredit += records
-		if deep {
-			cursor.LateRecords -= records
-		}
+	w.githubTestsChunkBounds = bounds
+	if err := w.readGitHubTestsRepository(owner, repository); err != nil {
+		return err
 	}
-	// creditDeletion: the records a run deleted before the anchor was charged stay charged, while the uninterrupted walk of
-	// the survivors never charges them, so a proven deletion (githubTestsResumeDeleted) earns the average records of a read
-	// run per deleted run, rounded up (runs phase: pipeline, job and acceptance rows per pipeline; artifacts phase: report
-	// rows per pipeline, the artifacts listing lists the runs the runs phase read; the report rows include the run-report
-	// completeness rows, CHAOS-14487: ExtraRecords holds only those while the artifacts phase runs, as the open phase, its
-	// other writer, comes after it). The deletion credit stops at a twentieth
-	// of the bound, checked against all the credit (the re-seek re-read credit above is not capped). A deep-range credit
-	// also comes off LateRecords, as creditRecords does (CHAOS-14434).
-	deletionCeiling := maxWalkRecords / 20
-	creditDeletion := func(deleted int, phase string) {
-		if deleted <= 0 {
-			return
-		}
-		cursor.DeletionProven = 1
-		if cursor.Pipelines <= 0 {
-			return
-		}
-		records := cursor.Pipelines + cursor.Jobs + cursor.Acceptance
-		if phase == githubTestsArtifactsPhase {
-			records = cursor.Suites + cursor.Cases + cursor.Coverage + cursor.ExtraRecords
-		}
-		perRun := (records + cursor.Pipelines - 1) / cursor.Pipelines
-		credit := min(deleted*perRun, max(0, deletionCeiling-cursor.RecordCredit))
-		if credit <= 0 {
-			return
-		}
-		cursor.RecordCredit += credit
-		if phase == githubTestsRunsPhase && cursor.LateRuns {
-			cursor.LateRecords = max(0, cursor.LateRecords-credit)
-		}
+	if err := w.walkGitHubTestsRunsPhase(); err != nil {
+		return err
 	}
-	// resumePageEnd re-reads the page before the one a page-end cursor names, for its last run (githubTestsResumeStart).
-	resumePageEnd := func(page providerfoundation.PageVisit) (githubTestsPageEnd, error) {
-		if !firstPage || cursor.NextURL != page.CursorBefore || !githubTestsNeedsPageEnd(cursor) {
-			return githubTestsPageEnd{}, nil
+	if err := w.walkGitHubTestsArtifactsPhase(); err != nil {
+		return err
+	}
+
+	// A listing that ran out of page budget leaves the artifacts phase here
+	// with its phase unchanged; the open phase does not depend on it.
+	if w.cursor.Phase == githubTestsArtifactsPhase {
+		w.cursor.Phase = githubTestsPhaseAfterArtifacts(w.handler)
+	}
+	w.cursor = githubTestsClearCutKeys(w.cursor)
+	w.cursor.AnchorID, w.cursor.ReseekPages, w.cursor.PagesEntered = "", 0, 0
+	if w.cursor.Phase == githubTestsOpenPhase {
+		w.handlerOpenRan = true
+		if err := w.collectGitHubTestsOpenRuns(); err != nil {
+			return err
 		}
-		previous := githubTestsPreviousPageURL(cursor.NextURL)
-		if previous == "" {
-			return githubTestsPageEnd{}, nil
-		}
-		collection, err := providerfoundation.CollectGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
-			Path: root + "/actions/runs", Route: githubRunsRoute, DataKey: "workflow_runs", MaxPages: 1, InitialURL: previous,
+		w.logGitHubTestsOpenPhase()
+	}
+
+	// The inventory scan is complete. Publishing the terminal phase in the
+	// SAME emission that carries the completion metadata means a crash between
+	// this commit and MarkInventoryComplete resumes into emitFinalMetadata
+	// rather than back into pagination.
+	return w.emitFinalMetadata(w.cursor)
+}
+
+// readGitHubTestsRepository reads the repository of the claim: its full name goes on the cursor and its id is the
+// walk's repoID.
+func (w *githubTestsChunkWalk) readGitHubTestsRepository(owner, repository string) error {
+	w.root = providerRelativePath(w.client, "repos", owner, repository)
+	var repo gitHubRepositoryPayload
+	if err := fetchObjectRoute(w.ctx, w.client, githubRepoRoute, w.root, &repo); err != nil {
+		return err
+	}
+	w.cursor.Repo = repo.FullName
+	repoID, err := resolveGitHubRepoID(w.ctx, w.handler.RepoIdentity, w.claim, repo)
+	if err != nil {
+		return err
+	}
+	w.repoID = repoID
+	w.cursor.Requests = w.invocationBaseRequests + w.requests
+	w.policyCache = map[string]githubTestsPolicy{}
+	return nil
+}
+
+func (w *githubTestsChunkWalk) logChunkPrefixSources(cursor githubTestsChunkCursor) {
+	if w.chunkPrefixCount == 0 {
+		return
+	}
+	slog.Info("github tests chunk excluded artifacts by name prefix",
+		"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID,
+		"repository", logging.ProviderText(cursor.Repo),
+		"excluded_"+githubTestsExclusionReasonPrefix, w.chunkPrefixCount,
+		"excluded_"+githubTestsExclusionReasonPrefix+"_source_name", githubTestsPrefixExclusionSourceName,
+	)
+	w.chunkPrefixCount = 0
+}
+
+func (w *githubTestsChunkWalk) emitFinalMetadata(cursor githubTestsChunkCursor) error {
+	cursor.Phase = "done"
+	// The totality gate runs here, not inline in the artifacts phase,
+	// so it evaluates exactly once per walk regardless of which of its two
+	// callers in CollectChunks reached it -- the natural end of pagination, or a
+	// resume that landed directly on an already-`done` cursor.
+	if err := githubTestsCheckAllArtifactsUnreadable(cursor, w.claim); err != nil {
+		return err
+	}
+	batch, batchErr := githubTestsFinalMetadataBatch(w.claim, cursor)
+	if batchErr != nil {
+		return batchErr
+	}
+	if cursor.OpenFloorHit {
+		batch.Result[GitHubTestsResultKeyOpenPhaseRateFloor] = cursor.OpenFloorRemaining
+	}
+	if cursor.OpenSkipLimitHit {
+		batch.Result[GitHubTestsResultKeyOpenSkipLimit] = true
+	}
+	// CHAOS-4394 telemetry (dev_health_cicd_partial_success_total) is NOT
+	// recorded here. This method runs once per attempt, including attempts
+	// whose completion later fails to commit (codex review round 1, P2):
+	// emit() only stages the batch for the executor to persist, and the
+	// durable transition happens later in PostgresRepository.Complete. A
+	// counter fired here would over-count a unit that gets recollected
+	// after a completion failure, and under-fire nothing on a genuine
+	// success -- both wrong. See
+	// internal/jobs/providerunit.Handler's post-Complete success branch,
+	// which fires this exactly once per unit, the same discipline
+	// observeTerminalWithCommittedRows/observeAllArtifactsUnreadable use.
+	w.logChunkPrefixSources(cursor)
+	return emitCursorPair(cursor, batch, w.emit)
+}
+
+func (w *githubTestsChunkWalk) walkBoundHit() bool {
+	return githubTestsWalkRecords(w.cursor)-w.cursor.RecordCredit >= w.maxWalkRecords
+}
+
+func (w *githubTestsChunkWalk) windowBoundHit() bool {
+	return githubTestsWindowRecords(w.cursor)-w.cursor.RecordCredit >= w.maxWalkRecords
+}
+
+// creditRecords: the records of a run created in the boundary second of a re-seek range, read by the listing that
+// re-sought, are not charged to the record bounds. Another listing earns no credit (its report rows of that second are
+// first reads; a range end clears ReseekPages); credit already earned stays.
+func (w *githubTestsChunkWalk) creditRecords(second int64, records int, deep bool) {
+	boundary, ok := githubTestsCutSecond(w.cursor.RangeHi)
+	if w.cursor.ReseekPages == 0 || !ok || second != boundary || records <= 0 {
+		return
+	}
+	w.cursor.RecordCredit += records
+	if deep {
+		w.cursor.LateRecords -= records
+	}
+}
+
+// creditDeletion: the records a run deleted before the anchor was charged stay charged, while the uninterrupted walk of
+// the survivors never charges them, so a proven deletion (githubTestsResumeDeleted) earns the average records of a read
+// run per deleted run, rounded up (runs phase: pipeline, job and acceptance rows per pipeline; artifacts phase: report
+// rows per pipeline, the artifacts listing lists the runs the runs phase read; the report rows include the run-report
+// completeness rows, CHAOS-14487: ExtraRecords holds only those while the artifacts phase runs, as the open phase, its
+// other writer, comes after it). The deletion credit stops at a twentieth
+// of the bound, checked against all the credit (the re-seek re-read credit above is not capped). A deep-range credit
+// also comes off LateRecords, as creditRecords does (CHAOS-14434).
+func (w *githubTestsChunkWalk) creditDeletion(deleted int, phase string) {
+	if deleted <= 0 {
+		return
+	}
+	w.cursor.DeletionProven = 1
+	if w.cursor.Pipelines <= 0 {
+		return
+	}
+	records := w.cursor.Pipelines + w.cursor.Jobs + w.cursor.Acceptance
+	if phase == githubTestsArtifactsPhase {
+		records = w.cursor.Suites + w.cursor.Cases + w.cursor.Coverage + w.cursor.ExtraRecords
+	}
+	perRun := (records + w.cursor.Pipelines - 1) / w.cursor.Pipelines
+	credit := min(deleted*perRun, max(0, w.deletionCeiling-w.cursor.RecordCredit))
+	if credit <= 0 {
+		return
+	}
+	w.cursor.RecordCredit += credit
+	if phase == githubTestsRunsPhase && w.cursor.LateRuns {
+		w.cursor.LateRecords = max(0, w.cursor.LateRecords-credit)
+	}
+}
+
+// resumePageEnd re-reads the page before the one a page-end cursor names, for its last run (githubTestsResumeStart).
+func (w *githubTestsChunkWalk) resumePageEnd(page providerfoundation.PageVisit) (githubTestsPageEnd, error) {
+	if !w.firstPage || w.cursor.NextURL != page.CursorBefore || !githubTestsNeedsPageEnd(w.cursor) {
+		return githubTestsPageEnd{}, nil
+	}
+	previous := githubTestsPreviousPageURL(w.cursor.NextURL)
+	if previous == "" {
+		return githubTestsPageEnd{}, nil
+	}
+	collection, err := providerfoundation.CollectGitHubLinkPages(w.ctx, w.client, providerfoundation.GitHubPageOptions{
+		Path: w.root + "/actions/runs", Route: githubRunsRoute, DataKey: "workflow_runs", MaxPages: 1, InitialURL: previous,
+	})
+	w.cursor.Requests = w.invocationBaseRequests + w.requests
+	if err != nil {
+		return githubTestsPageEnd{}, err
+	}
+	w.cursor.Pages += collection.Pages
+	end := githubTestsPageEnd{known: true, items: collection.Items}
+	if len(collection.Items) > 0 {
+		end.lastRun = githubTestsListedRunID(collection.Items[len(collection.Items)-1])
+	}
+	return end, nil
+}
+
+// movedAtSpentBudget checks the anchor of a page-end resume whose page allowance is already spent, before the budget
+// stop is recorded: the next page would not be fetched, so its visitor never checks the page before it. A moved
+// listing is sought again (its first pages are free); an unmoved one stops at the budget as before. Only the
+// invocation's first listing call can carry a resume cursor.
+func (w *githubTestsChunkWalk) movedAtSpentBudget(phase string) (bool, error) {
+	if !w.firstPage || !githubTestsNeedsPageEnd(w.cursor) {
+		return false, nil
+	}
+	pageEnd, err := w.resumePageEnd(providerfoundation.PageVisit{CursorBefore: w.cursor.NextURL})
+	if err != nil {
+		return false, err
+	}
+	visit := providerfoundation.PageVisit{CursorBefore: w.cursor.NextURL}
+	_, action := githubTestsResumeStart(w.cursor, visit, true, pageEnd, w.client, w.claim, phase)
+	w.firstPage = false
+	if action == githubTestsResumeReseek {
+		w.creditDeletion(githubTestsResumeDeleted(w.cursor, visit, pageEnd), phase)
+	}
+	return action == githubTestsResumeReseek, nil
+}
+
+// creditAtBound checks the anchor of a resume that starts at the record bound, before the bound stop: the stop would
+// otherwise keep the charge of a run deleted before the anchor. A proven deletion that earns credit is credited and the
+// listing is sought again (true); a proven deletion without credit (no population, or the ceiling spent) only marks the
+// walk (DeletionProven) and stops at the bound; anything else stops at the bound as before (false). Only the
+// invocation's first listing call resumes.
+func (w *githubTestsChunkWalk) creditAtBound(phase string) (bool, error) {
+	if !w.firstPage || w.cursor.NextURL == "" || w.cursor.AnchorID == "" {
+		return false, nil
+	}
+	defer func() { w.firstPage = false }()
+	page := providerfoundation.PageVisit{CursorBefore: w.cursor.NextURL}
+	var pageEnd githubTestsPageEnd
+	if w.cursor.Index > 0 {
+		collection, err := providerfoundation.CollectGitHubLinkPages(w.ctx, w.client, providerfoundation.GitHubPageOptions{
+			Path: w.root + "/actions/runs", Route: githubRunsRoute, DataKey: "workflow_runs", MaxPages: 1, InitialURL: w.cursor.NextURL,
 		})
-		cursor.Requests = invocationBaseRequests + requests
-		if err != nil {
-			return githubTestsPageEnd{}, err
-		}
-		cursor.Pages += collection.Pages
-		end := githubTestsPageEnd{known: true, items: collection.Items}
-		if len(collection.Items) > 0 {
-			end.lastRun = githubTestsListedRunID(collection.Items[len(collection.Items)-1])
-		}
-		return end, nil
-	}
-	// movedAtSpentBudget checks the anchor of a page-end resume whose page allowance is already spent, before the budget
-	// stop is recorded: the next page would not be fetched, so its visitor never checks the page before it. A moved
-	// listing is sought again (its first pages are free); an unmoved one stops at the budget as before. Only the
-	// invocation's first listing call can carry a resume cursor.
-	movedAtSpentBudget := func(phase string) (bool, error) {
-		if !firstPage || !githubTestsNeedsPageEnd(cursor) {
-			return false, nil
-		}
-		pageEnd, err := resumePageEnd(providerfoundation.PageVisit{CursorBefore: cursor.NextURL})
+		w.cursor.Requests = w.invocationBaseRequests + w.requests
 		if err != nil {
 			return false, err
 		}
-		visit := providerfoundation.PageVisit{CursorBefore: cursor.NextURL}
-		_, action := githubTestsResumeStart(cursor, visit, true, pageEnd, client, claim, phase)
-		firstPage = false
-		if action == githubTestsResumeReseek {
-			creditDeletion(githubTestsResumeDeleted(cursor, visit, pageEnd), phase)
+		w.cursor.Pages += collection.Pages
+		page.Items = collection.Items
+	} else {
+		end, err := w.resumePageEnd(page)
+		if err != nil {
+			return false, err
 		}
-		return action == githubTestsResumeReseek, nil
+		pageEnd = end
 	}
-	// creditAtBound checks the anchor of a resume that starts at the record bound, before the bound stop: the stop would
-	// otherwise keep the charge of a run deleted before the anchor. A proven deletion that earns credit is credited and the
-	// listing is sought again (true); a proven deletion without credit (no population, or the ceiling spent) only marks the
-	// walk (DeletionProven) and stops at the bound; anything else stops at the bound as before (false). Only the
-	// invocation's first listing call resumes.
-	creditAtBound := func(phase string) (bool, error) {
-		if !firstPage || cursor.NextURL == "" || cursor.AnchorID == "" {
-			return false, nil
-		}
-		defer func() { firstPage = false }()
-		page := providerfoundation.PageVisit{CursorBefore: cursor.NextURL}
-		var pageEnd githubTestsPageEnd
-		if cursor.Index > 0 {
-			collection, err := providerfoundation.CollectGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
-				Path: root + "/actions/runs", Route: githubRunsRoute, DataKey: "workflow_runs", MaxPages: 1, InitialURL: cursor.NextURL,
-			})
-			cursor.Requests = invocationBaseRequests + requests
-			if err != nil {
-				return false, err
-			}
-			cursor.Pages += collection.Pages
-			page.Items = collection.Items
-		} else {
-			end, err := resumePageEnd(page)
-			if err != nil {
-				return false, err
-			}
-			pageEnd = end
-		}
-		credit := cursor.RecordCredit
-		creditDeletion(githubTestsResumeDeleted(cursor, page, pageEnd), phase)
-		if cursor.RecordCredit == credit {
-			return false, nil
-		}
-		githubTestsResumeStart(cursor, page, true, pageEnd, client, claim, phase)
-		return true, nil
+	credit := w.cursor.RecordCredit
+	w.creditDeletion(githubTestsResumeDeleted(w.cursor, page, pageEnd), phase)
+	if w.cursor.RecordCredit == credit {
+		return false, nil
 	}
-	// coalesceHeld: the last emission was coalescable, so the executor may still hold it.
-	coalesceHeld := false
-	emitCursorAs := func(before, after githubTestsChunkCursor, batch CompleteRouteBatch, final, coalescable bool) error {
-		before, _ = githubTestsFitCursor(before)
-		beforeRaw, beforeErr := encodeGitHubTestsChunkCursor(before)
-		if beforeErr != nil {
-			return beforeErr
-		}
-		bytesBefore, _ := json.Marshal(after)
-		after, dropped := githubTestsFitCursor(after)
-		if len(dropped) > 0 {
-			recordGitHubTestsCutListsDropped(after, len(bytesBefore), client, claim, dropped)
-		}
-		afterRaw, afterErr := encodeGitHubTestsChunkCursor(after)
-		if afterErr != nil {
-			return afterErr
-		}
-		// One source-bearing line per chunk: a coalescable emission may be merged into the next one, so its exclusions
-		// are logged with the chunk that is not.
-		if !coalescable {
-			logChunkPrefixSources(after)
-		}
-		if err := emit(ChunkRouteEmission{Batch: batch, CursorBefore: beforeRaw, CursorAfter: afterRaw, Final: final, Coalescable: coalescable}); err != nil {
-			return err
-		}
-		coalesceHeld = coalescable
-		return nil
+	githubTestsResumeStart(w.cursor, page, true, pageEnd, w.client, w.claim, phase)
+	return true, nil
+}
+
+func (w *githubTestsChunkWalk) emitCursorAs(before, after githubTestsChunkCursor, batch CompleteRouteBatch, final, coalescable bool) error {
+	before, _ = githubTestsFitCursor(before)
+	beforeRaw, beforeErr := encodeGitHubTestsChunkCursor(before)
+	if beforeErr != nil {
+		return beforeErr
 	}
-	emitCursor := func(before, after githubTestsChunkCursor, batch CompleteRouteBatch, final bool) error {
-		return emitCursorAs(before, after, batch, final, false)
+	bytesBefore, _ := json.Marshal(after)
+	after, dropped := githubTestsFitCursor(after)
+	if len(dropped) > 0 {
+		recordGitHubTestsCutListsDropped(after, len(bytesBefore), w.client, w.claim, dropped)
 	}
-	lookback := handler.refreshLookback()
-	lateLookback := handler.lateRerunLookback()
-	// nextRunsListing follows a finished listing range of the runs phase: the
-	// runs range of the claim that holds a UTC midnight goes on to the deep
-	// range, every other one to the artifacts phase.
-	nextRunsListing := func(c githubTestsChunkCursor) githubTestsChunkCursor {
-		c.RangeHi, c.RangeItems, c.RangeOldest, c.RangeOldestItems, c.AnchorID, c.ReseekPages, c.PagesEntered = "", 0, "", 0, "", 0, 0
+	afterRaw, afterErr := encodeGitHubTestsChunkCursor(after)
+	if afterErr != nil {
+		return afterErr
+	}
+	// One source-bearing line per chunk: a coalescable emission may be merged into the next one, so its exclusions
+	// are logged with the chunk that is not.
+	if !coalescable {
+		w.logChunkPrefixSources(after)
+	}
+	if err := w.emit(ChunkRouteEmission{Batch: batch, CursorBefore: beforeRaw, CursorAfter: afterRaw, Final: final, Coalescable: coalescable}); err != nil {
+		return err
+	}
+	w.coalesceHeld = coalescable
+	return nil
+}
+
+func (w *githubTestsChunkWalk) emitCursor(before, after githubTestsChunkCursor, batch CompleteRouteBatch, final bool) error {
+	return w.emitCursorAs(before, after, batch, final, false)
+}
+
+// nextRunsListing follows a finished listing range of the runs phase: the
+// runs range of the claim that holds a UTC midnight goes on to the deep
+// range, every other one to the artifacts phase.
+func (w *githubTestsChunkWalk) nextRunsListing(c githubTestsChunkCursor) githubTestsChunkCursor {
+	c.RangeHi, c.RangeItems, c.RangeOldest, c.RangeOldestItems, c.AnchorID, c.ReseekPages, c.PagesEntered = "", 0, "", 0, "", 0, 0
+	c = githubTestsClearCutKeys(c)
+	if !c.LateRuns && githubTestsHoldsMidnight(w.claim) {
+		c.LateRuns = true
+		return c
+	}
+	c.LateRuns = false
+	c.Phase = githubTestsArtifactsPhase
+	return c
+}
+
+// endRunsRange is the end of one runs-phase listing range. A listing that
+// consumed GitHub's cap of results may hide older runs: the next range ends
+// at the oldest created time seen, in the same phase. A range that makes no
+// progress is recorded and the phase ends.
+func (w *githubTestsChunkWalk) endRunsRange(c githubTestsChunkCursor) githubTestsChunkCursor {
+	nextHi, saturated, stuck := githubTestsRunsInterval(w.claim, c.LateRuns, w.lookback, w.lateLookback).peel(c.RangeItems, c.RangeOldest, c.RangeHi)
+	items, hi := c.RangeItems, c.RangeHi
+	if saturated && !stuck && c.RangeOldestItems >= githubTestsSearchResultCap {
+		stuck, hi = true, nextHi
+	}
+	c.RangeItems, c.RangeOldest, c.RangeOldestItems, c.AnchorID, c.ReseekPages, c.PagesEntered = 0, "", 0, "", 0, 0
+	switch {
+	case !saturated:
+		c = w.nextRunsListing(c)
+	case stuck && c.LateRuns:
+		c = recordGitHubTestsLateRerunRunsStop(c, w.client, w.claim, githubTestsListingSaturatedCause, c.LateRunPages)
+		c = w.nextRunsListing(c)
+	case stuck:
+		c = recordGitHubTestsSaturated(c, w.client, w.claim, githubTestsRunInventorySaturatedComponent, githubTestsRunsPhase, hi, items)
+		c = w.nextRunsListing(c)
+	default:
+		c.RangeHi = nextHi
+		c = githubTestsFreezeCutKeys(c)
+	}
+	return c
+}
+
+func (w *githubTestsChunkWalk) endArtifactsRange(c githubTestsChunkCursor) githubTestsChunkCursor {
+	nextHi, saturated, stuck := githubTestsArtifactInterval(w.claim, c.Relist == githubTestsRelistWalking, w.lateLookback).peel(c.RangeItems, c.RangeOldest, c.RangeHi)
+	items, hi := c.RangeItems, c.RangeHi
+	c.RangeItems, c.RangeOldest, c.AnchorID, c.ReseekPages, c.PagesEntered = 0, "", "", 0, 0
+	switch {
+	case !saturated:
+		c.RangeHi = ""
 		c = githubTestsClearCutKeys(c)
-		if !c.LateRuns && githubTestsHoldsMidnight(claim) {
-			c.LateRuns = true
-			return c
+		c = githubTestsEndArtifactsListing(c, w.claim, w.handler)
+	case stuck:
+		if c.Relist == githubTestsRelistWalking {
+			c = recordGitHubTestsRelistStop(c, w.client, w.claim, githubTestsListingSaturatedCause, hi, items)
+		} else {
+			c = recordGitHubTestsSaturated(c, w.client, w.claim, githubTestsArtifactInventorySaturatedComponent, githubTestsArtifactsPhase, hi, items)
 		}
-		c.LateRuns = false
-		c.Phase = githubTestsArtifactsPhase
-		return c
+		c.RangeHi = ""
+		c.Phase = githubTestsPhaseAfterArtifacts(w.handler)
+		c = githubTestsClearCutKeys(c)
+	default:
+		c.RangeHi = nextHi
+		c = githubTestsFreezeCutKeys(c)
 	}
-	// endRunsRange is the end of one runs-phase listing range. A listing that
-	// consumed GitHub's cap of results may hide older runs: the next range ends
-	// at the oldest created time seen, in the same phase. A range that makes no
-	// progress is recorded and the phase ends.
-	endRunsRange := func(c githubTestsChunkCursor) githubTestsChunkCursor {
-		nextHi, saturated, stuck := githubTestsRunsInterval(claim, c.LateRuns, lookback, lateLookback).peel(c.RangeItems, c.RangeOldest, c.RangeHi)
-		items, hi := c.RangeItems, c.RangeHi
-		if saturated && !stuck && c.RangeOldestItems >= githubTestsSearchResultCap {
-			stuck, hi = true, nextHi
-		}
-		c.RangeItems, c.RangeOldest, c.RangeOldestItems, c.AnchorID, c.ReseekPages, c.PagesEntered = 0, "", 0, "", 0, 0
-		switch {
-		case !saturated:
-			c = nextRunsListing(c)
-		case stuck && c.LateRuns:
-			c = recordGitHubTestsLateRerunRunsStop(c, client, claim, githubTestsListingSaturatedCause, c.LateRunPages)
-			c = nextRunsListing(c)
-		case stuck:
-			c = recordGitHubTestsSaturated(c, client, claim, githubTestsRunInventorySaturatedComponent, githubTestsRunsPhase, hi, items)
-			c = nextRunsListing(c)
-		default:
-			c.RangeHi = nextHi
-			c = githubTestsFreezeCutKeys(c)
-		}
-		return c
+	return c
+}
+
+// collectGitHubTestsRunDetail reads one run's jobs (and the branch policy its acceptance
+// rows need) and projects its job and acceptance rows. The runs phase and the
+// open phase share it, so a re-read run is written exactly like a listed one.
+// complete says the jobs read is whole: the walk proved its end (or stopped at
+// the deliberate item cap), got at least the declared total_count, and kept
+// every job it got.
+func (w *githubTestsChunkWalk) collectGitHubTestsRunDetail(run gitHubWorkflowRunPayload, pipeline githubTestsPipelineRow) ([]githubTestsJobRow, []githubTestsAcceptanceRow, bool, error) {
+	jobs := make([]githubTestsJobRow, 0)
+	jobPage, pageErr := providerfoundation.CollectGitHubLinkPages(w.ctx, w.client, providerfoundation.GitHubPageOptions{
+		Path:     w.root + "/actions/runs/" + url.PathEscape(pipeline.RunID) + "/jobs",
+		Route:    githubRunJobsRoute,
+		Query:    url.Values{"per_page": {strconv.Itoa(githubTestsPerRunPerPage)}},
+		DataKey:  "jobs",
+		MaxPages: w.jobPages,
+		MaxItems: githubTestsMaxJobsPerRun + 1,
+		TotalKey: "total_count",
+	})
+	if pageErr != nil {
+		return nil, nil, false, pageErr
 	}
-	endArtifactsRange := func(c githubTestsChunkCursor) githubTestsChunkCursor {
-		nextHi, saturated, stuck := githubTestsArtifactInterval(claim, c.Relist == githubTestsRelistWalking, lateLookback).peel(c.RangeItems, c.RangeOldest, c.RangeHi)
-		items, hi := c.RangeItems, c.RangeHi
-		c.RangeItems, c.RangeOldest, c.AnchorID, c.ReseekPages, c.PagesEntered = 0, "", "", 0, 0
-		switch {
-		case !saturated:
-			c.RangeHi = ""
-			c = githubTestsClearCutKeys(c)
-			c = githubTestsEndArtifactsListing(c, claim, handler)
-		case stuck:
-			if c.Relist == githubTestsRelistWalking {
-				c = recordGitHubTestsRelistStop(c, client, claim, githubTestsListingSaturatedCause, hi, items)
-			} else {
-				c = recordGitHubTestsSaturated(c, client, claim, githubTestsArtifactInventorySaturatedComponent, githubTestsArtifactsPhase, hi, items)
-			}
-			c.RangeHi = ""
-			c.Phase = githubTestsPhaseAfterArtifacts(handler)
-			c = githubTestsClearCutKeys(c)
-		default:
-			c.RangeHi = nextHi
-			c = githubTestsFreezeCutKeys(c)
+	w.cursor.Requests = w.invocationBaseRequests + w.requests
+	w.cursor.Pages += jobPage.Pages
+	// The paginator reports WHICH bound stopped it, so this reads
+	// the reason instead of inferring one from len(). MaxItems is
+	// cap+1, so ItemCapReached means the provider had at least one
+	// job beyond the cap: the boundary was positively observed.
+	// PageBudgetExhausted means MaxPages ran out first and the
+	// remainder was never seen, which must not advance the
+	// watermark. Item cap is checked first: if both are somehow
+	// set, the observed boundary is the more specific fact.
+	// The truncation is recorded (observation, metric, log) only after the branch policy read succeeded, so a run that
+	// returns an error here (and is not emitted) publishes none (CHAOS-14518).
+	jobItems := jobPage.Items
+	truncation := ""
+	switch {
+	case jobPage.ItemCapReached:
+		if len(jobItems) > githubTestsMaxJobsPerRun {
+			jobItems = jobItems[:githubTestsMaxJobsPerRun]
 		}
-		return c
+		truncation = githubTestsPerRunCapCause
+	// UNREACHABLE through configuration, and KEPT anyway.
+	// validatePerRunPageBudget refuses any jobPages that cannot
+	// outrun the item cap, so with full pages the cap above always
+	// fires first. It is kept, still withholding, for two reasons:
+	// a provider that advertises a next page while returning SHORT
+	// pages can still land here, and deleting it would silently
+	// change this route's semantics if anyone later relaxes that
+	// validation. A branch that cannot fire is honest; a missing
+	// branch is a trapdoor (CHAOS-4142, codex round 2).
+	case jobPage.PageBudgetExhausted:
+		truncation = githubTestsPerRunPageBudgetCause
 	}
-	// collectRunDetail reads one run's jobs (and the branch policy its acceptance
-	// rows need) and projects its job and acceptance rows. The runs phase and the
-	// open phase share it, so a re-read run is written exactly like a listed one.
-	// complete says the jobs read is whole: the walk proved its end (or stopped at
-	// the deliberate item cap), got at least the declared total_count, and kept
-	// every job it got.
-	collectRunDetail := func(run gitHubWorkflowRunPayload, pipeline githubTestsPipelineRow) ([]githubTestsJobRow, []githubTestsAcceptanceRow, bool, error) {
-		jobs := make([]githubTestsJobRow, 0)
-		jobPage, pageErr := providerfoundation.CollectGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
-			Path:     root + "/actions/runs/" + url.PathEscape(pipeline.RunID) + "/jobs",
-			Route:    githubRunJobsRoute,
-			Query:    url.Values{"per_page": {strconv.Itoa(githubTestsPerRunPerPage)}},
-			DataKey:  "jobs",
-			MaxPages: jobPages,
-			MaxItems: githubTestsMaxJobsPerRun + 1,
-			TotalKey: "total_count",
-		})
-		if pageErr != nil {
-			return nil, nil, false, pageErr
+	for _, jobRaw := range jobItems {
+		var job githubTestsJobPayload
+		decoder := json.NewDecoder(strings.NewReader(string(jobRaw)))
+		decoder.UseNumber()
+		if decoder.Decode(&job) != nil {
+			return nil, nil, false, providerfoundation.ErrNormalizationInvalid
 		}
-		cursor.Requests = invocationBaseRequests + requests
-		cursor.Pages += jobPage.Pages
-		// The paginator reports WHICH bound stopped it, so this reads
-		// the reason instead of inferring one from len(). MaxItems is
-		// cap+1, so ItemCapReached means the provider had at least one
-		// job beyond the cap: the boundary was positively observed.
-		// PageBudgetExhausted means MaxPages ran out first and the
-		// remainder was never seen, which must not advance the
-		// watermark. Item cap is checked first: if both are somehow
-		// set, the observed boundary is the more specific fact.
-		// The truncation is recorded (observation, metric, log) only after the branch policy read succeeded, so a run that
-		// returns an error here (and is not emitted) publishes none (CHAOS-14518).
-		jobItems := jobPage.Items
-		truncation := ""
-		switch {
-		case jobPage.ItemCapReached:
-			if len(jobItems) > githubTestsMaxJobsPerRun {
-				jobItems = jobItems[:githubTestsMaxJobsPerRun]
-			}
-			truncation = githubTestsPerRunCapCause
-		// UNREACHABLE through configuration, and KEPT anyway.
-		// validatePerRunPageBudget refuses any jobPages that cannot
-		// outrun the item cap, so with full pages the cap above always
-		// fires first. It is kept, still withholding, for two reasons:
-		// a provider that advertises a next page while returning SHORT
-		// pages can still land here, and deleting it would silently
-		// change this route's semantics if anyone later relaxes that
-		// validation. A branch that cannot fire is honest; a missing
-		// branch is a trapdoor (CHAOS-4142, codex round 2).
-		case jobPage.PageBudgetExhausted:
-			truncation = githubTestsPerRunPageBudgetCause
+		row, ok := normalizeGitHubTestsJob(w.claim, w.repoID, pipeline.RunID, pipeline.RetryCount, job, w.normalizedAt)
+		if ok {
+			jobs = append(jobs, row)
 		}
-		for _, jobRaw := range jobItems {
-			var job githubTestsJobPayload
-			decoder := json.NewDecoder(strings.NewReader(string(jobRaw)))
-			decoder.UseNumber()
-			if decoder.Decode(&job) != nil {
-				return nil, nil, false, providerfoundation.ErrNormalizationInvalid
-			}
-			row, ok := normalizeGitHubTestsJob(claim, repoID, pipeline.RunID, pipeline.RetryCount, job, normalizedAt)
-			if ok {
-				jobs = append(jobs, row)
-			}
-		}
-		// A walk stopped by its page budget had a next page, so EndProven is false there. A walk that ended on its own with
-		// every job total_count declares is whole too, even when its last page was full and carried no Link (CHAOS-14321).
-		gotDeclared := jobPage.DeclaredTotalSeen && len(jobPage.Items) >= jobPage.DeclaredTotal
-		complete := jobPage.ItemCapReached ||
-			jobPage.EndProven && (!jobPage.DeclaredTotalSeen || gotDeclared) ||
-			!jobPage.PageBudgetExhausted && gotDeclared
-		complete = complete && len(jobs) == len(jobItems)
-		targetBranch, prNumber := gitHubTestsTarget(run)
-		policy := githubTestsPolicy{provenance: "github.branch_protection.target_branch_unavailable"}
-		if targetBranch != nil {
-			cached, ok := policyCache[*targetBranch]
-			if !ok {
-				cached, err = fetchGitHubTestsPolicy(ctx, client, root, *targetBranch)
-				cursor.Requests = invocationBaseRequests + requests
-				if err != nil {
-					return nil, nil, false, err
-				}
-				policyCache[*targetBranch] = cached
-			}
-			policy = cached
-		}
-		if truncation != "" {
-			cursor = recordGitHubTestsPerRunTruncation(
-				cursor, client, claim, githubTestsRunJobsComponent, truncation, pipeline.RunID, len(jobItems),
-			)
-		}
-		acceptance := projectGitHubTestsChecks(claim, repoID, pipeline, jobs, policy, targetBranch, prNumber, testsOptionalString(stringValue(run.HTMLURL)), normalizedAt)
-		return jobs, acceptance, complete, nil
 	}
-	emitRunPage := func(page providerfoundation.PageVisit) error {
-		cursor.Pages++
-		// Every physical page fetch, including one with zero items or every
-		// item filtered before it can trigger a per-run request, must land in
-		// cursor.Requests immediately: a scattered per-item-only refresh
-		// missed this listing page's own wire attempt when no item on it ever
-		// reached the job-fetch branch below.
-		cursor.Requests = invocationBaseRequests + requests
-		// Count a page against the CUMULATIVE budget only on first entry.
-		// A continuation re-GETs the page it stopped inside and discards the
-		// already-consumed prefix, so at MaxChunksPerAttempt=8 a 100-item page
-		// is visited about 12.5 times. Counting visits turned a 100-page
-		// budget into ~7.6 real pages (~760 runs), which every busy repo
-		// exceeded (CHAOS-4130). cursor.Pages stays unconditional: it is fetch
-		// evidence, and a re-visit really is a page this route downloaded.
-		//
-		// SUBTLETY: cursor.NextURL == page.CursorBefore is also true for a
-		// FRESH page entered at index 0 -- it is simply the cursor we resumed
-		// from. cursor.Index > 0 is the half that identifies a re-entry into a
-		// partially consumed page; without it the budget would never advance
-		// and the cap would be disabled entirely.
-		// A moved page is sought again as a new search (githubTestsReseek), which also drops the count of runs at the
-		// oldest second (CHAOS-14321: the runs are counted again). The page left for the re-seek is not charged.
-		pageEnd, pageEndErr := resumePageEnd(page)
-		if pageEndErr != nil {
-			return pageEndErr
-		}
-		start, action := githubTestsResumeStart(cursor, page, firstPage, pageEnd, client, claim, githubTestsRunsPhase)
-		firstPage = false
-		if action != githubTestsResumeAt {
-			creditDeletion(githubTestsResumeDeleted(cursor, page, pageEnd), githubTestsRunsPhase)
-			return errGitHubTestsReseek
-		}
-		if !(cursor.NextURL == page.CursorBefore && cursor.Index > 0) {
-			cursor = githubTestsEnterPage(cursor, func(c *githubTestsChunkCursor) {
-				if c.LateRuns {
-					c.LateRunPages++
-				} else {
-					c.RunPages++
-				}
-			})
-		}
-		for index := start; index < len(page.Items); index++ {
-			if walkBoundHit() {
-				return errGitHubTestsWalkBound
-			}
-			before := cursor
-			run, err := decodeGitHubWorkflowRun(page.Items[index])
+	// A walk stopped by its page budget had a next page, so EndProven is false there. A walk that ended on its own with
+	// every job total_count declares is whole too, even when its last page was full and carried no Link (CHAOS-14321).
+	gotDeclared := jobPage.DeclaredTotalSeen && len(jobPage.Items) >= jobPage.DeclaredTotal
+	complete := jobPage.ItemCapReached ||
+		jobPage.EndProven && (!jobPage.DeclaredTotalSeen || gotDeclared) ||
+		!jobPage.PageBudgetExhausted && gotDeclared
+	complete = complete && len(jobs) == len(jobItems)
+	targetBranch, prNumber := gitHubTestsTarget(run)
+	policy := githubTestsPolicy{provenance: "github.branch_protection.target_branch_unavailable"}
+	if targetBranch != nil {
+		cached, ok := w.policyCache[*targetBranch]
+		if !ok {
+			var err error
+			cached, err = fetchGitHubTestsPolicy(w.ctx, w.client, w.root, *targetBranch)
+			w.cursor.Requests = w.invocationBaseRequests + w.requests
 			if err != nil {
-				return providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
+				return nil, nil, false, err
 			}
-			pipeline, include := normalizeGitHubTestsPipeline(claim, repoID, run, normalizedAt)
-			cursor.RangeItems++
-			created := parseGitHubWorkflowTime(run.CreatedAt)
-			if oldest := githubTestsOlderCreated(cursor.RangeOldest, created); oldest != cursor.RangeOldest {
-				cursor.RangeOldest, cursor.ActiveCutKeys, cursor.RangeOldestItems = oldest, "", 0
-			}
-			if created != nil && created.UTC().Format(time.RFC3339) == cursor.RangeOldest {
-				cursor.RangeOldestItems++
-			}
-			cutSecond, cutKey := githubTestsCutRunKey(run)
-			wanted := githubTestsRunWanted(run, pipeline, claim)
-			if cursor.LateRuns {
-				wanted = githubTestsLateRerunWanted(run, claim, lookback)
-			}
-			read := include && githubTestsRunsInterval(claim, cursor.LateRuns, lookback, lateLookback).admitsUnder(pipeline.QueuedAt, cursor.RangeHi) &&
-				wanted && !githubTestsSkipCutRun(cursor, cutSecond, cutKey)
-			jobs := make([]githubTestsJobRow, 0)
-			acceptance := make([]githubTestsAcceptanceRow, 0)
-			var pipelines []githubTestsPipelineRow
-			if read {
-				var jobsComplete bool
-				var detailErr error
-				jobs, acceptance, jobsComplete, detailErr = collectRunDetail(run, pipeline)
-				if detailErr != nil {
-					return detailErr
-				}
-				cursor.Pipelines++
-				cursor.Jobs += len(jobs)
-				cursor.Acceptance += len(acceptance)
-				if cursor.LateRuns {
-					cursor.LateRecords += 1 + len(jobs) + len(acceptance)
-				}
-				pipelines = []githubTestsPipelineRow{pipeline}
-				// Only a run GitHub calls completed whose jobs read is whole is recorded, in the same emission as its rows (a run
-				// cut at the per-run jobs cap too: the cap is deterministic). Any other read is dropped and read again by the revisit.
-				if githubTestsRunReadable(run) && jobsComplete {
-					cursor = githubTestsRecordCutRun(cursor, cutSecond, cutKey)
-				} else {
-					cursor = githubTestsDropCutRun(cursor, cutKey)
-				}
-			}
-			effects, effectErr := testOpsEffects(pipelines, jobs, acceptance, nil, nil, nil)
-			if effectErr != nil {
-				return effectErr
-			}
-			creditRecords(cutSecond, githubTestsWalkRecords(cursor)-githubTestsWalkRecords(before), cursor.LateRuns)
-			after := cursor
-			after.Index = index + 1
-			after.NextURL = page.CursorBefore
-			after.AnchorID = githubTestsAnchorID(run)
-			// A finished page names the next page at index 0 (the short next URL); the anchor rides in AnchorID and the
-			// resume checks it on this page (githubTestsResumeStart).
-			if after.Index >= len(page.Items) {
-				after.Index = 0
-				after.NextURL = page.CursorAfter
-				if after.NextURL == "" {
-					after = endRunsRange(after)
-				}
-			}
-			// A listed run is one small emission the resume re-reads from its before cursor: the executor may commit
-			// several contiguous runs in one chunk group (CHAOS-14408).
-			if err := emitCursorAs(before, after, CompleteRouteBatch{Effects: effects}, false, handler.CoalesceRuns); err != nil {
-				return err
-			}
-			cursor = after
+			w.policyCache[*targetBranch] = cached
 		}
-		// An empty page, or a resume at the end of the last page (its run checked, nothing left on it), ends here.
-		if len(page.Items) == 0 || start == len(page.Items) && page.CursorAfter == "" {
-			cursor.NextURL = page.CursorAfter
-			cursor.Index = 0
-			if cursor.NextURL == "" {
-				cursor = endRunsRange(cursor)
+		policy = cached
+	}
+	if truncation != "" {
+		w.cursor = recordGitHubTestsPerRunTruncation(
+			w.cursor, w.client, w.claim, githubTestsRunJobsComponent, truncation, pipeline.RunID, len(jobItems),
+		)
+	}
+	acceptance := projectGitHubTestsChecks(w.claim, w.repoID, pipeline, jobs, policy, targetBranch, prNumber, testsOptionalString(stringValue(run.HTMLURL)), w.normalizedAt)
+	return jobs, acceptance, complete, nil
+}
+
+func (w *githubTestsChunkWalk) visitGitHubTestsRunsPage(page providerfoundation.PageVisit) error {
+	w.cursor.Pages++
+	// Every physical page fetch, including one with zero items or every
+	// item filtered before it can trigger a per-run request, must land in
+	// cursor.Requests immediately: a scattered per-item-only refresh
+	// missed this listing page's own wire attempt when no item on it ever
+	// reached the job-fetch branch below.
+	w.cursor.Requests = w.invocationBaseRequests + w.requests
+	// Count a page against the CUMULATIVE budget only on first entry.
+	// A continuation re-GETs the page it stopped inside and discards the
+	// already-consumed prefix, so at MaxChunksPerAttempt=8 a 100-item page
+	// is visited about 12.5 times. Counting visits turned a 100-page
+	// budget into ~7.6 real pages (~760 runs), which every busy repo
+	// exceeded (CHAOS-4130). cursor.Pages stays unconditional: it is fetch
+	// evidence, and a re-visit really is a page this route downloaded.
+	//
+	// SUBTLETY: cursor.NextURL == page.CursorBefore is also true for a
+	// FRESH page entered at index 0 -- it is simply the cursor we resumed
+	// from. cursor.Index > 0 is the half that identifies a re-entry into a
+	// partially consumed page; without it the budget would never advance
+	// and the cap would be disabled entirely.
+	// A moved page is sought again as a new search (githubTestsReseek), which also drops the count of runs at the
+	// oldest second (CHAOS-14321: the runs are counted again). The page left for the re-seek is not charged.
+	pageEnd, pageEndErr := w.resumePageEnd(page)
+	if pageEndErr != nil {
+		return pageEndErr
+	}
+	start, action := githubTestsResumeStart(w.cursor, page, w.firstPage, pageEnd, w.client, w.claim, githubTestsRunsPhase)
+	w.firstPage = false
+	if action != githubTestsResumeAt {
+		w.creditDeletion(githubTestsResumeDeleted(w.cursor, page, pageEnd), githubTestsRunsPhase)
+		return errGitHubTestsReseek
+	}
+	if !(w.cursor.NextURL == page.CursorBefore && w.cursor.Index > 0) {
+		w.cursor = githubTestsEnterPage(w.cursor, func(c *githubTestsChunkCursor) {
+			if c.LateRuns {
+				c.LateRunPages++
+			} else {
+				c.RunPages++
 			}
-		}
-		// The visitor follows the next link as soon as this returns: a page that ends at the bound stops here. A listing that
-		// ended at the bound has left the phase, so its inventory is complete.
-		if cursor.Phase == githubTestsRunsPhase && walkBoundHit() {
+		})
+	}
+	for index := start; index < len(page.Items); index++ {
+		if w.walkBoundHit() {
 			return errGitHubTestsWalkBound
 		}
-		return nil
+		before := w.cursor
+		run, err := decodeGitHubWorkflowRun(page.Items[index])
+		if err != nil {
+			return providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
+		}
+		pipeline, include := normalizeGitHubTestsPipeline(w.claim, w.repoID, run, w.normalizedAt)
+		w.cursor.RangeItems++
+		created := parseGitHubWorkflowTime(run.CreatedAt)
+		if oldest := githubTestsOlderCreated(w.cursor.RangeOldest, created); oldest != w.cursor.RangeOldest {
+			w.cursor.RangeOldest, w.cursor.ActiveCutKeys, w.cursor.RangeOldestItems = oldest, "", 0
+		}
+		if created != nil && created.UTC().Format(time.RFC3339) == w.cursor.RangeOldest {
+			w.cursor.RangeOldestItems++
+		}
+		cutSecond, cutKey := githubTestsCutRunKey(run)
+		wanted := githubTestsRunWanted(run, pipeline, w.claim)
+		if w.cursor.LateRuns {
+			wanted = githubTestsLateRerunWanted(run, w.claim, w.lookback)
+		}
+		read := include && githubTestsRunsInterval(w.claim, w.cursor.LateRuns, w.lookback, w.lateLookback).admitsUnder(pipeline.QueuedAt, w.cursor.RangeHi) &&
+			wanted && !githubTestsSkipCutRun(w.cursor, cutSecond, cutKey)
+		jobs := make([]githubTestsJobRow, 0)
+		acceptance := make([]githubTestsAcceptanceRow, 0)
+		var pipelines []githubTestsPipelineRow
+		if read {
+			var jobsComplete bool
+			var detailErr error
+			jobs, acceptance, jobsComplete, detailErr = w.collectGitHubTestsRunDetail(run, pipeline)
+			if detailErr != nil {
+				return detailErr
+			}
+			w.cursor.Pipelines++
+			w.cursor.Jobs += len(jobs)
+			w.cursor.Acceptance += len(acceptance)
+			if w.cursor.LateRuns {
+				w.cursor.LateRecords += 1 + len(jobs) + len(acceptance)
+			}
+			pipelines = []githubTestsPipelineRow{pipeline}
+			// Only a run GitHub calls completed whose jobs read is whole is recorded, in the same emission as its rows (a run
+			// cut at the per-run jobs cap too: the cap is deterministic). Any other read is dropped and read again by the revisit.
+			if githubTestsRunReadable(run) && jobsComplete {
+				w.cursor = githubTestsRecordCutRun(w.cursor, cutSecond, cutKey)
+			} else {
+				w.cursor = githubTestsDropCutRun(w.cursor, cutKey)
+			}
+		}
+		effects, effectErr := testOpsEffects(pipelines, jobs, acceptance, nil, nil, nil)
+		if effectErr != nil {
+			return effectErr
+		}
+		w.creditRecords(cutSecond, githubTestsWalkRecords(w.cursor)-githubTestsWalkRecords(before), w.cursor.LateRuns)
+		after := w.cursor
+		after.Index = index + 1
+		after.NextURL = page.CursorBefore
+		after.AnchorID = githubTestsAnchorID(run)
+		// A finished page names the next page at index 0 (the short next URL); the anchor rides in AnchorID and the
+		// resume checks it on this page (githubTestsResumeStart).
+		if after.Index >= len(page.Items) {
+			after.Index = 0
+			after.NextURL = page.CursorAfter
+			if after.NextURL == "" {
+				after = w.endRunsRange(after)
+			}
+		}
+		// A listed run is one small emission the resume re-reads from its before cursor: the executor may commit
+		// several contiguous runs in one chunk group (CHAOS-14408).
+		if err := w.emitCursorAs(before, after, CompleteRouteBatch{Effects: effects}, false, w.handler.CoalesceRuns); err != nil {
+			return err
+		}
+		w.cursor = after
 	}
+	// An empty page, or a resume at the end of the last page (its run checked, nothing left on it), ends here.
+	if len(page.Items) == 0 || start == len(page.Items) && page.CursorAfter == "" {
+		w.cursor.NextURL = page.CursorAfter
+		w.cursor.Index = 0
+		if w.cursor.NextURL == "" {
+			w.cursor = w.endRunsRange(w.cursor)
+		}
+	}
+	// The visitor follows the next link as soon as this returns: a page that ends at the bound stops here. A listing that
+	// ended at the bound has left the phase, so its inventory is complete.
+	if w.cursor.Phase == githubTestsRunsPhase && w.walkBoundHit() {
+		return errGitHubTestsWalkBound
+	}
+	return nil
+}
 
-	for cursor.Phase == githubTestsRunsPhase {
-		if walkBoundHit() {
-			credited, creditErr := creditAtBound(githubTestsRunsPhase)
+// walkGitHubTestsRunsPhase walks the runs phase: the regular range, then the deep range of a claim that holds a UTC
+// midnight. A phase that stopped early hands an artifacts phase with no range state to the next step.
+func (w *githubTestsChunkWalk) walkGitHubTestsRunsPhase() error {
+	for w.cursor.Phase == githubTestsRunsPhase {
+		if w.walkBoundHit() {
+			credited, creditErr := w.creditAtBound(githubTestsRunsPhase)
 			if creditErr != nil {
 				return creditErr
 			}
 			if credited {
-				cursor = reseek(cursor)
+				w.cursor = githubTestsReseek(w.cursor)
 				continue
 			}
 		}
-		if walkBoundHit() && cursor.LateRuns {
-			logGitHubTestsWalkBound(cursor, claim, githubTestsLateRerunRunsComponent, maxWalkRecords)
-			cursor = githubTestsHoldDeepStopAfterDeletion(cursor, client, claim, githubTestsRunInventoryComponent)
-			cursor = recordGitHubTestsLateRerunRunsStop(cursor, client, claim, githubTestsPageBudgetCause, cursor.LateRunPages)
-			cursor = nextRunsListing(cursor)
-			cursor.NextURL, cursor.Index = "", 0
+		if w.walkBoundHit() && w.cursor.LateRuns {
+			logGitHubTestsWalkBound(w.cursor, w.claim, githubTestsLateRerunRunsComponent, w.maxWalkRecords)
+			w.cursor = githubTestsHoldDeepStopAfterDeletion(w.cursor, w.client, w.claim, githubTestsRunInventoryComponent)
+			w.cursor = recordGitHubTestsLateRerunRunsStop(w.cursor, w.client, w.claim, githubTestsPageBudgetCause, w.cursor.LateRunPages)
+			w.cursor = w.nextRunsListing(w.cursor)
+			w.cursor.NextURL, w.cursor.Index = "", 0
 			break
 		}
-		if walkBoundHit() {
-			cursor = recordGitHubTestsWalkBound(cursor, client, claim, githubTestsRunInventoryComponent, maxWalkRecords)
+		if w.walkBoundHit() {
+			w.cursor = recordGitHubTestsWalkBound(w.cursor, w.client, w.claim, githubTestsRunInventoryComponent, w.maxWalkRecords)
 			break
 		}
-		if cursor.LateRuns {
+		if w.cursor.LateRuns {
 			// The deep range: its own budget; a stop records the advancing
 			// late_rerun_runs pair and the phase goes on.
-			allowance, budgetErr := githubTestsListingAllowance(lateMaxPages, cursor.LateRunPages, githubTestsFreePages(cursor))
+			allowance, budgetErr := githubTestsListingAllowance(w.lateMaxPages, w.cursor.LateRunPages, githubTestsFreePages(w.cursor))
 			exhausted := errors.Is(budgetErr, ErrPaginationCapExceeded)
 			walkBound := false
 			if budgetErr != nil && !exhausted {
 				return budgetErr
 			}
 			if exhausted {
-				moved, movedErr := movedAtSpentBudget(githubTestsRunsPhase)
+				moved, movedErr := w.movedAtSpentBudget(githubTestsRunsPhase)
 				if movedErr != nil {
 					return movedErr
 				}
 				if moved {
-					cursor = reseek(cursor)
+					w.cursor = githubTestsReseek(w.cursor)
 					continue
 				}
 			}
 			if !exhausted {
-				pageOptions := providerfoundation.GitHubPageOptions{Path: root + "/actions/runs", Route: githubRunsRoute,
-					Query: githubTestsLateRerunRunsQuery(claim, lookback, lateLookback, cursor.RangeHi), DataKey: "workflow_runs",
-					MaxPages: allowance, InitialURL: cursor.NextURL}
-				collection, visitErr := providerfoundation.VisitGitHubLinkPages(ctx, client, pageOptions, emitRunPage)
+				pageOptions := providerfoundation.GitHubPageOptions{Path: w.root + "/actions/runs", Route: githubRunsRoute,
+					Query: githubTestsLateRerunRunsQuery(w.claim, w.lookback, w.lateLookback, w.cursor.RangeHi), DataKey: "workflow_runs",
+					MaxPages: allowance, InitialURL: w.cursor.NextURL}
+				collection, visitErr := providerfoundation.VisitGitHubLinkPages(w.ctx, w.client, pageOptions, w.visitGitHubTestsRunsPage)
 				if errors.Is(visitErr, errGitHubTestsReseek) {
-					cursor = reseek(cursor)
+					w.cursor = githubTestsReseek(w.cursor)
 					continue
 				}
 				if errors.Is(visitErr, errGitHubTestsWalkBound) {
-					logGitHubTestsWalkBound(cursor, claim, githubTestsLateRerunRunsComponent, maxWalkRecords)
-					cursor = githubTestsHoldDeepStopAfterDeletion(cursor, client, claim, githubTestsRunInventoryComponent)
+					logGitHubTestsWalkBound(w.cursor, w.claim, githubTestsLateRerunRunsComponent, w.maxWalkRecords)
+					w.cursor = githubTestsHoldDeepStopAfterDeletion(w.cursor, w.client, w.claim, githubTestsRunInventoryComponent)
 					visitErr, exhausted, walkBound = nil, true, true
 				}
 				if visitErr != nil {
@@ -2392,1035 +2534,1102 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 			}
 			if exhausted {
 				if !walkBound {
-					recordGitHubTestsDeepPageBudgetStop(client, claim, githubTestsDeepListingRuns, cursor.LateRunPages, lateMaxPages)
+					recordGitHubTestsDeepPageBudgetStop(w.client, w.claim, githubTestsDeepListingRuns, w.cursor.LateRunPages, w.lateMaxPages)
 				}
-				cursor = recordGitHubTestsLateRerunRunsStop(cursor, client, claim, githubTestsPageBudgetCause, cursor.LateRunPages)
-				cursor = nextRunsListing(cursor)
-				cursor.NextURL, cursor.Index = "", 0
+				w.cursor = recordGitHubTestsLateRerunRunsStop(w.cursor, w.client, w.claim, githubTestsPageBudgetCause, w.cursor.LateRunPages)
+				w.cursor = w.nextRunsListing(w.cursor)
+				w.cursor.NextURL, w.cursor.Index = "", 0
 			}
 			continue
 		}
-		query := githubTestsRunsQuery(claim, lookback, cursor.RangeHi)
+		query := githubTestsRunsQuery(w.claim, w.lookback, w.cursor.RangeHi)
 		allowance, budgetErr := githubTestsListingAllowance(
-			(maxRuns+nativePerPage-1)/nativePerPage, cursor.RunPages, githubTestsFreePages(cursor))
+			(w.maxRuns+nativePerPage-1)/nativePerPage, w.cursor.RunPages, githubTestsFreePages(w.cursor))
 		if errors.Is(budgetErr, ErrPaginationCapExceeded) {
-			moved, movedErr := movedAtSpentBudget(githubTestsRunsPhase)
+			moved, movedErr := w.movedAtSpentBudget(githubTestsRunsPhase)
 			if movedErr != nil {
 				return movedErr
 			}
 			if moved {
-				cursor = reseek(cursor)
+				w.cursor = githubTestsReseek(w.cursor)
 				continue
 			}
-			cursor = recordGitHubTestsInventoryTruncation(
-				cursor, client, claim, githubTestsRunInventoryComponent, cursor.RunPages)
+			w.cursor = recordGitHubTestsInventoryTruncation(
+				w.cursor, w.client, w.claim, githubTestsRunInventoryComponent, w.cursor.RunPages)
 			break
 		}
 		if budgetErr != nil {
 			return budgetErr
 		}
-		pageOptions := providerfoundation.GitHubPageOptions{Path: root + "/actions/runs", Route: githubRunsRoute, Query: query, DataKey: "workflow_runs", MaxPages: allowance, InitialURL: cursor.NextURL}
-		collection, visitErr := providerfoundation.VisitGitHubLinkPages(ctx, client, pageOptions, emitRunPage)
+		pageOptions := providerfoundation.GitHubPageOptions{Path: w.root + "/actions/runs", Route: githubRunsRoute, Query: query, DataKey: "workflow_runs", MaxPages: allowance, InitialURL: w.cursor.NextURL}
+		collection, visitErr := providerfoundation.VisitGitHubLinkPages(w.ctx, w.client, pageOptions, w.visitGitHubTestsRunsPage)
 		if errors.Is(visitErr, errGitHubTestsReseek) {
-			cursor = reseek(cursor)
+			w.cursor = githubTestsReseek(w.cursor)
 			continue
 		}
-		if errors.Is(visitErr, errGitHubTestsWalkBound) && cursor.LateRuns {
+		if errors.Is(visitErr, errGitHubTestsWalkBound) && w.cursor.LateRuns {
 			// The runs range ended at the bound and went on to the deep range: the loop ends the deep range.
 			continue
 		}
 		if errors.Is(visitErr, errGitHubTestsWalkBound) {
-			cursor = recordGitHubTestsWalkBound(cursor, client, claim, githubTestsRunInventoryComponent, maxWalkRecords)
+			w.cursor = recordGitHubTestsWalkBound(w.cursor, w.client, w.claim, githubTestsRunInventoryComponent, w.maxWalkRecords)
 			break
 		}
 		if visitErr != nil {
 			return visitErr
 		}
 		if collection.PageBudgetExhausted {
-			cursor = recordGitHubTestsInventoryTruncation(
-				cursor, client, claim, githubTestsRunInventoryComponent, cursor.RunPages)
+			w.cursor = recordGitHubTestsInventoryTruncation(
+				w.cursor, w.client, w.claim, githubTestsRunInventoryComponent, w.cursor.RunPages)
 			break
 		}
 	}
 
-	if cursor.Phase == githubTestsRunsPhase {
-		cursor.Phase = githubTestsArtifactsPhase
-		cursor.NextURL, cursor.Index, cursor.LateRuns, cursor.AnchorID = "", 0, false, ""
+	if w.cursor.Phase == githubTestsRunsPhase {
+		w.cursor.Phase = githubTestsArtifactsPhase
+		w.cursor.NextURL, w.cursor.Index, w.cursor.LateRuns, w.cursor.AnchorID = "", 0, false, ""
 		// A runs phase stopped inside a peeled or re-sought range must not hand its range end to the artifacts listing.
-		cursor.RangeHi, cursor.RangeItems, cursor.RangeOldest, cursor.RangeOldestItems, cursor.ReseekPages, cursor.PagesEntered = "", 0, "", 0, 0, 0
-		cursor = githubTestsClearCutKeys(cursor)
+		w.cursor.RangeHi, w.cursor.RangeItems, w.cursor.RangeOldest, w.cursor.RangeOldestItems, w.cursor.ReseekPages, w.cursor.PagesEntered = "", 0, "", 0, 0, 0
+		w.cursor = githubTestsClearCutKeys(w.cursor)
 	}
-	handlerOpenRan := false
-	// collectOpenRuns is the open phase: stored pipeline rows still open and
-	// older than the runs listing reaches are re-read by id, oldest first, up to
-	// the cap fixed at the phase start. A run GitHub still has is written like a
-	// listed run (pipeline row, jobs, acceptance); a run it no longer has keeps
-	// its row with the status testops.StatusDeleted.
-	// skipOpenRun ends the re-read of one open run whose by-id read or jobs
-	// pages failed: an error of that run alone moves the keyset past it in an
-	// emission with no rows (a skip writes nothing; the next unit reads it
-	// again), any other error, or the breaker's last transient, is returned.
-	skipOpenRun := func(before githubTestsChunkCursor, row githubTestsPipelineRow, cause error, jobs bool) error {
-		reason, status, route, transient, skip := githubTestsOpenRunSkip(ctx, cause, jobs)
-		if !skip || transient && cursor.OpenTransientRun+1 >= githubTestsOpenTransientBreaker {
-			return cause
-		}
-		effects, effectErr := testOpsEffects(nil, nil, nil, nil, nil, nil)
-		if effectErr != nil {
-			return effectErr
-		}
-		after := cursor
-		after.OpenSkipped++
-		if transient {
-			after.OpenTransientRun++
-		}
-		after.OpenAfterStarted = row.StartedAt.UTC().Format(time.RFC3339Nano)
-		after.OpenAfterRunID = row.RunID
-		after.OpenSkipEvent = &githubTestsOpenSkipEvent{RunID: row.RunID, Reason: reason, Status: status, Route: route}
-		// The executor records the skip when it confirms this emission's chunk committed (ObserveCommittedChunk).
-		if err := emitCursor(before, after, CompleteRouteBatch{Effects: effects}, false); err != nil {
+	return nil
+}
+
+// skipGitHubTestsOpenRun ends the re-read of one open run whose by-id read or jobs
+// pages failed: an error of that run alone moves the keyset past it in an
+// emission with no rows (a skip writes nothing; the next unit reads it
+// again), any other error, or the breaker's last transient, is returned.
+func (w *githubTestsChunkWalk) skipGitHubTestsOpenRun(before githubTestsChunkCursor, row githubTestsPipelineRow, cause error, jobs bool) error {
+	reason, status, route, transient, skip := githubTestsOpenRunSkip(w.ctx, cause, jobs)
+	if !skip || transient && w.cursor.OpenTransientRun+1 >= githubTestsOpenTransientBreaker {
+		return cause
+	}
+	effects, effectErr := testOpsEffects(nil, nil, nil, nil, nil, nil)
+	if effectErr != nil {
+		return effectErr
+	}
+	after := w.cursor
+	after.OpenSkipped++
+	if transient {
+		after.OpenTransientRun++
+	}
+	after.OpenAfterStarted = row.StartedAt.UTC().Format(time.RFC3339Nano)
+	after.OpenAfterRunID = row.RunID
+	after.OpenSkipEvent = &githubTestsOpenSkipEvent{RunID: row.RunID, Reason: reason, Status: status, Route: route}
+	// The executor records the skip when it confirms this emission's chunk committed (ObserveCommittedChunk).
+	if err := w.emitCursor(before, after, CompleteRouteBatch{Effects: effects}, false); err != nil {
+		return err
+	}
+	w.cursor = after
+	w.cursor.OpenSkipEvent = nil
+	return nil
+}
+
+// collectGitHubTestsOpenRuns is the open phase: stored pipeline rows still open and
+// older than the runs listing reaches are re-read by id, oldest first, up to
+// the cap fixed at the phase start. A run GitHub still has is written like a
+// listed run (pipeline row, jobs, acceptance); a run it no longer has keeps
+// its row with the status testops.StatusDeleted.
+func (w *githubTestsChunkWalk) collectGitHubTestsOpenRuns() error {
+	// The open phase reads stored pipeline rows: a runs-phase group the executor still holds must be durable first.
+	if w.coalesceHeld {
+		if err := w.emit(ChunkRouteEmission{Barrier: true}); err != nil {
 			return err
 		}
-		cursor = after
-		cursor.OpenSkipEvent = nil
+		w.coalesceHeld = false
+	}
+	if w.claim.SinceAt == nil {
+		w.cursor.Phase = "done"
 		return nil
 	}
-	collectOpenRuns := func() error {
-		// The open phase reads stored pipeline rows: a runs-phase group the executor still holds must be durable first.
-		if coalesceHeld {
-			if err := emit(ChunkRouteEmission{Barrier: true}); err != nil {
-				return err
-			}
-			coalesceHeld = false
+	// The open phase re-reads runs older than the window; the next unit re-reads what a bound stop leaves, so the stop adds
+	// no inventory observation. It is published as a cap stop (open_runs_cap_reached): the open rows were not all re-read.
+	stopAtWalkBound := func() bool {
+		if !w.windowBoundHit() {
+			return false
 		}
-		if claim.SinceAt == nil {
-			cursor.Phase = "done"
+		w.cursor.OpenCapReached = true
+		logGitHubTestsWalkBound(w.cursor, w.claim, githubTestsOpenRunsWalkBoundComponent, w.maxWalkRecords)
+		return true
+	}
+	if stopAtWalkBound() {
+		return nil
+	}
+	// The floor is read before each run and, through rateFloor, on every retryable answer of the phase (CHAOS-14518).
+	stopAtFloorReading := func(remaining int64) {
+		w.cursor.OpenFloorHit, w.cursor.OpenFloorRemaining = true, remaining
+		// A refused retry ends its call before the caller stamps the wire count: stamp it here.
+		w.cursor.Requests = w.invocationBaseRequests + w.requests
+		slog.Warn(
+			"open phase stopped: the installation's rate-limit headroom is under the floor, or its headers are missing",
+			"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID, "repository", logging.ProviderText(w.cursor.Repo),
+			"remaining", remaining, "limit", w.rateObserved.limit, "floor", w.rateObserved.floor(), "reread", w.cursor.OpenDone,
+		)
+		w.cursor.Phase = "done"
+	}
+	stopAtRateFloor := func() bool {
+		hit, remaining := w.rateObserved.belowFloor()
+		if hit {
+			stopAtFloorReading(remaining)
+		}
+		return hit
+	}
+	sharedGate := w.client.Gate
+	w.client.Gate = githubTestsFloorBackoffGate{inner: sharedGate, floor: w.rateFloor}
+	w.rateFloor.armed = true
+	defer func() { w.rateFloor.armed, w.client.Gate = false, sharedGate }()
+	startedBefore := w.claim.SinceAt.UTC().Add(-w.lookback)
+	if w.cursor.OpenCap == 0 {
+		backlog, err := w.handler.OpenRuns.OpenRunBacklog(w.ctx, w.claim, w.repoID, startedBefore, githubTestsOpenRunBacklogThreshold+1)
+		if err != nil {
+			return err
+		}
+		w.cursor.OpenCap = githubTestsOpenRunCap(backlog)
+	}
+	for w.cursor.OpenDone < w.cursor.OpenCap && w.cursor.OpenSkipped < w.cursor.OpenCap {
+		var afterStarted time.Time
+		if w.cursor.OpenAfterStarted != "" {
+			parsed, err := time.Parse(time.RFC3339Nano, w.cursor.OpenAfterStarted)
+			if err != nil {
+				return ErrChunkCheckpointConflict
+			}
+			afterStarted = parsed
+		}
+		rows, err := w.handler.OpenRuns.OpenRuns(w.ctx, w.claim, w.repoID, startedBefore, afterStarted,
+			w.cursor.OpenAfterRunID, min(w.cursor.OpenCap-w.cursor.OpenDone, 50))
+		if err != nil {
+			return err
+		}
+		w.cursor.Requests = w.invocationBaseRequests + w.requests
+		if len(rows) == 0 {
+			w.cursor.Phase = "done"
 			return nil
 		}
-		// The open phase re-reads runs older than the window; the next unit re-reads what a bound stop leaves, so the stop adds
-		// no inventory observation. It is published as a cap stop (open_runs_cap_reached): the open rows were not all re-read.
-		stopAtWalkBound := func() bool {
-			if !windowBoundHit() {
-				return false
+		for _, row := range rows {
+			if w.cursor.OpenSkipped >= w.cursor.OpenCap {
+				break
 			}
-			cursor.OpenCapReached = true
-			logGitHubTestsWalkBound(cursor, claim, githubTestsOpenRunsWalkBoundComponent, maxWalkRecords)
-			return true
-		}
-		if stopAtWalkBound() {
-			return nil
-		}
-		// The floor is read before each run and, through rateFloor, on every retryable answer of the phase (CHAOS-14518).
-		stopAtFloorReading := func(remaining int64) {
-			cursor.OpenFloorHit, cursor.OpenFloorRemaining = true, remaining
-			// A refused retry ends its call before the caller stamps the wire count: stamp it here.
-			cursor.Requests = invocationBaseRequests + requests
-			slog.Warn(
-				"open phase stopped: the installation's rate-limit headroom is under the floor, or its headers are missing",
-				"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID, "repository", logging.ProviderText(cursor.Repo),
-				"remaining", remaining, "limit", rateObserved.limit, "floor", rateObserved.floor(), "reread", cursor.OpenDone,
-			)
-			cursor.Phase = "done"
-		}
-		stopAtRateFloor := func() bool {
-			hit, remaining := rateObserved.belowFloor()
-			if hit {
-				stopAtFloorReading(remaining)
-			}
-			return hit
-		}
-		sharedGate := client.Gate
-		client.Gate = githubTestsFloorBackoffGate{inner: sharedGate, floor: rateFloor}
-		rateFloor.armed = true
-		defer func() { rateFloor.armed, client.Gate = false, sharedGate }()
-		startedBefore := claim.SinceAt.UTC().Add(-lookback)
-		if cursor.OpenCap == 0 {
-			backlog, err := handler.OpenRuns.OpenRunBacklog(ctx, claim, repoID, startedBefore, githubTestsOpenRunBacklogThreshold+1)
-			if err != nil {
-				return err
-			}
-			cursor.OpenCap = githubTestsOpenRunCap(backlog)
-		}
-		for cursor.OpenDone < cursor.OpenCap && cursor.OpenSkipped < cursor.OpenCap {
-			var afterStarted time.Time
-			if cursor.OpenAfterStarted != "" {
-				parsed, err := time.Parse(time.RFC3339Nano, cursor.OpenAfterStarted)
-				if err != nil {
-					return ErrChunkCheckpointConflict
-				}
-				afterStarted = parsed
-			}
-			rows, err := handler.OpenRuns.OpenRuns(ctx, claim, repoID, startedBefore, afterStarted,
-				cursor.OpenAfterRunID, min(cursor.OpenCap-cursor.OpenDone, 50))
-			if err != nil {
-				return err
-			}
-			cursor.Requests = invocationBaseRequests + requests
-			if len(rows) == 0 {
-				cursor.Phase = "done"
+			if stopAtWalkBound() {
 				return nil
 			}
-			for _, row := range rows {
-				if cursor.OpenSkipped >= cursor.OpenCap {
-					break
-				}
-				if stopAtWalkBound() {
+			if stopAtRateFloor() {
+				return nil
+			}
+			before := w.cursor
+			run, found, fetchErr := fetchGitHubTestsRun(w.ctx, w.client, w.root, row.RunID)
+			w.cursor.Requests = w.invocationBaseRequests + w.requests
+			if fetchErr != nil {
+				if errors.Is(fetchErr, errGitHubTestsRateFloor) {
+					stopAtFloorReading(w.rateFloor.remaining)
 					return nil
 				}
-				if stopAtRateFloor() {
-					return nil
+				if err := w.skipGitHubTestsOpenRun(before, row, fetchErr, false); err != nil {
+					return err
 				}
-				before := cursor
-				run, found, fetchErr := fetchGitHubTestsRun(ctx, client, root, row.RunID)
-				cursor.Requests = invocationBaseRequests + requests
-				if fetchErr != nil {
-					if errors.Is(fetchErr, errGitHubTestsRateFloor) {
-						stopAtFloorReading(rateFloor.remaining)
+				continue
+			}
+			var pipelines []githubTestsPipelineRow
+			jobs := make([]githubTestsJobRow, 0)
+			acceptance := make([]githubTestsAcceptanceRow, 0)
+			if !found {
+				pipelines = []githubTestsPipelineRow{githubTestsDeletedRow(row, w.normalizedAt)}
+				// The deleted row is not a pipeline_runs_synced read (Pipelines), but the walk bound charges it (CHAOS-14487).
+				w.cursor.ExtraRecords++
+				slog.Info(
+					"open run no longer exists at the provider; its row is marked deleted",
+					"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID,
+					"repository", logging.ProviderText(w.cursor.Repo), logging.ProviderIDAttr("run", row.RunID),
+				)
+			} else if pipeline, include := normalizeGitHubTestsPipeline(w.claim, w.repoID, run, w.normalizedAt); include {
+				var detailErr error
+				jobs, acceptance, _, detailErr = w.collectGitHubTestsRunDetail(run, pipeline)
+				if detailErr != nil {
+					if errors.Is(detailErr, errGitHubTestsRateFloor) {
+						stopAtFloorReading(w.rateFloor.remaining)
 						return nil
 					}
-					if err := skipOpenRun(before, row, fetchErr, false); err != nil {
+					if err := w.skipGitHubTestsOpenRun(before, row, detailErr, true); err != nil {
 						return err
 					}
 					continue
 				}
-				var pipelines []githubTestsPipelineRow
-				jobs := make([]githubTestsJobRow, 0)
-				acceptance := make([]githubTestsAcceptanceRow, 0)
-				if !found {
-					pipelines = []githubTestsPipelineRow{githubTestsDeletedRow(row, normalizedAt)}
-					// The deleted row is not a pipeline_runs_synced read (Pipelines), but the walk bound charges it (CHAOS-14487).
-					cursor.ExtraRecords++
-					slog.Info(
-						"open run no longer exists at the provider; its row is marked deleted",
-						"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
-						"repository", logging.ProviderText(cursor.Repo), logging.ProviderIDAttr("run", row.RunID),
-					)
-				} else if pipeline, include := normalizeGitHubTestsPipeline(claim, repoID, run, normalizedAt); include {
-					var detailErr error
-					jobs, acceptance, _, detailErr = collectRunDetail(run, pipeline)
-					if detailErr != nil {
-						if errors.Is(detailErr, errGitHubTestsRateFloor) {
-							stopAtFloorReading(rateFloor.remaining)
-							return nil
-						}
-						if err := skipOpenRun(before, row, detailErr, true); err != nil {
-							return err
-						}
-						continue
-					}
-					pipelines = []githubTestsPipelineRow{pipeline}
-					cursor.Pipelines++
-					cursor.Jobs += len(jobs)
-					cursor.Acceptance += len(acceptance)
-				}
-				effects, effectErr := testOpsEffects(pipelines, jobs, acceptance, nil, nil, nil)
-				if effectErr != nil {
-					return effectErr
-				}
-				after := cursor
-				after.OpenDone++
-				after.OpenTransientRun = 0
-				after.OpenAfterStarted = row.StartedAt.UTC().Format(time.RFC3339Nano)
-				after.OpenAfterRunID = row.RunID
-				if err := emitCursor(before, after, CompleteRouteBatch{Effects: effects}, false); err != nil {
-					return err
-				}
-				cursor = after
+				pipelines = []githubTestsPipelineRow{pipeline}
+				w.cursor.Pipelines++
+				w.cursor.Jobs += len(jobs)
+				w.cursor.Acceptance += len(acceptance)
 			}
+			effects, effectErr := testOpsEffects(pipelines, jobs, acceptance, nil, nil, nil)
+			if effectErr != nil {
+				return effectErr
+			}
+			after := w.cursor
+			after.OpenDone++
+			after.OpenTransientRun = 0
+			after.OpenAfterStarted = row.StartedAt.UTC().Format(time.RFC3339Nano)
+			after.OpenAfterRunID = row.RunID
+			if err := w.emitCursor(before, after, CompleteRouteBatch{Effects: effects}, false); err != nil {
+				return err
+			}
+			w.cursor = after
 		}
-		cursor.OpenCapReached = cursor.OpenDone >= cursor.OpenCap
-		cursor.OpenSkipLimitHit = !cursor.OpenCapReached
-		cursor.Phase = "done"
-		return nil
 	}
-	logOpenPhase := func() {
-		if !handlerOpenRan {
-			return
-		}
-		slog.Info(
-			"open phase finished",
-			"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID, "repository", logging.ProviderText(cursor.Repo),
-			"reread", cursor.OpenDone, "cap", cursor.OpenCap, "cap_reached", cursor.OpenCapReached,
-			"floor_hit", cursor.OpenFloorHit, "skipped", cursor.OpenSkipped, "skip_limit_hit", cursor.OpenSkipLimitHit,
-			"rate_limit_remaining", rateObserved.remaining,
-			"rate_limit_limit", rateObserved.limit, "rate_limit_floor", rateObserved.floor(),
-		)
+	w.cursor.OpenCapReached = w.cursor.OpenDone >= w.cursor.OpenCap
+	w.cursor.OpenSkipLimitHit = !w.cursor.OpenCapReached
+	w.cursor.Phase = "done"
+	return nil
+}
+
+func (w *githubTestsChunkWalk) logGitHubTestsOpenPhase() {
+	if !w.handlerOpenRan {
+		return
 	}
-	for cursor.Phase == githubTestsArtifactsPhase {
-		if windowBoundHit() {
-			credited, creditErr := creditAtBound(githubTestsArtifactsPhase)
+	slog.Info(
+		"open phase finished",
+		"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID, "repository", logging.ProviderText(w.cursor.Repo),
+		"reread", w.cursor.OpenDone, "cap", w.cursor.OpenCap, "cap_reached", w.cursor.OpenCapReached,
+		"floor_hit", w.cursor.OpenFloorHit, "skipped", w.cursor.OpenSkipped, "skip_limit_hit", w.cursor.OpenSkipLimitHit,
+		"rate_limit_remaining", w.rateObserved.remaining,
+		"rate_limit_limit", w.rateObserved.limit, "rate_limit_floor", w.rateObserved.floor(),
+	)
+}
+
+// walkGitHubTestsArtifactsPhase walks the artifacts phase: the listing of the runs the runs phase read, its deep relist,
+// and their stops at the walk bound and the page budget.
+func (w *githubTestsChunkWalk) walkGitHubTestsArtifactsPhase() error {
+	for w.cursor.Phase == githubTestsArtifactsPhase {
+		if w.windowBoundHit() {
+			credited, creditErr := w.creditAtBound(githubTestsArtifactsPhase)
 			if creditErr != nil {
 				return creditErr
 			}
 			if credited {
-				cursor.ArchivesSeen, cursor.ArchivesUnreadable = nil, nil
-				cursor = reseek(cursor)
+				w.cursor.ArchivesSeen, w.cursor.ArchivesUnreadable = nil, nil
+				w.cursor = githubTestsReseek(w.cursor)
 				continue
 			}
 		}
-		if windowBoundHit() {
-			cursor = recordGitHubTestsArtifactsWalkBound(cursor, client, claim, maxWalkRecords)
+		if w.windowBoundHit() {
+			w.cursor = recordGitHubTestsArtifactsWalkBound(w.cursor, w.client, w.claim, w.maxWalkRecords)
 			break
 		}
-		artifactQuery := githubTestsArtifactRunQueryAt(claim, cursor.RangeHi)
-		if cursor.Relist == githubTestsRelistWalking {
-			artifactQuery = githubTestsRelistQueryAt(claim, lateLookback, cursor.RangeHi)
-		}
-		artifactPage := func(page providerfoundation.PageVisit) error {
-			cursor.Pages++
-			// See emitRunPage's identical unconditional refresh above: this
-			// listing page's own wire attempt must land in cursor.Requests even
-			// when no item on it reaches a per-artifact download below.
-			cursor.Requests = invocationBaseRequests + requests
-			// First-entry-only counting, exactly as in emitRunPage above. This
-			// twin has never fired in production only because no unit has ever
-			// survived the runs phase to reach it (CHAOS-4130).
-			pageEnd, pageEndErr := resumePageEnd(page)
-			if pageEndErr != nil {
-				return pageEndErr
-			}
-			start, action := githubTestsResumeStart(cursor, page, firstPage, pageEnd, client, claim, githubTestsArtifactsPhase)
-			firstPage = false
-			// The page left for a re-seek is not charged; a positional re-walk walks it, so it is (as before).
-			if !(cursor.NextURL == page.CursorBefore && cursor.Index > 0) && action != githubTestsResumeReseek {
-				cursor = githubTestsEnterPage(cursor, func(c *githubTestsChunkCursor) { c.ArtifactPages++ })
-			}
-			if action != githubTestsResumeAt {
-				// A re-seek (githubTestsReseek) reads again the runs of the anchor's created second, and a positional
-				// re-walk the whole page, which re-downloads and re-counts their artifacts -- including ones an earlier attempt already reflected in these counters.
-				// That can cross the totality floor on a truly small real sample (e.g. a genuine 1-artifact repo whose
-				// page moved under a resume): the SAME artifact would be counted twice, satisfying seen>=2 with only one
-				// distinct observation (CHAOS-4185 codex round 1).
-				//
-				// Poisoning to UNKNOWN here is the same trade-off already
-				// accepted for a legacy pre-deploy cursor: bounded and
-				// self-healing (the very next fresh walk starts with known
-				// counters again), rather than risk a false positive from
-				// state a replay can no longer be trusted to represent.
-				cursor.ArchivesSeen, cursor.ArchivesUnreadable = nil, nil
-				// The exclusion bookkeeping (CHAOS-4588/CHAOS-4591) is
-				// DELIBERATELY NOT reset here (codex round 2, P2 -- round 1
-				// had this wrong). ArchivesSeen/Unreadable above are
-				// per-WALK gate inputs where "unknown" is a safe default a
-				// fresh pass can restore; ExcludedNonReportSuffix/Prefix and
-				// ExcludedArtifactSample are a cursor-wide running total
-				// across every page this walk has already completed, not
-				// just the re-anchored one. Zeroing them here would discard
-				// every EARLIER page's legitimate exclusion count along with
-				// the replayed page's, silently undercounting the final
-				// result and summary. Leaving them alone means the replayed
-				// prefix's exclusions can be double-counted on the rare
-				// re-anchor -- a bounded, purely cosmetic over-count (these
-				// never gate the watermark or Incomplete) -- which is a far
-				// safer failure mode than erasing real history.
-				if action == githubTestsResumeReseek {
-					creditDeletion(githubTestsResumeDeleted(cursor, page, pageEnd), githubTestsArtifactsPhase)
-					return errGitHubTestsReseek
-				}
-			}
-			for index := start; index < len(page.Items); index++ {
-				if windowBoundHit() {
-					return errGitHubTestsWalkBound
-				}
-				before := cursor
-				run, err := decodeGitHubWorkflowRun(page.Items[index])
-				if err != nil {
-					return providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
-				}
-				pipeline, include := normalizeGitHubTestsPipeline(claim, repoID, run, normalizedAt)
-				cursor.RangeItems++
-				if oldest := githubTestsOlderCreated(cursor.RangeOldest, parseGitHubWorkflowTime(run.CreatedAt)); oldest != cursor.RangeOldest {
-					cursor.RangeOldest, cursor.ActiveCutKeys = oldest, ""
-				}
-				cutSecond, cutKey := githubTestsCutRunKey(run)
-				suites := []testSuiteResultRow(nil)
-				cases := []testCaseResultRow(nil)
-				coverage := []coverageSnapshotRow(nil)
-				var retirement githubTestsRetirement
-				var completeness []testOpsRunReportCompletenessRow
-				if include && githubTestsRunReadable(run) && !githubTestsArtifactRunOutside(pipeline, claim, cursor.Relist == githubTestsRelistWalking) &&
-					githubTestsArtifactInterval(claim, cursor.Relist == githubTestsRelistWalking, lateLookback).admitsUnder(pipeline.QueuedAt, cursor.RangeHi) &&
-					!githubTestsSkipCutRun(cursor, cutSecond, cutKey) {
-					// The run's losses are the deltas of the cursor's exact loss counters across the run (CHAOS-13826).
-					lossBefore := githubTestsTakeRunLossCounts(cursor)
-					artPage, pageErr := providerfoundation.CollectGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{
-						Path:  root + "/actions/runs/" + url.PathEscape(pipeline.RunID) + "/artifacts",
-						Route: githubRunArtifactsRoute,
-						Query: url.Values{"per_page": {strconv.Itoa(githubTestsArtifactsPerPage)}}, DataKey: "artifacts", MaxPages: 1,
-					})
-					if pageErr != nil {
-						return pageErr
-					}
-					cursor.Requests = invocationBaseRequests + requests
-					cursor.Pages += artPage.Pages
-					// Same two-facts split as the jobs cap above, except this
-					// collection passes no MaxItems, so ItemCapReached can
-					// never fire here and the item cap is necessarily
-					// len-based. MaxPages is 1, so PageBudgetExhausted means a
-					// second artifact page existed and was never fetched. The two
-					// facts are recorded on their own: a run can hit both.
-					// Decode-then-filter BEFORE the per-run cap: a name-filtered
-					// non-report artifact (CHAOS-4588) must not consume the
-					// cap ahead of a real report artifact in the same run.
-					artifactItems := make([]githubTestsArtifactPayload, 0, len(artPage.Items))
-					for _, artifactRaw := range artPage.Items {
-						artifact, err := decodeGitHubTestsArtifact(artifactRaw)
-						if err != nil {
-							return providerfoundation.RouteFailure(githubRunArtifactsRoute, providerfoundation.ReasonBodyDecode, err)
-						}
-						if artifact.ID == "" {
-							return providerfoundation.ErrNormalizationInvalid
-						}
-						if selected, reason := githubTestsArtifactSelectionSeam(artifact.Name, configPrefixes); !selected {
-							switch reason {
-							case githubTestsExclusionReasonSuffix:
-								cursor.ExcludedNonReportSuffix++
-							case githubTestsExclusionReasonPrefix:
-								cursor.ExcludedNonReportPrefix++
-								chunkPrefixCount++
-							}
-							// Bounded the same way as GitHubTestsSkippedArtifact.Name
-							// (CHAOS-4588/CHAOS-4591, codex round 1, P1): a
-							// provider name is unbounded, and this sample
-							// shares the same cursor byte budget.
-							cursor.ExcludedArtifactSample = githubTestsAddExcludedSample(
-								cursor.ExcludedArtifactSample, githubTestsTruncateArtifactName(artifact.Name)+" ("+reason+")",
-							)
-							continue
-						}
-						artifactItems = append(artifactItems, artifact)
-					}
-					// One artifact per name, the newest, before the cap (CHAOS-13873): an older attempt's copy of a re-run job's
-					// report is not read again next to the new one.
-					artifactItems, superseded := githubTestsKeepNewestArtifactPerName(artifactItems)
-					supersededIDs := githubTestsSupersededIDs(superseded)
-					for _, artifact := range superseded {
-						cursor.ExcludedArtifactSample = githubTestsAddExcludedSample(
-							cursor.ExcludedArtifactSample, githubTestsTruncateArtifactName(artifact.Name)+" ("+githubTestsExclusionReasonSuperseded+")",
-						)
-					}
-					// CHAOS-13980: GitHub says an expired artifact's bytes are deleted, so a report-shaped one is lost for good. It is
-					// decided here, after the newest-per-name rule (an older attempt's expired copy is superseded, not a loss) and BEFORE
-					// the cap (an expired artifact never takes a download slot from a readable shard). Recorded once per (run, artifact):
-					// observation, metric, durable marker. Not counted in ArchivesSeen/ArchivesUnreadable: no download happened, so it says
-					// nothing about the channel (same rule as oversized below). Every expired artifact that passed the selection seam above
-					// counts: its contents are unknown, so the route fails closed (the seam already dropped the known non-report names).
-					artifactItems, expiredItems := githubTestsSplitExpiredArtifacts(artifactItems)
-					reportsExpected := len(artifactItems) + len(expiredItems)
-					nonReportArchives := 0
-					for _, artifact := range expiredItems {
-						if githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsArtifactExpiredCause) {
-							continue
-						}
-						cursor.Incomplete = recordGitHubTestsSkippedArtifact(
-							cursor.Incomplete, client, claim, cursor.Repo, pipeline.RunID,
-							githubTestsArtifactExpiredCause,
-						)
-						cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
-							GitHubTestsSkippedArtifact{
-								RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
-								Cause: githubTestsArtifactExpiredCause,
-							},
-						)
-					}
-					// CHAOS-14000: the cap counts only artifacts whose zip directory lists a report member; one that lists none is
-					// excluded, never a loss.
-					// The checks' own wire count replaces the Do calls they made, so a transport resend is counted too.
-					requestsBeforeAdmission := requests
-					artifactItems, noReportItems, refusedItems, admitRequests, admitErr := githubTestsAdmitReportArtifacts(ctx, client, root, artifactItems, maxArtifacts)
-					requests = requestsBeforeAdmission + admitRequests
-					cursor.Requests = invocationBaseRequests + requests
-					if admitErr != nil {
-						return admitErr
-					}
-					// An artifact whose directory lists no report member is not a report source of the run (CHAOS-13826).
-					reportsExpected -= len(noReportItems)
-					for _, artifact := range noReportItems {
-						cursor.ExcludedArtifactSample = githubTestsAddExcludedSample(cursor.ExcludedArtifactSample, githubTestsNoReportSampleRecord(artifact))
-					}
-					if len(refusedItems) > 0 {
-						cursor = recordGitHubTestsPerRunTruncation(
-							cursor, client, claim, githubTestsRunArtifactsComponent,
-							githubTestsPerRunCapCause, pipeline.RunID, len(artifactItems),
-						)
-						// One marker per refused artifact, so a refused copy or part of a reported group is located; a re-read
-						// of the run whose marker is still in the sample does not count it again.
-						for _, artifact := range refusedItems {
-							if githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsPerRunCapCause) {
-								continue
-							}
-							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
-								GitHubTestsSkippedArtifact{
-									RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
-									Cause: githubTestsPerRunCapCause,
-								},
-							)
-						}
-					}
-					if artPage.PageBudgetExhausted {
-						cursor = recordGitHubTestsPerRunTruncation(
-							cursor, client, claim, githubTestsRunArtifactsComponent,
-							githubTestsPerRunPageBudgetCause, pipeline.RunID, len(artifactItems),
-						)
-					}
-					githubTestsSortArtifactsForAdmission(artifactItems)
-					// The run's report rows are decided once every artifact is parsed (CHAOS-13794): duplicates are dropped by content,
-					// then the survivors are admitted whole, smallest declared size first, under the run bound. An artifact that does
-					// not fit is skipped whole with a marker and the walk goes on, so the order GitHub lists the artifacts in never
-					// decides which one survives. Each cause is recorded once per run, a marker once per skipped artifact.
-					var parsedReports []githubTestsParsedReport
-					// Skips of a replayed artifact are not counted again in the unit, but they are still this run's losses.
-					var replayedRunLosses []string
-					// A deterministic whole-artifact skip whose marker is in the sample is a replay: not counted again, but still a
-					// loss of this run (CHAOS-14223). artifact_unavailable is not deduplicated: a later look can read the artifact.
-					replayedSkip := func(artifact githubTestsArtifactPayload, cause string) bool {
-						if !githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID), cause) {
-							return false
-						}
-						replayedRunLosses = append(replayedRunLosses, cause)
-						return true
-					}
-					heldRows := 0
-					reportRowsTruncated := false
-					skipReportOverBound := func(artifact githubTestsArtifactPayload) {
-						if !reportRowsTruncated {
-							reportRowsTruncated = true
-							cursor = recordGitHubTestsPerRunTruncation(
-								cursor, client, claim, githubTestsRunReportsComponent,
-								githubTestsPerRunCapCause, pipeline.RunID, heldRows,
-							)
-						}
-						// A re-read of the run whose marker is still in the sample does not count the refusal again; the
-						// run-level observation above counts each read.
-						if githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsPerRunCapCause) {
-							return
-						}
-						cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
-							GitHubTestsSkippedArtifact{
-								RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
-								Cause: githubTestsPerRunCapCause,
-							},
-						)
-					}
-					// The next artifact of this run downloads while the walk works on the current one; results are still
-					// applied here, one by one, in the sorted order (CHAOS-14542).
-					runPrefetch = newGitHubTestsArtifactPrefetcher(ctx, client, baseClient, &rateObserved, root, maxArtifactBytes, artifactItems)
-					for index, artifact := range artifactItems {
-						if artifact.Expired {
-							continue // unreachable: expired artifacts are split out before the cap (CHAOS-13980)
-						}
-						client.Metrics.RecordArtifactRead(claim.Provider, claim.Dataset)
-						archive, notFound, downloadErr, prefetchRequests, prefetchObserved, prefetched := runPrefetch.take(index)
-						if prefetched {
-							requests += prefetchRequests
-							if prefetchObserved.seen {
-								rateObserved = prefetchObserved
-							}
-						}
-						if !prefetched {
-							// The walk downloads this artifact itself: the next one downloads beside it. A prefetched
-							// artifact starts no prefetch, so the walk downloads the one after it, and two downloads
-							// overlap at most, the walk's and the prefetch's.
-							runPrefetch.startNext(index)
-							archive, _, notFound, downloadErr = downloadGitHubTestsListedArtifact(ctx, client, root, string(artifact.ID), maxArtifactBytes, artifact.listedSize())
-						}
-						cursor.Requests = invocationBaseRequests + requests
-						if downloadErr != nil {
-							// An artifact whose bytes could never be
-							// downloaded is provider data, not a fault of
-							// this unit. Skip it exactly as an unreadable
-							// container is skipped below, and keep walking:
-							// one bad artifact must not cost the healthy ones
-							// or the whole unit (CHAOS-4191, extending
-							// CHAOS-4177). Counted as SEEN here (not before
-							// the call): a fetch that never even reached this
-							// branch commits nothing, so nothing should be
-							// attributed to the totality denominator either.
-							if errors.Is(downloadErr, ErrGitHubTestsArtifactUnavailable) {
-								cursor.Incomplete = recordGitHubTestsSkippedArtifact(
-									cursor.Incomplete, client, claim, cursor.Repo, pipeline.RunID,
-									githubTestsArtifactUnavailableCause,
-								)
-								// Durable per-artifact marker (CHAOS-4394, extending
-								// CHAOS-4315's oversized-only marker to every
-								// report_member cause that now advances the
-								// watermark): an operator needs the run/artifact id
-								// to target a backfill regardless of which of the
-								// three causes skipped it.
-								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-									cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
-									GitHubTestsSkippedArtifact{
-										RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
-										Cause: githubTestsArtifactUnavailableCause,
-									},
-								)
-								cursor.ArchivesSeen = bumpGitHubTestsArchiveCounter(cursor.ArchivesSeen)
-								cursor.ArchivesUnreadable = bumpGitHubTestsArchiveCounter(cursor.ArchivesUnreadable)
-								continue
-							}
-							// An artifact whose body exceeded the configured
-							// per-artifact cap (githubTestsMaxDownloadSize by
-							// default) is provider data
-							// too: the same repository produces the same
-							// oversized bytes on every future attempt, so
-							// failing the whole unit here pinned
-							// sync_watermarks forever on this one run
-							// instead of just losing this one artifact's
-							// reports (CHAOS-4315 -- reverses the prior
-							// UNIT-level-failure disposition documented on
-							// ErrGitHubTestsArtifactOversized before this
-							// fix). Skipped the same way as an unavailable
-							// artifact, with its own cause and its own
-							// counter reason so an operator can tell the two
-							// apart. The artifact id and the observed
-							// size/cap (carried in downloadErr, a
-							// *githubTestsArtifactOversizedError) go to a
-							// bounded durable marker (cursor.SkippedArtifacts,
-							// just below) AND the log line -- both are
-							// provider-supplied and unbounded, which is why
-							// neither belongs on GitHubTestsIncomplete's own
-							// closed Component/Cause/Count shape.
-							//
-							// Deliberately NOT counted toward
-							// ArchivesSeen/ArchivesUnreadable (CHAOS-4315/
-							// CHAOS-4185 interaction fix): a repository whose
-							// only recent artifacts are legitimately oversized
-							// (e.g. a 100+MB nightly bundle) downloaded fine --
-							// we read every byte up to the cap -- so this is not
-							// evidence our channel to read artifacts is broken,
-							// the exact reasoning the routine-404/410 branch
-							// below already applies. Bumping both counters here
-							// (as this branch used to) fed a deliberate CHAOS-4315
-							// policy skip into the CHAOS-4185 totality gate's own
-							// denominator AND numerator: with >=2 oversized
-							// artifacts and nothing else, seen==unreadable>=floor
-							// tripped ErrGitHubTestsAllArtifactsUnreadable and
-							// terminalized a unit CHAOS-4315 says must not fail,
-							// discarding its committed rows every hour and
-							// pinning since_at forever (CHAOS-4315 removed the
-							// unit-level failure through the front door, this
-							// reinstated it through the back door). Excluding
-							// from BOTH counters -- not just Unreadable -- keeps
-							// a genuinely broken channel mixed with oversized
-							// skips still visible to the gate (3 corrupt + 2
-							// oversized -> 3/3, not 3/5).
-							if errors.Is(downloadErr, ErrGitHubTestsArtifactOversized) {
-								if replayedSkip(artifact, githubTestsArtifactOversizedCause) {
-									continue
-								}
-								cursor.Incomplete = recordGitHubTestsSkippedArtifact(
-									cursor.Incomplete, client, claim, cursor.Repo, pipeline.RunID,
-									githubTestsArtifactOversizedCause,
-								)
-								var sizeErr *githubTestsArtifactOversizedError
-								if errors.As(downloadErr, &sizeErr) {
-									cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-										cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
-										GitHubTestsSkippedArtifact{
-											RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
-											Cause:     githubTestsArtifactOversizedCause,
-											SizeBytes: sizeErr.SizeBytes, CapBytes: sizeErr.CapBytes,
-										},
-									)
-								}
-								// No per-artifact log line here (CHAOS-4592
-								// codex review, folding CHAOS-4588's already-
-								// established contract onto this one branch it
-								// missed): unavailable/unreadable_archive
-								// skips a few lines above and below stopped
-								// logging per event once githubTestsLogArtifactSkipSummary
-								// existed to report the same evidence once per
-								// unit -- this oversized branch kept its own
-								// direct slog.Warn, so a unit with even one
-								// oversized artifact got BOTH a per-artifact
-								// line here AND the summary line at
-								// finalization, violating the at-most-one-
-								// line-per-unit contract and duplicating the
-								// summary's skipped_sample. The size/cap this
-								// line used to carry are already durable on
-								// the GitHubTestsSkippedArtifact marker just
-								// above (SizeBytes/CapBytes) and rendered into
-								// the summary's skipped_sample
-								// (githubTestsSkippedArtifactLogSample). No
-								// ArchivesSeen/ArchivesUnreadable bump here --
-								// see the doc comment on the branch above.
-								continue
-							}
-							return downloadErr
-						}
-						if notFound {
-							// A ROUTINE provider-side disappearance: the
-							// artifact expired or was deleted between listing
-							// and download (GitHub answers 404/410 for this,
-							// a documented, ordinary outcome -- see
-							// downloadGitHubTestsArtifact's doc comment).
-							// Provider-side ephemeral state is not evidence
-							// about whether OUR channel to read artifacts is
-							// broken, so it is excluded from totality
-							// accounting entirely -- neither seen nor
-							// unreadable -- matching this route's
-							// pre-CHAOS-4185 disposition for this exact case.
-							// Without this exclusion, two artifacts that
-							// simply expired between listing and download
-							// would satisfy the totality floor and
-							// terminalize a healthy unit (CHAOS-4185 codex
-							// round 3). Counted on ArtifactsExcludedNotFound
-							// purely for telemetry (the skip summary's
-							// totality_excluded_not_found) -- never fed to the
-							// gate itself.
-							cursor.ArtifactsExcludedNotFound++
-							continue
-						}
-						// Counted as SEEN the moment a real read is attempted
-						// AND the artifact is confirmed present -- so every
-						// downstream disposition (healthy, unreadable, or a
-						// fatal parse bound) is reflected in the denominator
-						// the totality gate divides by, while a routine
-						// not-found above never was (CHAOS-4185).
-						cursor.ArchivesSeen = bumpGitHubTestsArchiveCounter(cursor.ArchivesSeen)
-						if len(archive) == 0 {
-							// A 2xx download with a truly empty body is not a
-							// legitimate GitHub response (a real artifact
-							// either has bytes or the download 404s/410s,
-							// handled above); it is the same "answers every
-							// request with an empty document" edge condition
-							// the totality gate exists to catch, just without
-							// even a malformed payload to reject. Recording
-							// it as unreadable -- exactly like a container
-							// that downloaded but would not open -- closes
-							// the gap where a broken proxy returning empty
-							// bodies for every artifact would otherwise
-							// finalize the unit as healthy with zero report
-							// rows (CHAOS-4185 codex round 2).
-							if replayedSkip(artifact, githubTestsUnreadableArchiveCause) {
-								cursor.ArchivesUnreadable = bumpGitHubTestsArchiveCounter(cursor.ArchivesUnreadable)
-								continue
-							}
-							cursor.Incomplete = recordGitHubTestsSkippedArtifact(
-								cursor.Incomplete, client, claim, cursor.Repo, pipeline.RunID,
-								githubTestsUnreadableArchiveCause,
-							)
-							// Durable per-artifact marker (CHAOS-4394): see the
-							// identical comment on the artifact_unavailable branch
-							// above.
-							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
-								GitHubTestsSkippedArtifact{
-									RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
-									Cause: githubTestsUnreadableArchiveCause,
-								},
-							)
-							cursor.ArchivesUnreadable = bumpGitHubTestsArchiveCounter(cursor.ArchivesUnreadable)
-							continue
-						}
-						rows, parseErr := parseGitHubTestsReportArtifactInSpan(ctx, archive, func() (githubTestsReportRows, error) {
-							return parseGitHubTestsReportArtifact(archive, string(artifact.ID), githubTestsReportSlotFor(run, artifact), supersededIDs[githubTestsArtifactSlotName(artifact)], repoID, pipeline.RunID, claim.OrgID, pipeline.StartedAtPtr(), pipeline.FinishedAt, normalizedAt)
-						})
-						if parseErr != nil {
-							// An archive that will not open is provider data, not
-							// a fault of this unit. Skip it exactly as an expired
-							// or empty artifact is skipped a few lines above, and
-							// keep walking: one bad artifact must not cost the
-							// healthy ones or the whole unit (CHAOS-4177).
-							if errors.Is(parseErr, ErrGitHubTestsArchiveUnreadable) {
-								if replayedSkip(artifact, githubTestsUnreadableArchiveCause) {
-									cursor.ArchivesUnreadable = bumpGitHubTestsArchiveCounter(cursor.ArchivesUnreadable)
-									continue
-								}
-								cursor.Incomplete = recordGitHubTestsSkippedArtifact(
-									cursor.Incomplete, client, claim, cursor.Repo, pipeline.RunID,
-									githubTestsUnreadableArchiveCause,
-								)
-								// Durable per-artifact marker (CHAOS-4394): see the
-								// identical comment on the artifact_unavailable
-								// branch above.
-								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-									cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
-									GitHubTestsSkippedArtifact{
-										RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
-										Cause: githubTestsUnreadableArchiveCause,
-									},
-								)
-								cursor.ArchivesUnreadable = bumpGitHubTestsArchiveCounter(cursor.ArchivesUnreadable)
-								continue
-							}
-							return fmt.Errorf("%w: artifact parse failed: %v", ErrGitHubTestsIncomplete, parseErr)
-						}
-						// A resumed walk can re-anchor and read this artifact again. The member skips are deterministic, so a (run,
-						// artifact, cause) already in the marker sample is a replay: its contribution is dropped, not counted twice
-						// (CHAOS-14030, CHAOS-14223).
-						var replayedMember []string
-						rows, replayedMember = rows.withoutReplayedMemberSkips(cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID))
-						replayedRunLosses = append(replayedRunLosses, replayedMember...)
-						reportIncomplete, optional := rows.optionalIncomplete()
-						if !optional {
-							return fmt.Errorf("%w: reports skipped=%d: unsafe archive bounds", ErrGitHubTestsIncomplete, rows.Skipped)
-						}
-						for _, observation := range reportIncomplete {
-							cursor.Incomplete = mergeGitHubTestsIncomplete(cursor.Incomplete, observation)
-						}
-						// Durable per-report markers (CHAOS-4592): malformed/unreadable
-						// report members now advance the watermark like the three
-						// whole-artifact causes, and githubTestsReportMemberSkippedWithoutDurableMarker
-						// requires one of these for that cause to exist before it will.
-						for _, marker := range rows.SkippedArtifacts {
-							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount, marker,
-							)
-						}
-						recordGitHubTestsNonReportMembers(client, claim, rows)
-						client.Metrics.RecordDuplicateTestCase(claim.Provider, claim.Dataset, rows.DuplicateCases)
-						if rows.DuplicateCases > 0 {
-							slog.Info(
-								"within-suite duplicate test-case names disambiguated with an ordinal suffix",
-								"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
-								"repository", logging.ProviderText(cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID), "count", rows.DuplicateCases,
-							)
-						}
-						client.Metrics.RecordNonFiniteTestTime(claim.Provider, claim.Dataset, rows.NonFiniteTimes)
-						if rows.NonFiniteTimes > 0 {
-							slog.Info(
-								"non-finite test time stored as NULL",
-								"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
-								"repository", logging.ProviderText(cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID), "count", rows.NonFiniteTimes,
-							)
-						}
-						client.Metrics.RecordDuplicateTestSuite(claim.Provider, claim.Dataset, rows.DuplicateSuites)
-						if rows.DuplicateSuites > 0 {
-							slog.Info(
-								"sibling suite collision resolved: same-named suite objects disambiguated with an ordinal suffix",
-								"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
-								"repository", logging.ProviderText(cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID), "count", rows.DuplicateSuites,
-							)
-						}
-						// Hold the parsed rows until the run is decided; an artifact that would take the held rows past
-						// githubTestsMaxHeldReportRowsPerRun is skipped whole before it is held.
-						held := githubTestsParsedReport{ID: artifact.ID, Name: artifact.Name, Suites: rows.Suites, Cases: rows.Cases, Coverage: rows.Coverage, Reports: rows.ReportsRead}
-						if held.Reports == 0 && len(rows.SkippedArtifacts) == 0 && len(reportIncomplete) == 0 && len(replayedMember) == 0 {
-							nonReportArchives++ // read whole and held no report: not a report source of the run (CHAOS-13826)
-						}
-						if heldRows+held.rows() > githubTestsMaxHeldReportRowsPerRun {
-							skipReportOverBound(artifact)
-							continue
-						}
-						heldRows += held.rows()
-						parsedReports = append(parsedReports, held)
-					}
-					requests += runPrefetch.close()
-					runPrefetch = nil
-					plan, planErr := githubTestsPlanRunReports(parsedReports)
-					if planErr != nil {
-						return fmt.Errorf("%w: sizing report rows: %v", ErrGitHubTestsIncomplete, planErr)
-					}
-					reportGitHubTestsPlannerKeeps(ctx, claim.Provider, claim.Dataset, claim.ID, cursor.Repo, pipeline.RunID, parsedReports, plan)
-					recordedCauses := map[string]bool{}
-					markReport := func(index int, cause string) {
-						report := parsedReports[index]
-						// A marker already in the sample is not counted again on a re-read of the run; the run-level observations below
-						// count each read.
-						if !githubTestsSkippedMarkerRecorded(cursor.SkippedArtifacts, pipeline.RunID, string(report.ID), cause) {
-							cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
-								cursor.SkippedArtifacts, cursor.SkippedArtifactsOverflow, cursor.SkippedArtifactCauseOverflow, cursor.SkippedArtifactCauseCount,
-								GitHubTestsSkippedArtifact{RunID: pipeline.RunID, ArtifactID: string(report.ID), Name: report.Name, Cause: cause},
-							)
-						}
-						if cause == githubTestsPerRunCapCause {
-							if !reportRowsTruncated {
-								reportRowsTruncated = true
-								cursor = recordGitHubTestsPerRunTruncation(
-									cursor, client, claim, githubTestsRunReportsComponent, cause, pipeline.RunID, heldRows,
-								)
-							}
-							return
-						}
-						if !recordedCauses[cause] {
-							recordedCauses[cause] = true
-							cursor = recordGitHubTestsRunReportsDuplicate(cursor, client, claim, cause, pipeline.RunID, report.rows())
-						}
-					}
-					for _, drop := range plan.Dropped {
-						markReport(drop.Index, drop.Cause)
-					}
-					var mismatchIDs []string
-					for _, mismatch := range plan.Mismatch {
-						markReport(mismatch.Index, githubTestsAggregateMismatchCause)
-						mismatchIDs = append(mismatchIDs, string(parsedReports[mismatch.Index].ID))
-						for _, part := range mismatch.Parts {
-							mismatchIDs = append(mismatchIDs, string(parsedReports[part].ID))
-						}
-					}
-					if len(mismatchIDs) > 0 {
-						slog.Warn(
-							"provider run report artifacts match by case identity but fail the lossless check",
-							"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID,
-							"repository", logging.ProviderText(cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID),
-							"artifact_ids", logging.ProviderText(strings.Join(mismatchIDs, ",")),
-						)
-					}
-					for _, index := range plan.OverBound {
-						markReport(index, githubTestsPerRunCapCause)
-					}
-					for _, index := range plan.Admitted {
-						suites = append(suites, parsedReports[index].Suites...)
-						cases = append(cases, parsedReports[index].Cases...)
-						coverage = append(coverage, parsedReports[index].Coverage...)
-					}
-					retirement = githubTestsRetirement{parsed: parsedReports, dropped: plan.Dropped}
-					// One verdict row per run, after its last emission's rows are decided (CHAOS-13826).
-					lossAfter := githubTestsTakeRunLossCounts(cursor)
-					for _, cause := range replayedRunLosses {
-						if lossAfter.skipped[cause] <= lossBefore.skipped[cause] {
-							lossAfter.skipped[cause] = lossBefore.skipped[cause] + 1
-						}
-					}
-					completeness = githubTestsRunReportCompleteness(
-						pipeline, run, lossBefore, lossAfter,
-						reportsExpected-nonReportArchives, len(expiredItems), githubTestsAdmittedReports(parsedReports, plan.Admitted), normalizedAt,
-					)
-					// Only a run read whole (one complete verdict) is recorded, in the same emission as its rows; a read with no report
-					// source or any loss removes the run's key, so a run read earlier in this range is read again by the revisit.
-					if len(completeness) == 1 && completeness[0].Complete {
-						cursor = githubTestsRecordCutRun(cursor, cutSecond, cutKey)
-					} else {
-						cursor = githubTestsDropCutRun(cursor, cutKey)
-					}
-				}
-				cursor.Suites += len(suites)
-				cursor.Cases += len(cases)
-				cursor.Coverage += len(coverage)
-				cursor.ExtraRecords += len(completeness)
-				// The retraction rows join the run's suite batch (the batch sorts its rows by content, so they hold no position in it);
-				// they are not report rows of the walk's counters.
-				effects, limited, effectErr := githubTestsRunReportEffects(handler.retractionRoom, retirement, suites, cases, coverage, completeness)
-				if effectErr != nil {
-					return effectErr
-				}
-				if limited != "" {
-					client.Metrics.RecordReportRetractionLimited(claim.Provider, limited)
-					slog.Warn(
-						"dropped report retraction rows limited to fit the run's batch",
-						"provider", claim.Provider, "dataset", claim.Dataset, "unit", claim.ID, "reason", limited,
-						"repository", logging.ProviderText(cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID), "slots", len(retirement.dropped),
-					)
-				}
-				creditRecords(cutSecond, githubTestsWalkRecords(cursor)-githubTestsWalkRecords(before), false)
-				after := cursor
-				after.Index = index + 1
-				after.NextURL = page.CursorBefore
-				after.AnchorID = githubTestsAnchorID(run)
-				// A finished page names the next page at index 0, as in the runs phase.
-				if after.Index >= len(page.Items) {
-					after.Index = 0
-					after.NextURL = page.CursorAfter
-					// Publish the next phase (open, else the terminal one) the
-					// moment the last artifact page is consumed, exactly as the
-					// runs phase publishes "artifacts". Without it a cursor at
-					// {phase:artifacts, next_url:"", index:0} is
-					// indistinguishable from a phase that has not started, so a
-					// continuation landing on the last item of the last page
-					// re-walked the WHOLE artifacts phase -- spending two fresh
-					// pages of budget per lap until the cap stopped it
-					// (CHAOS-4130).
-					if after.NextURL == "" {
-						after = endArtifactsRange(after)
-					}
-				}
-				if err := emitCursor(before, after, CompleteRouteBatch{Effects: effects}, false); err != nil {
-					return err
-				}
-				cursor = after
-			}
-			if len(page.Items) == 0 || start == len(page.Items) && page.CursorAfter == "" {
-				cursor.NextURL = page.CursorAfter
-				cursor.Index = 0
-				if cursor.NextURL == "" {
-					cursor = endArtifactsRange(cursor)
-				}
-			}
-			if cursor.Phase == githubTestsArtifactsPhase && windowBoundHit() {
-				return errGitHubTestsWalkBound
-			}
-			return nil
+		artifactQuery := githubTestsArtifactRunQueryAt(w.claim, w.cursor.RangeHi)
+		if w.cursor.Relist == githubTestsRelistWalking {
+			artifactQuery = githubTestsRelistQueryAt(w.claim, w.lateLookback, w.cursor.RangeHi)
 		}
 		// A resume inside a page (a finished page included: its cursor keeps the page to check the anchor) re-reads a
 		// charged page, so that read is free, as in the runs phase.
-		allowance, budgetErr := githubTestsListingAllowance(artifactListingPages, cursor.ArtifactPages, githubTestsFreePages(cursor))
-		if cursor.Relist == githubTestsRelistWalking {
+		allowance, budgetErr := githubTestsListingAllowance(w.artifactListingPages, w.cursor.ArtifactPages, githubTestsFreePages(w.cursor))
+		if w.cursor.Relist == githubTestsRelistWalking {
 			// The deep range: its own budget, under the shared listing allowance (charged on entering a page).
-			allowance, budgetErr = githubTestsListingAllowance(lateMaxPages, cursor.ArtifactPages, githubTestsFreePages(cursor))
+			allowance, budgetErr = githubTestsListingAllowance(w.lateMaxPages, w.cursor.ArtifactPages, githubTestsFreePages(w.cursor))
 		}
 		if errors.Is(budgetErr, ErrPaginationCapExceeded) {
-			moved, movedErr := movedAtSpentBudget(githubTestsArtifactsPhase)
+			moved, movedErr := w.movedAtSpentBudget(githubTestsArtifactsPhase)
 			if movedErr != nil {
 				return movedErr
 			}
 			if moved {
 				// A re-seek reads runs again: the totality counters become unknown, as in the visitor.
-				cursor.ArchivesSeen, cursor.ArchivesUnreadable = nil, nil
-				cursor = reseek(cursor)
+				w.cursor.ArchivesSeen, w.cursor.ArchivesUnreadable = nil, nil
+				w.cursor = githubTestsReseek(w.cursor)
 				continue
 			}
 		}
-		if errors.Is(budgetErr, ErrPaginationCapExceeded) && cursor.Relist == githubTestsRelistWalking {
-			recordGitHubTestsDeepPageBudgetStop(client, claim, githubTestsDeepListingReports, cursor.ArtifactPages, lateMaxPages)
-			cursor = recordGitHubTestsRelistStop(cursor, client, claim, githubTestsPageBudgetCause, cursor.RangeHi, cursor.RangeItems)
+		if errors.Is(budgetErr, ErrPaginationCapExceeded) && w.cursor.Relist == githubTestsRelistWalking {
+			recordGitHubTestsDeepPageBudgetStop(w.client, w.claim, githubTestsDeepListingReports, w.cursor.ArtifactPages, w.lateMaxPages)
+			w.cursor = recordGitHubTestsRelistStop(w.cursor, w.client, w.claim, githubTestsPageBudgetCause, w.cursor.RangeHi, w.cursor.RangeItems)
 			break
 		}
 		if errors.Is(budgetErr, ErrPaginationCapExceeded) {
-			cursor = recordGitHubTestsInventoryTruncation(
-				cursor, client, claim, githubTestsArtifactInventoryComponent, cursor.ArtifactPages)
+			w.cursor = recordGitHubTestsInventoryTruncation(
+				w.cursor, w.client, w.claim, githubTestsArtifactInventoryComponent, w.cursor.ArtifactPages)
 			break
 		}
 		if budgetErr != nil {
 			return budgetErr
 		}
-		collection, visitErr := providerfoundation.VisitGitHubLinkPages(ctx, client, providerfoundation.GitHubPageOptions{Path: root + "/actions/runs", Route: githubRunsRoute, Query: artifactQuery, DataKey: "workflow_runs", MaxPages: allowance, InitialURL: cursor.NextURL}, artifactPage)
+		collection, visitErr := providerfoundation.VisitGitHubLinkPages(w.ctx, w.client, providerfoundation.GitHubPageOptions{Path: w.root + "/actions/runs", Route: githubRunsRoute, Query: artifactQuery, DataKey: "workflow_runs", MaxPages: allowance, InitialURL: w.cursor.NextURL}, w.visitGitHubTestsArtifactsPage)
 		if errors.Is(visitErr, errGitHubTestsReseek) {
-			cursor = reseek(cursor)
+			w.cursor = githubTestsReseek(w.cursor)
 			continue
 		}
 		if errors.Is(visitErr, errGitHubTestsWalkBound) {
-			cursor = recordGitHubTestsArtifactsWalkBound(cursor, client, claim, maxWalkRecords)
+			w.cursor = recordGitHubTestsArtifactsWalkBound(w.cursor, w.client, w.claim, w.maxWalkRecords)
 			break
 		}
 		if visitErr != nil {
 			return visitErr
 		}
-		if collection.PageBudgetExhausted && cursor.Relist == githubTestsRelistWalking {
-			recordGitHubTestsDeepPageBudgetStop(client, claim, githubTestsDeepListingReports, cursor.ArtifactPages, lateMaxPages)
-			cursor = recordGitHubTestsRelistStop(cursor, client, claim, githubTestsPageBudgetCause, cursor.RangeHi, cursor.RangeItems)
+		if collection.PageBudgetExhausted && w.cursor.Relist == githubTestsRelistWalking {
+			recordGitHubTestsDeepPageBudgetStop(w.client, w.claim, githubTestsDeepListingReports, w.cursor.ArtifactPages, w.lateMaxPages)
+			w.cursor = recordGitHubTestsRelistStop(w.cursor, w.client, w.claim, githubTestsPageBudgetCause, w.cursor.RangeHi, w.cursor.RangeItems)
 			break
 		}
 		if collection.PageBudgetExhausted {
-			cursor = recordGitHubTestsInventoryTruncation(
-				cursor, client, claim, githubTestsArtifactInventoryComponent, cursor.ArtifactPages)
+			w.cursor = recordGitHubTestsInventoryTruncation(
+				w.cursor, w.client, w.claim, githubTestsArtifactInventoryComponent, w.cursor.ArtifactPages)
 			break
 		}
 	}
+	return nil
+}
 
-	// A listing that ran out of page budget leaves the artifacts phase here
-	// with its phase unchanged; the open phase does not depend on it.
-	if cursor.Phase == githubTestsArtifactsPhase {
-		cursor.Phase = githubTestsPhaseAfterArtifacts(handler)
+// visitGitHubTestsArtifactsPage walks one page of the artifacts listing: each run it reads gets its report rows
+// (selectGitHubTestsRunArtifacts, readGitHubTestsRunReports, planGitHubTestsRunReports) in one emission.
+func (w *githubTestsChunkWalk) visitGitHubTestsArtifactsPage(page providerfoundation.PageVisit) error {
+	w.cursor.Pages++
+	// See visitGitHubTestsRunsPage's identical unconditional refresh above: this
+	// listing page's own wire attempt must land in cursor.Requests even
+	// when no item on it reaches a per-artifact download below.
+	w.cursor.Requests = w.invocationBaseRequests + w.requests
+	// First-entry-only counting, exactly as in visitGitHubTestsRunsPage above. This
+	// twin has never fired in production only because no unit has ever
+	// survived the runs phase to reach it (CHAOS-4130).
+	pageEnd, pageEndErr := w.resumePageEnd(page)
+	if pageEndErr != nil {
+		return pageEndErr
 	}
-	cursor = githubTestsClearCutKeys(cursor)
-	cursor.AnchorID, cursor.ReseekPages, cursor.PagesEntered = "", 0, 0
-	if cursor.Phase == githubTestsOpenPhase {
-		handlerOpenRan = true
-		if err := collectOpenRuns(); err != nil {
+	start, action := githubTestsResumeStart(w.cursor, page, w.firstPage, pageEnd, w.client, w.claim, githubTestsArtifactsPhase)
+	w.firstPage = false
+	// The page left for a re-seek is not charged; a positional re-walk walks it, so it is (as before).
+	if !(w.cursor.NextURL == page.CursorBefore && w.cursor.Index > 0) && action != githubTestsResumeReseek {
+		w.cursor = githubTestsEnterPage(w.cursor, func(c *githubTestsChunkCursor) { c.ArtifactPages++ })
+	}
+	if action != githubTestsResumeAt {
+		// A re-seek (githubTestsReseek) reads again the runs of the anchor's created second, and a positional
+		// re-walk the whole page, which re-downloads and re-counts their artifacts -- including ones an earlier attempt already reflected in these counters.
+		// That can cross the totality floor on a truly small real sample (e.g. a genuine 1-artifact repo whose
+		// page moved under a resume): the SAME artifact would be counted twice, satisfying seen>=2 with only one
+		// distinct observation (CHAOS-4185 codex round 1).
+		//
+		// Poisoning to UNKNOWN here is the same trade-off already
+		// accepted for a legacy pre-deploy cursor: bounded and
+		// self-healing (the very next fresh walk starts with known
+		// counters again), rather than risk a false positive from
+		// state a replay can no longer be trusted to represent.
+		w.cursor.ArchivesSeen, w.cursor.ArchivesUnreadable = nil, nil
+		// The exclusion bookkeeping (CHAOS-4588/CHAOS-4591) is
+		// DELIBERATELY NOT reset here (codex round 2, P2 -- round 1
+		// had this wrong). ArchivesSeen/Unreadable above are
+		// per-WALK gate inputs where "unknown" is a safe default a
+		// fresh pass can restore; ExcludedNonReportSuffix/Prefix and
+		// ExcludedArtifactSample are a cursor-wide running total
+		// across every page this walk has already completed, not
+		// just the re-anchored one. Zeroing them here would discard
+		// every EARLIER page's legitimate exclusion count along with
+		// the replayed page's, silently undercounting the final
+		// result and summary. Leaving them alone means the replayed
+		// prefix's exclusions can be double-counted on the rare
+		// re-anchor -- a bounded, purely cosmetic over-count (these
+		// never gate the watermark or Incomplete) -- which is a far
+		// safer failure mode than erasing real history.
+		if action == githubTestsResumeReseek {
+			w.creditDeletion(githubTestsResumeDeleted(w.cursor, page, pageEnd), githubTestsArtifactsPhase)
+			return errGitHubTestsReseek
+		}
+	}
+	for index := start; index < len(page.Items); index++ {
+		if w.windowBoundHit() {
+			return errGitHubTestsWalkBound
+		}
+		before := w.cursor
+		run, err := decodeGitHubWorkflowRun(page.Items[index])
+		if err != nil {
+			return providerfoundation.RouteFailure(githubRunsRoute, providerfoundation.ReasonBodyDecode, err)
+		}
+		pipeline, include := normalizeGitHubTestsPipeline(w.claim, w.repoID, run, w.normalizedAt)
+		w.cursor.RangeItems++
+		if oldest := githubTestsOlderCreated(w.cursor.RangeOldest, parseGitHubWorkflowTime(run.CreatedAt)); oldest != w.cursor.RangeOldest {
+			w.cursor.RangeOldest, w.cursor.ActiveCutKeys = oldest, ""
+		}
+		cutSecond, cutKey := githubTestsCutRunKey(run)
+		suites := []testSuiteResultRow(nil)
+		cases := []testCaseResultRow(nil)
+		coverage := []coverageSnapshotRow(nil)
+		var retirement githubTestsRetirement
+		var completeness []testOpsRunReportCompletenessRow
+		if include && githubTestsRunReadable(run) && !githubTestsArtifactRunOutside(pipeline, w.claim, w.cursor.Relist == githubTestsRelistWalking) &&
+			githubTestsArtifactInterval(w.claim, w.cursor.Relist == githubTestsRelistWalking, w.lateLookback).admitsUnder(pipeline.QueuedAt, w.cursor.RangeHi) &&
+			!githubTestsSkipCutRun(w.cursor, cutSecond, cutKey) {
+			rr, err := w.selectGitHubTestsRunArtifacts(pipeline)
+			if err != nil {
+				return err
+			}
+			if err := w.readGitHubTestsRunReports(rr, run, pipeline); err != nil {
+				return err
+			}
+			if err := w.planGitHubTestsRunReports(rr, run, pipeline, cutSecond, cutKey); err != nil {
+				return err
+			}
+			suites, cases, coverage, retirement, completeness = rr.suites, rr.cases, rr.coverage, rr.retirement, rr.completeness
+		}
+		w.cursor.Suites += len(suites)
+		w.cursor.Cases += len(cases)
+		w.cursor.Coverage += len(coverage)
+		w.cursor.ExtraRecords += len(completeness)
+		// The retraction rows join the run's suite batch (the batch sorts its rows by content, so they hold no position in it);
+		// they are not report rows of the walk's counters.
+		effects, limited, effectErr := githubTestsRunReportEffects(w.handler.retractionRoom, retirement, suites, cases, coverage, completeness)
+		if effectErr != nil {
+			return effectErr
+		}
+		if limited != "" {
+			w.client.Metrics.RecordReportRetractionLimited(w.claim.Provider, limited)
+			slog.Warn(
+				"dropped report retraction rows limited to fit the run's batch",
+				"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID, "reason", limited,
+				"repository", logging.ProviderText(w.cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID), "slots", len(retirement.dropped),
+			)
+		}
+		w.creditRecords(cutSecond, githubTestsWalkRecords(w.cursor)-githubTestsWalkRecords(before), false)
+		after := w.cursor
+		after.Index = index + 1
+		after.NextURL = page.CursorBefore
+		after.AnchorID = githubTestsAnchorID(run)
+		// A finished page names the next page at index 0, as in the runs phase.
+		if after.Index >= len(page.Items) {
+			after.Index = 0
+			after.NextURL = page.CursorAfter
+			// Publish the next phase (open, else the terminal one) the
+			// moment the last artifact page is consumed, exactly as the
+			// runs phase publishes "artifacts". Without it a cursor at
+			// {phase:artifacts, next_url:"", index:0} is
+			// indistinguishable from a phase that has not started, so a
+			// continuation landing on the last item of the last page
+			// re-walked the WHOLE artifacts phase -- spending two fresh
+			// pages of budget per lap until the cap stopped it
+			// (CHAOS-4130).
+			if after.NextURL == "" {
+				after = w.endArtifactsRange(after)
+			}
+		}
+		if err := w.emitCursor(before, after, CompleteRouteBatch{Effects: effects}, false); err != nil {
 			return err
 		}
-		logOpenPhase()
+		w.cursor = after
 	}
+	if len(page.Items) == 0 || start == len(page.Items) && page.CursorAfter == "" {
+		w.cursor.NextURL = page.CursorAfter
+		w.cursor.Index = 0
+		if w.cursor.NextURL == "" {
+			w.cursor = w.endArtifactsRange(w.cursor)
+		}
+	}
+	if w.cursor.Phase == githubTestsArtifactsPhase && w.windowBoundHit() {
+		return errGitHubTestsWalkBound
+	}
+	return nil
+}
 
-	// The inventory scan is complete. Publishing the terminal phase in the
-	// SAME emission that carries the completion metadata means a crash between
-	// this commit and MarkInventoryComplete resumes into emitFinalMetadata
-	// rather than back into pagination.
-	return emitFinalMetadata(cursor)
+// githubTestsRunReportsRead is the report read of one artifacts-phase run, shared by its steps
+// (selectGitHubTestsRunArtifacts, readGitHubTestsRunReports, planGitHubTestsRunReports): one value per run.
+type githubTestsRunReportsRead struct {
+	pipeline          githubTestsPipelineRow
+	lossBefore        githubTestsRunLossCounts
+	artifactItems     []githubTestsArtifactPayload
+	supersededIDs     map[string][]string
+	expiredItems      []githubTestsArtifactPayload
+	reportsExpected   int
+	nonReportArchives int
+	parsedReports     []githubTestsParsedReport
+	// Skips of a replayed artifact are not counted again in the unit, but they are still this run's losses.
+	replayedRunLosses   []string
+	heldRows            int
+	reportRowsTruncated bool
+	// The rows the plan admits, their retirement and the run's completeness verdict, for the run's emission.
+	suites       []testSuiteResultRow
+	cases        []testCaseResultRow
+	coverage     []coverageSnapshotRow
+	retirement   githubTestsRetirement
+	completeness []testOpsRunReportCompletenessRow
+}
+
+// selectGitHubTestsRunArtifacts lists the artifacts of one run and selects the ones to download: the name seam, the
+// newest copy per name, the expired split, the report admission under the per-run cap and the page budget.
+func (w *githubTestsChunkWalk) selectGitHubTestsRunArtifacts(pipeline githubTestsPipelineRow) (*githubTestsRunReportsRead, error) {
+	// The run's losses are the deltas of the cursor's exact loss counters across the run (CHAOS-13826).
+	lossBefore := githubTestsTakeRunLossCounts(w.cursor)
+	artPage, pageErr := providerfoundation.CollectGitHubLinkPages(w.ctx, w.client, providerfoundation.GitHubPageOptions{
+		Path:  w.root + "/actions/runs/" + url.PathEscape(pipeline.RunID) + "/artifacts",
+		Route: githubRunArtifactsRoute,
+		Query: url.Values{"per_page": {strconv.Itoa(githubTestsArtifactsPerPage)}}, DataKey: "artifacts", MaxPages: 1,
+	})
+	if pageErr != nil {
+		return nil, pageErr
+	}
+	w.cursor.Requests = w.invocationBaseRequests + w.requests
+	w.cursor.Pages += artPage.Pages
+	// Same two-facts split as the jobs cap above, except this
+	// collection passes no MaxItems, so ItemCapReached can
+	// never fire here and the item cap is necessarily
+	// len-based. MaxPages is 1, so PageBudgetExhausted means a
+	// second artifact page existed and was never fetched. The two
+	// facts are recorded on their own: a run can hit both.
+	// Decode-then-filter BEFORE the per-run cap: a name-filtered
+	// non-report artifact (CHAOS-4588) must not consume the
+	// cap ahead of a real report artifact in the same run.
+	artifactItems := make([]githubTestsArtifactPayload, 0, len(artPage.Items))
+	for _, artifactRaw := range artPage.Items {
+		artifact, err := decodeGitHubTestsArtifact(artifactRaw)
+		if err != nil {
+			return nil, providerfoundation.RouteFailure(githubRunArtifactsRoute, providerfoundation.ReasonBodyDecode, err)
+		}
+		if artifact.ID == "" {
+			return nil, providerfoundation.ErrNormalizationInvalid
+		}
+		if selected, reason := githubTestsArtifactSelectionSeam(artifact.Name, w.configPrefixes); !selected {
+			switch reason {
+			case githubTestsExclusionReasonSuffix:
+				w.cursor.ExcludedNonReportSuffix++
+			case githubTestsExclusionReasonPrefix:
+				w.cursor.ExcludedNonReportPrefix++
+				w.chunkPrefixCount++
+			}
+			// Bounded the same way as GitHubTestsSkippedArtifact.Name
+			// (CHAOS-4588/CHAOS-4591, codex round 1, P1): a
+			// provider name is unbounded, and this sample
+			// shares the same cursor byte budget.
+			w.cursor.ExcludedArtifactSample = githubTestsAddExcludedSample(
+				w.cursor.ExcludedArtifactSample, githubTestsTruncateArtifactName(artifact.Name)+" ("+reason+")",
+			)
+			continue
+		}
+		artifactItems = append(artifactItems, artifact)
+	}
+	// One artifact per name, the newest, before the cap (CHAOS-13873): an older attempt's copy of a re-run job's
+	// report is not read again next to the new one.
+	artifactItems, superseded := githubTestsKeepNewestArtifactPerName(artifactItems)
+	supersededIDs := githubTestsSupersededIDs(superseded)
+	for _, artifact := range superseded {
+		w.cursor.ExcludedArtifactSample = githubTestsAddExcludedSample(
+			w.cursor.ExcludedArtifactSample, githubTestsTruncateArtifactName(artifact.Name)+" ("+githubTestsExclusionReasonSuperseded+")",
+		)
+	}
+	// CHAOS-13980: GitHub says an expired artifact's bytes are deleted, so a report-shaped one is lost for good. It is
+	// decided here, after the newest-per-name rule (an older attempt's expired copy is superseded, not a loss) and BEFORE
+	// the cap (an expired artifact never takes a download slot from a readable shard). Recorded once per (run, artifact):
+	// observation, metric, durable marker. Not counted in ArchivesSeen/ArchivesUnreadable: no download happened, so it says
+	// nothing about the channel (same rule as oversized below). Every expired artifact that passed the selection seam above
+	// counts: its contents are unknown, so the route fails closed (the seam already dropped the known non-report names).
+	artifactItems, expiredItems := githubTestsSplitExpiredArtifacts(artifactItems)
+	reportsExpected := len(artifactItems) + len(expiredItems)
+	for _, artifact := range expiredItems {
+		if githubTestsSkippedMarkerRecorded(w.cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsArtifactExpiredCause) {
+			continue
+		}
+		w.cursor.Incomplete = recordGitHubTestsSkippedArtifact(
+			w.cursor.Incomplete, w.client, w.claim, w.cursor.Repo, pipeline.RunID,
+			githubTestsArtifactExpiredCause,
+		)
+		w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+			w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount,
+			GitHubTestsSkippedArtifact{
+				RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
+				Cause: githubTestsArtifactExpiredCause,
+			},
+		)
+	}
+	// CHAOS-14000: the cap counts only artifacts whose zip directory lists a report member; one that lists none is
+	// excluded, never a loss.
+	// The checks' own wire count replaces the Do calls they made, so a transport resend is counted too.
+	requestsBeforeAdmission := w.requests
+	artifactItems, noReportItems, refusedItems, admitRequests, admitErr := githubTestsAdmitReportArtifacts(w.ctx, w.client, w.root, artifactItems, w.maxArtifacts)
+	w.requests = requestsBeforeAdmission + admitRequests
+	w.cursor.Requests = w.invocationBaseRequests + w.requests
+	if admitErr != nil {
+		return nil, admitErr
+	}
+	// An artifact whose directory lists no report member is not a report source of the run (CHAOS-13826).
+	reportsExpected -= len(noReportItems)
+	for _, artifact := range noReportItems {
+		w.cursor.ExcludedArtifactSample = githubTestsAddExcludedSample(w.cursor.ExcludedArtifactSample, githubTestsNoReportSampleRecord(artifact))
+	}
+	if len(refusedItems) > 0 {
+		w.cursor = recordGitHubTestsPerRunTruncation(
+			w.cursor, w.client, w.claim, githubTestsRunArtifactsComponent,
+			githubTestsPerRunCapCause, pipeline.RunID, len(artifactItems),
+		)
+		// One marker per refused artifact, so a refused copy or part of a reported group is located; a re-read
+		// of the run whose marker is still in the sample does not count it again.
+		for _, artifact := range refusedItems {
+			if githubTestsSkippedMarkerRecorded(w.cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID), githubTestsPerRunCapCause) {
+				continue
+			}
+			w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+				w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount,
+				GitHubTestsSkippedArtifact{
+					RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
+					Cause: githubTestsPerRunCapCause,
+				},
+			)
+		}
+	}
+	if artPage.PageBudgetExhausted {
+		w.cursor = recordGitHubTestsPerRunTruncation(
+			w.cursor, w.client, w.claim, githubTestsRunArtifactsComponent,
+			githubTestsPerRunPageBudgetCause, pipeline.RunID, len(artifactItems),
+		)
+	}
+	return &githubTestsRunReportsRead{
+		pipeline:        pipeline,
+		lossBefore:      lossBefore,
+		artifactItems:   artifactItems,
+		supersededIDs:   supersededIDs,
+		expiredItems:    expiredItems,
+		reportsExpected: reportsExpected,
+	}, nil
+}
+
+// readGitHubTestsRunReports downloads the selected artifacts of the run, in the sorted order, and parses each one
+// it can read (parseGitHubTestsRunArtifact).
+func (w *githubTestsChunkWalk) readGitHubTestsRunReports(rr *githubTestsRunReportsRead, run gitHubWorkflowRunPayload, pipeline githubTestsPipelineRow) error {
+	githubTestsSortArtifactsForAdmission(rr.artifactItems)
+	// The run's report rows are decided once every artifact is parsed (CHAOS-13794): duplicates are dropped by content,
+	// then the survivors are admitted whole, smallest declared size first, under the run bound. An artifact that does
+	// not fit is skipped whole with a marker and the walk goes on, so the order GitHub lists the artifacts in never
+	// decides which one survives. Each cause is recorded once per run, a marker once per skipped artifact.
+	// The next artifact of this run downloads while the walk works on the current one; results are still
+	// applied here, one by one, in the sorted order (CHAOS-14542).
+	w.runPrefetch = newGitHubTestsArtifactPrefetcher(w.ctx, w.client, w.baseClient, &w.rateObserved, w.root, w.maxArtifactBytes, rr.artifactItems)
+	for index, artifact := range rr.artifactItems {
+		if artifact.Expired {
+			continue // unreachable: expired artifacts are split out before the cap (CHAOS-13980)
+		}
+		w.client.Metrics.RecordArtifactRead(w.claim.Provider, w.claim.Dataset)
+		archive, notFound, downloadErr, prefetchRequests, prefetchObserved, prefetched := w.runPrefetch.take(index)
+		if prefetched {
+			w.requests += prefetchRequests
+			if prefetchObserved.seen {
+				w.rateObserved = prefetchObserved
+			}
+		}
+		if !prefetched {
+			// The walk downloads this artifact itself: the next one downloads beside it. A prefetched
+			// artifact starts no prefetch, so the walk downloads the one after it, and two downloads
+			// overlap at most, the walk's and the prefetch's.
+			w.runPrefetch.startNext(index)
+			archive, _, notFound, downloadErr = downloadGitHubTestsListedArtifact(w.ctx, w.client, w.root, string(artifact.ID), w.maxArtifactBytes, artifact.listedSize())
+		}
+		w.cursor.Requests = w.invocationBaseRequests + w.requests
+		if downloadErr != nil {
+			if err := w.skipGitHubTestsArtifactDownload(rr, pipeline, artifact, downloadErr); err != nil {
+				return err
+			}
+			continue
+		}
+		if notFound {
+			// A ROUTINE provider-side disappearance: the
+			// artifact expired or was deleted between listing
+			// and download (GitHub answers 404/410 for this,
+			// a documented, ordinary outcome -- see
+			// downloadGitHubTestsArtifact's doc comment).
+			// Provider-side ephemeral state is not evidence
+			// about whether OUR channel to read artifacts is
+			// broken, so it is excluded from totality
+			// accounting entirely -- neither seen nor
+			// unreadable -- matching this route's
+			// pre-CHAOS-4185 disposition for this exact case.
+			// Without this exclusion, two artifacts that
+			// simply expired between listing and download
+			// would satisfy the totality floor and
+			// terminalize a healthy unit (CHAOS-4185 codex
+			// round 3). Counted on ArtifactsExcludedNotFound
+			// purely for telemetry (the skip summary's
+			// totality_excluded_not_found) -- never fed to the
+			// gate itself.
+			w.cursor.ArtifactsExcludedNotFound++
+			continue
+		}
+		// Counted as SEEN the moment a real read is attempted
+		// AND the artifact is confirmed present -- so every
+		// downstream disposition (healthy, unreadable, or a
+		// fatal parse bound) is reflected in the denominator
+		// the totality gate divides by, while a routine
+		// not-found above never was (CHAOS-4185).
+		w.cursor.ArchivesSeen = bumpGitHubTestsArchiveCounter(w.cursor.ArchivesSeen)
+		if len(archive) == 0 {
+			// A 2xx download with a truly empty body is not a
+			// legitimate GitHub response (a real artifact
+			// either has bytes or the download 404s/410s,
+			// handled above); it is the same "answers every
+			// request with an empty document" edge condition
+			// the totality gate exists to catch, just without
+			// even a malformed payload to reject. Recording
+			// it as unreadable -- exactly like a container
+			// that downloaded but would not open -- closes
+			// the gap where a broken proxy returning empty
+			// bodies for every artifact would otherwise
+			// finalize the unit as healthy with zero report
+			// rows (CHAOS-4185 codex round 2).
+			if w.replayedSkip(rr, artifact, githubTestsUnreadableArchiveCause) {
+				w.cursor.ArchivesUnreadable = bumpGitHubTestsArchiveCounter(w.cursor.ArchivesUnreadable)
+				continue
+			}
+			w.cursor.Incomplete = recordGitHubTestsSkippedArtifact(
+				w.cursor.Incomplete, w.client, w.claim, w.cursor.Repo, pipeline.RunID,
+				githubTestsUnreadableArchiveCause,
+			)
+			// Durable per-artifact marker (CHAOS-4394): see the
+			// identical comment on the artifact_unavailable branch
+			// above.
+			w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+				w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount,
+				GitHubTestsSkippedArtifact{
+					RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
+					Cause: githubTestsUnreadableArchiveCause,
+				},
+			)
+			w.cursor.ArchivesUnreadable = bumpGitHubTestsArchiveCounter(w.cursor.ArchivesUnreadable)
+			continue
+		}
+		if err := w.parseGitHubTestsRunArtifact(rr, run, pipeline, artifact, archive); err != nil {
+			return err
+		}
+	}
+	w.requests += w.runPrefetch.close()
+	w.runPrefetch = nil
+	return nil
+}
+
+// replayedSkip: a deterministic whole-artifact skip whose marker is in the sample is a replay: not counted again, but
+// still a loss of this run (CHAOS-14223). artifact_unavailable is not deduplicated: a later look can read the artifact.
+func (w *githubTestsChunkWalk) replayedSkip(rr *githubTestsRunReportsRead, artifact githubTestsArtifactPayload, cause string) bool {
+	if !githubTestsSkippedMarkerRecorded(w.cursor.SkippedArtifacts, rr.pipeline.RunID, string(artifact.ID), cause) {
+		return false
+	}
+	rr.replayedRunLosses = append(rr.replayedRunLosses, cause)
+	return true
+}
+
+// skipReportOverBound skips a whole artifact whose rows would take the held rows of the run past
+// githubTestsMaxHeldReportRowsPerRun.
+func (w *githubTestsChunkWalk) skipReportOverBound(rr *githubTestsRunReportsRead, artifact githubTestsArtifactPayload) {
+	if !rr.reportRowsTruncated {
+		rr.reportRowsTruncated = true
+		w.cursor = recordGitHubTestsPerRunTruncation(
+			w.cursor, w.client, w.claim, githubTestsRunReportsComponent,
+			githubTestsPerRunCapCause, rr.pipeline.RunID, rr.heldRows,
+		)
+	}
+	// A re-read of the run whose marker is still in the sample does not count the refusal again; the
+	// run-level observation above counts each read.
+	if githubTestsSkippedMarkerRecorded(w.cursor.SkippedArtifacts, rr.pipeline.RunID, string(artifact.ID), githubTestsPerRunCapCause) {
+		return
+	}
+	w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+		w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount,
+		GitHubTestsSkippedArtifact{
+			RunID: rr.pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
+			Cause: githubTestsPerRunCapCause,
+		},
+	)
+}
+
+// skipGitHubTestsArtifactDownload decides an artifact whose download failed: nil skips it and the walk goes on with the
+// next artifact of the run; an error fails the unit.
+func (w *githubTestsChunkWalk) skipGitHubTestsArtifactDownload(rr *githubTestsRunReportsRead, pipeline githubTestsPipelineRow, artifact githubTestsArtifactPayload, downloadErr error) error {
+	// An artifact whose bytes could never be
+	// downloaded is provider data, not a fault of
+	// this unit. Skip it exactly as an unreadable
+	// container is skipped in parseGitHubTestsRunArtifact, and keep walking:
+	// one bad artifact must not cost the healthy ones
+	// or the whole unit (CHAOS-4191, extending
+	// CHAOS-4177). Counted as SEEN here (not before
+	// the call): a fetch that never even reached this
+	// branch commits nothing, so nothing should be
+	// attributed to the totality denominator either.
+	if errors.Is(downloadErr, ErrGitHubTestsArtifactUnavailable) {
+		w.cursor.Incomplete = recordGitHubTestsSkippedArtifact(
+			w.cursor.Incomplete, w.client, w.claim, w.cursor.Repo, pipeline.RunID,
+			githubTestsArtifactUnavailableCause,
+		)
+		// Durable per-artifact marker (CHAOS-4394, extending
+		// CHAOS-4315's oversized-only marker to every
+		// report_member cause that now advances the
+		// watermark): an operator needs the run/artifact id
+		// to target a backfill regardless of which of the
+		// three causes skipped it.
+		w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+			w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount,
+			GitHubTestsSkippedArtifact{
+				RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
+				Cause: githubTestsArtifactUnavailableCause,
+			},
+		)
+		w.cursor.ArchivesSeen = bumpGitHubTestsArchiveCounter(w.cursor.ArchivesSeen)
+		w.cursor.ArchivesUnreadable = bumpGitHubTestsArchiveCounter(w.cursor.ArchivesUnreadable)
+		return nil
+	}
+	// An artifact whose body exceeded the configured
+	// per-artifact cap (githubTestsMaxDownloadSize by
+	// default) is provider data
+	// too: the same repository produces the same
+	// oversized bytes on every future attempt, so
+	// failing the whole unit here pinned
+	// sync_watermarks forever on this one run
+	// instead of just losing this one artifact's
+	// reports (CHAOS-4315 -- reverses the prior
+	// UNIT-level-failure disposition documented on
+	// ErrGitHubTestsArtifactOversized before this
+	// fix). Skipped the same way as an unavailable
+	// artifact, with its own cause and its own
+	// counter reason so an operator can tell the two
+	// apart. The artifact id and the observed
+	// size/cap (carried in downloadErr, a
+	// *githubTestsArtifactOversizedError) go to a
+	// bounded durable marker (cursor.SkippedArtifacts,
+	// just below) AND the log line -- both are
+	// provider-supplied and unbounded, which is why
+	// neither belongs on GitHubTestsIncomplete's own
+	// closed Component/Cause/Count shape.
+	//
+	// Deliberately NOT counted toward
+	// ArchivesSeen/ArchivesUnreadable (CHAOS-4315/
+	// CHAOS-4185 interaction fix): a repository whose
+	// only recent artifacts are legitimately oversized
+	// (e.g. a 100+MB nightly bundle) downloaded fine --
+	// we read every byte up to the cap -- so this is not
+	// evidence our channel to read artifacts is broken,
+	// the exact reasoning the routine-404/410 branch
+	// below already applies. Bumping both counters here
+	// (as this branch used to) fed a deliberate CHAOS-4315
+	// policy skip into the CHAOS-4185 totality gate's own
+	// denominator AND numerator: with >=2 oversized
+	// artifacts and nothing else, seen==unreadable>=floor
+	// tripped ErrGitHubTestsAllArtifactsUnreadable and
+	// terminalized a unit CHAOS-4315 says must not fail,
+	// discarding its committed rows every hour and
+	// pinning since_at forever (CHAOS-4315 removed the
+	// unit-level failure through the front door, this
+	// reinstated it through the back door). Excluding
+	// from BOTH counters -- not just Unreadable -- keeps
+	// a genuinely broken channel mixed with oversized
+	// skips still visible to the gate (3 corrupt + 2
+	// oversized -> 3/3, not 3/5).
+	if errors.Is(downloadErr, ErrGitHubTestsArtifactOversized) {
+		if w.replayedSkip(rr, artifact, githubTestsArtifactOversizedCause) {
+			return nil
+		}
+		w.cursor.Incomplete = recordGitHubTestsSkippedArtifact(
+			w.cursor.Incomplete, w.client, w.claim, w.cursor.Repo, pipeline.RunID,
+			githubTestsArtifactOversizedCause,
+		)
+		var sizeErr *githubTestsArtifactOversizedError
+		if errors.As(downloadErr, &sizeErr) {
+			w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+				w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount,
+				GitHubTestsSkippedArtifact{
+					RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
+					Cause:     githubTestsArtifactOversizedCause,
+					SizeBytes: sizeErr.SizeBytes, CapBytes: sizeErr.CapBytes,
+				},
+			)
+		}
+		// No per-artifact log line here (CHAOS-4592
+		// codex review, folding CHAOS-4588's already-
+		// established contract onto this one branch it
+		// missed): unavailable/unreadable_archive
+		// skips (above, and in parseGitHubTestsRunArtifact) stopped
+		// logging per event once githubTestsLogArtifactSkipSummary
+		// existed to report the same evidence once per
+		// unit -- this oversized branch kept its own
+		// direct slog.Warn, so a unit with even one
+		// oversized artifact got BOTH a per-artifact
+		// line here AND the summary line at
+		// finalization, violating the at-most-one-
+		// line-per-unit contract and duplicating the
+		// summary's skipped_sample. The size/cap this
+		// line used to carry are already durable on
+		// the GitHubTestsSkippedArtifact marker just
+		// above (SizeBytes/CapBytes) and rendered into
+		// the summary's skipped_sample
+		// (githubTestsSkippedArtifactLogSample). No
+		// ArchivesSeen/ArchivesUnreadable bump here --
+		// see the doc comment on the branch above.
+		return nil
+	}
+	return downloadErr
+}
+
+// parseGitHubTestsRunArtifact parses one downloaded artifact of the run and holds its rows for the plan of the run: nil
+// goes on with the next artifact (an unreadable archive or rows over the held-row bound are skipped); an error fails
+// the unit.
+func (w *githubTestsChunkWalk) parseGitHubTestsRunArtifact(rr *githubTestsRunReportsRead, run gitHubWorkflowRunPayload, pipeline githubTestsPipelineRow, artifact githubTestsArtifactPayload, archive []byte) error {
+	rows, parseErr := parseGitHubTestsReportArtifactInSpan(w.ctx, archive, func() (githubTestsReportRows, error) {
+		return parseGitHubTestsReportArtifact(archive, string(artifact.ID), githubTestsReportSlotFor(run, artifact), rr.supersededIDs[githubTestsArtifactSlotName(artifact)], w.repoID, pipeline.RunID, w.claim.OrgID, pipeline.StartedAtPtr(), pipeline.FinishedAt, w.normalizedAt)
+	})
+	if parseErr != nil {
+		// An archive that will not open is provider data, not
+		// a fault of this unit. Skip it exactly as an expired
+		// or empty artifact is skipped a few lines above, and
+		// keep walking: one bad artifact must not cost the
+		// healthy ones or the whole unit (CHAOS-4177).
+		if errors.Is(parseErr, ErrGitHubTestsArchiveUnreadable) {
+			if w.replayedSkip(rr, artifact, githubTestsUnreadableArchiveCause) {
+				w.cursor.ArchivesUnreadable = bumpGitHubTestsArchiveCounter(w.cursor.ArchivesUnreadable)
+				return nil
+			}
+			w.cursor.Incomplete = recordGitHubTestsSkippedArtifact(
+				w.cursor.Incomplete, w.client, w.claim, w.cursor.Repo, pipeline.RunID,
+				githubTestsUnreadableArchiveCause,
+			)
+			// Durable per-artifact marker (CHAOS-4394): see the
+			// identical comment on the artifact_unavailable
+			// branch above.
+			w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+				w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount,
+				GitHubTestsSkippedArtifact{
+					RunID: pipeline.RunID, ArtifactID: string(artifact.ID), Name: artifact.Name,
+					Cause: githubTestsUnreadableArchiveCause,
+				},
+			)
+			w.cursor.ArchivesUnreadable = bumpGitHubTestsArchiveCounter(w.cursor.ArchivesUnreadable)
+			return nil
+		}
+		return fmt.Errorf("%w: artifact parse failed: %v", ErrGitHubTestsIncomplete, parseErr)
+	}
+	// A resumed walk can re-anchor and read this artifact again. The member skips are deterministic, so a (run,
+	// artifact, cause) already in the marker sample is a replay: its contribution is dropped, not counted twice
+	// (CHAOS-14030, CHAOS-14223).
+	var replayedMember []string
+	rows, replayedMember = rows.withoutReplayedMemberSkips(w.cursor.SkippedArtifacts, pipeline.RunID, string(artifact.ID))
+	rr.replayedRunLosses = append(rr.replayedRunLosses, replayedMember...)
+	reportIncomplete, optional := rows.optionalIncomplete()
+	if !optional {
+		return fmt.Errorf("%w: reports skipped=%d: unsafe archive bounds", ErrGitHubTestsIncomplete, rows.Skipped)
+	}
+	for _, observation := range reportIncomplete {
+		w.cursor.Incomplete = mergeGitHubTestsIncomplete(w.cursor.Incomplete, observation)
+	}
+	// Durable per-report markers (CHAOS-4592): malformed/unreadable
+	// report members now advance the watermark like the three
+	// whole-artifact causes, and githubTestsReportMemberSkippedWithoutDurableMarker
+	// requires one of these for that cause to exist before it will.
+	for _, marker := range rows.SkippedArtifacts {
+		w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+			w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount, marker,
+		)
+	}
+	recordGitHubTestsNonReportMembers(w.client, w.claim, rows)
+	w.client.Metrics.RecordDuplicateTestCase(w.claim.Provider, w.claim.Dataset, rows.DuplicateCases)
+	if rows.DuplicateCases > 0 {
+		slog.Info(
+			"within-suite duplicate test-case names disambiguated with an ordinal suffix",
+			"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID,
+			"repository", logging.ProviderText(w.cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID), "count", rows.DuplicateCases,
+		)
+	}
+	w.client.Metrics.RecordNonFiniteTestTime(w.claim.Provider, w.claim.Dataset, rows.NonFiniteTimes)
+	if rows.NonFiniteTimes > 0 {
+		slog.Info(
+			"non-finite test time stored as NULL",
+			"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID,
+			"repository", logging.ProviderText(w.cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID), "count", rows.NonFiniteTimes,
+		)
+	}
+	w.client.Metrics.RecordDuplicateTestSuite(w.claim.Provider, w.claim.Dataset, rows.DuplicateSuites)
+	if rows.DuplicateSuites > 0 {
+		slog.Info(
+			"sibling suite collision resolved: same-named suite objects disambiguated with an ordinal suffix",
+			"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID,
+			"repository", logging.ProviderText(w.cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID), "count", rows.DuplicateSuites,
+		)
+	}
+	// Hold the parsed rows until the run is decided; an artifact that would take the held rows past
+	// githubTestsMaxHeldReportRowsPerRun is skipped whole before it is held.
+	held := githubTestsParsedReport{ID: artifact.ID, Name: artifact.Name, Suites: rows.Suites, Cases: rows.Cases, Coverage: rows.Coverage, Reports: rows.ReportsRead}
+	if held.Reports == 0 && len(rows.SkippedArtifacts) == 0 && len(reportIncomplete) == 0 && len(replayedMember) == 0 {
+		rr.nonReportArchives++ // read whole and held no report: not a report source of the run (CHAOS-13826)
+	}
+	if rr.heldRows+held.rows() > githubTestsMaxHeldReportRowsPerRun {
+		w.skipReportOverBound(rr, artifact)
+		return nil
+	}
+	rr.heldRows += held.rows()
+	rr.parsedReports = append(rr.parsedReports, held)
+	return nil
+}
+
+// planGitHubTestsRunReports decides the report rows of the run once every artifact is parsed: the plan, the markers of
+// the dropped reports, the admitted rows, the completeness verdict and the cut-run record.
+func (w *githubTestsChunkWalk) planGitHubTestsRunReports(rr *githubTestsRunReportsRead, run gitHubWorkflowRunPayload, pipeline githubTestsPipelineRow, cutSecond int64, cutKey string) error {
+	plan, planErr := githubTestsPlanRunReports(rr.parsedReports)
+	if planErr != nil {
+		return fmt.Errorf("%w: sizing report rows: %v", ErrGitHubTestsIncomplete, planErr)
+	}
+	reportGitHubTestsPlannerKeeps(w.ctx, w.claim.Provider, w.claim.Dataset, w.claim.ID, w.cursor.Repo, pipeline.RunID, rr.parsedReports, plan)
+	recordedCauses := map[string]bool{}
+	markReport := func(index int, cause string) {
+		report := rr.parsedReports[index]
+		// A marker already in the sample is not counted again on a re-read of the run; the run-level observations below
+		// count each read.
+		if !githubTestsSkippedMarkerRecorded(w.cursor.SkippedArtifacts, pipeline.RunID, string(report.ID), cause) {
+			w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount = appendGitHubTestsSkippedArtifact(
+				w.cursor.SkippedArtifacts, w.cursor.SkippedArtifactsOverflow, w.cursor.SkippedArtifactCauseOverflow, w.cursor.SkippedArtifactCauseCount,
+				GitHubTestsSkippedArtifact{RunID: pipeline.RunID, ArtifactID: string(report.ID), Name: report.Name, Cause: cause},
+			)
+		}
+		if cause == githubTestsPerRunCapCause {
+			if !rr.reportRowsTruncated {
+				rr.reportRowsTruncated = true
+				w.cursor = recordGitHubTestsPerRunTruncation(
+					w.cursor, w.client, w.claim, githubTestsRunReportsComponent, cause, pipeline.RunID, rr.heldRows,
+				)
+			}
+			return
+		}
+		if !recordedCauses[cause] {
+			recordedCauses[cause] = true
+			w.cursor = recordGitHubTestsRunReportsDuplicate(w.cursor, w.client, w.claim, cause, pipeline.RunID, report.rows())
+		}
+	}
+	for _, drop := range plan.Dropped {
+		markReport(drop.Index, drop.Cause)
+	}
+	var mismatchIDs []string
+	for _, mismatch := range plan.Mismatch {
+		markReport(mismatch.Index, githubTestsAggregateMismatchCause)
+		mismatchIDs = append(mismatchIDs, string(rr.parsedReports[mismatch.Index].ID))
+		for _, part := range mismatch.Parts {
+			mismatchIDs = append(mismatchIDs, string(rr.parsedReports[part].ID))
+		}
+	}
+	if len(mismatchIDs) > 0 {
+		slog.Warn(
+			"provider run report artifacts match by case identity but fail the lossless check",
+			"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID,
+			"repository", logging.ProviderText(w.cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID),
+			"artifact_ids", logging.ProviderText(strings.Join(mismatchIDs, ",")),
+		)
+	}
+	for _, index := range plan.OverBound {
+		markReport(index, githubTestsPerRunCapCause)
+	}
+	for _, index := range plan.Admitted {
+		rr.suites = append(rr.suites, rr.parsedReports[index].Suites...)
+		rr.cases = append(rr.cases, rr.parsedReports[index].Cases...)
+		rr.coverage = append(rr.coverage, rr.parsedReports[index].Coverage...)
+	}
+	rr.retirement = githubTestsRetirement{parsed: rr.parsedReports, dropped: plan.Dropped}
+	// One verdict row per run, after its last emission's rows are decided (CHAOS-13826).
+	lossAfter := githubTestsTakeRunLossCounts(w.cursor)
+	for _, cause := range rr.replayedRunLosses {
+		if lossAfter.skipped[cause] <= rr.lossBefore.skipped[cause] {
+			lossAfter.skipped[cause] = rr.lossBefore.skipped[cause] + 1
+		}
+	}
+	rr.completeness = githubTestsRunReportCompleteness(
+		pipeline, run, rr.lossBefore, lossAfter,
+		rr.reportsExpected-rr.nonReportArchives, len(rr.expiredItems), githubTestsAdmittedReports(rr.parsedReports, plan.Admitted), w.normalizedAt,
+	)
+	// Only a run read whole (one complete verdict) is recorded, in the same emission as its rows; a read with no report
+	// source or any loss removes the run's key, so a run read earlier in this range is read again by the revisit.
+	if len(rr.completeness) == 1 && rr.completeness[0].Complete {
+		w.cursor = githubTestsRecordCutRun(w.cursor, cutSecond, cutKey)
+	} else {
+		w.cursor = githubTestsDropCutRun(w.cursor, cutKey)
+	}
+	return nil
 }
 
 // ObserveCommittedChunk logs the WARN line and steps the counter of the open

@@ -252,7 +252,7 @@ func TestGitHubTestsMemberLevelSkipDoesNotCountAsAnArtifactSkip(t *testing.T) {
 // CHAOS-4592 gate round 2, P2 fix. The earlier
 // TestGitHubTestsMalformedAndUnreadableReportsAdvanceWatermarkEndToEnd
 // (complete_route_comparator_decoded_test.go) drives the real parser but
-// REIMPLEMENTS github_tests_chunked_route.go's post-parse forwarding loop
+// REIMPLEMENTS the post-parse forwarding loop of parseGitHubTestsRunArtifact
 // (mergeGitHubTestsIncomplete + appendGitHubTestsSkippedArtifact) inline --
 // a regression that broke or deleted the ACTUAL loop in the production route
 // would leave that test green, since it never calls into that code at all.
@@ -262,7 +262,7 @@ func TestGitHubTestsMemberLevelSkipDoesNotCountAsAnArtifactSkip(t *testing.T) {
 // one-malformed-one-healthy artifact, and asserts the FINAL watermark this
 // real walk emits -- through githubTestsFinalMetadataBatch, the same
 // function production calls -- actually advances. Deleting the forwarding
-// loop in github_tests_chunked_route.go fails THIS test (nil watermark,
+// loop in parseGitHubTestsRunArtifact fails THIS test (nil watermark,
 // since the marker never reaches the cursor) while leaving the reimplemented
 // test green, proving the two are complementary, not redundant.
 func TestGitHubTestsMemberLevelSkipAdvancesWatermarkThroughRealRoute(t *testing.T) {

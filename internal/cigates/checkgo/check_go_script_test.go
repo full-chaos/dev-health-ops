@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1058,14 +1059,15 @@ func functionBody(t *testing.T, script, name string) string {
 }
 
 // recordedGoRun runs check_go.sh with a stand-in `go` that records every `go run` call and every `go list -test -json` of the
-// whole module (its arguments, one line each; the list prints no package) and delegates every other subcommand to the
-// real go. env replaces the plan-reads and GitHub event variables of the caller.
-func recordedGoRun(work, script string, env []string, verb ...string) ([]string, cmdResult, error) {
+// whole module (its arguments, NUL-delimited, each call led by its argument count; the list prints no package) and delegates
+// every other subcommand to the real go. env replaces the plan-reads and GitHub event variables of the caller. It returns
+// each call as one argument vector.
+func recordedGoRun(work, script string, env []string, verb ...string) ([][]string, cmdResult, error) {
 	return recordedGoRunIn(filepath.Dir(filepath.Dir(script)), work, script, env, verb...)
 }
 
 // recordedGoRunIn is recordedGoRun with check_go.sh started from dir.
-func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([]string, cmdResult, error) {
+func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([][]string, cmdResult, error) {
 	realGo, err := exec.LookPath("go")
 	if err != nil {
 		return nil, cmdResult{}, fmt.Errorf("go is required: ci/check_go.sh refuses to run without it")
@@ -1075,7 +1077,7 @@ func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([]
 		return nil, cmdResult{}, err
 	}
 	fake := "#!/usr/bin/env bash\nif [ \"$1\" != \"run\" ] && [ \"$*\" != \"list -mod=readonly -test -json ./...\" ] && [ \"$*\" != \"list -mod=readonly -tags=integration -test -json ./...\" ]; then exec \"" + realGo + "\" \"$@\"; fi\n" +
-		"printf '%s\\n' \"$*\" >> \"${FAKE_GO_LOG}\"\nexit 0\n"
+		"printf '%s\\0' \"$#\" \"$@\" >> \"${FAKE_GO_LOG}\"\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fake), 0o755); err != nil {
 		return nil, cmdResult{}, err
 	}
@@ -1093,13 +1095,17 @@ func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([]
 	if err != nil {
 		return nil, res, err
 	}
-	var lines []string
-	for _, l := range strings.Split(string(raw), "\n") {
-		if l != "" {
-			lines = append(lines, l)
+	toks := strings.Split(string(raw), "\x00")
+	var calls [][]string
+	for i := 0; i+1 < len(toks); {
+		n, err := strconv.Atoi(toks[i])
+		if err != nil || i+1+n >= len(toks) {
+			return nil, res, fmt.Errorf("the go stand-in log is torn at token %d: %q", i, toks[i])
 		}
+		calls = append(calls, toks[i+1:i+1+n])
+		i += 1 + n
 	}
-	return lines, res, nil
+	return calls, res, nil
 }
 
 // CHAOS-15209: on a push to main of a GitHub-hosted plan-reads leg (PLAN_READS_STORE_OUT set), the one plan-reads run
@@ -1107,41 +1113,132 @@ func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([]
 // go-quality.yml upload step publishes as the reach-store artifact. No other run writes one.
 func TestPlanReadsWritesTheReachStoreOnTheMainPushOnly(t *testing.T) {
 	script := scriptPath(t, "ci/check_go.sh")
-	const prefix = "run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "
+	const cache = "PLAN_READS_STORE_OUT=@"
 	for _, c := range []struct {
 		name  string
 		env   []string
 		store bool
 	}{
-		{"main_push", []string{"PLAN_READS_STORE_OUT=@", "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/main"}, true},
-		{"pull_request", []string{"PLAN_READS_STORE_OUT=@", "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/pull/1/merge"}, false},
-		{"merge_group", []string{"PLAN_READS_STORE_OUT=@", "GITHUB_EVENT_NAME=merge_group", "GITHUB_REF=refs/heads/gh-readonly-queue/main/pr-1-x"}, false},
-		{"push_to_another_branch", []string{"PLAN_READS_STORE_OUT=@", "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/feature"}, false},
+		{"main_push", []string{cache, "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/main"}, true},
+		{"pull_request", []string{cache, "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/pull/1/merge"}, false},
+		{"merge_group", []string{cache, "GITHUB_EVENT_NAME=merge_group", "GITHUB_REF=refs/heads/gh-readonly-queue/main/pr-1-x"}, false},
+		{"push_to_another_branch", []string{cache, "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/feature"}, false},
 		{"self_hosted_main_push", []string{"GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/main"}, false},
+		// The main ref and the cache held; only the event varies.
+		{"event_unset_on_the_main_ref", []string{cache, "GITHUB_REF=refs/heads/main"}, false},
+		{"event_empty_on_the_main_ref", []string{cache, "GITHUB_EVENT_NAME=", "GITHUB_REF=refs/heads/main"}, false},
+		{"pull_request_event_on_the_main_ref", []string{cache, "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/heads/main"}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			work := t.TempDir()
-			store := filepath.Join(work, "plan-reads-reach")
-			env := make([]string, 0, len(c.env))
-			for _, kv := range c.env {
-				env = append(env, strings.Replace(kv, "@", store, 1))
-			}
-			lines, res, err := recordedGoRun(work, script, env, "ci-leg", "plan-reads")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if res.code != 0 || len(lines) != 1 || !strings.HasPrefix(lines[0], prefix) {
-				t.Fatalf("ci-leg plan-reads exited %d with go run calls %q, want one plan-reads run: %s", res.code, lines, failureTail(res))
-			}
-			want := 0
-			if c.store {
-				want = 1
-			}
-			if got := strings.Count(lines[0], " --reach-store-out "); got != want || c.store && !strings.HasSuffix(lines[0], " --reach-store-out "+store) {
-				t.Errorf("plan-reads run %q: want %d --reach-store-out %s", lines[0], want, store)
+			if unclean, d := planReadsStoreDefect(t, script, c.env, c.store); unclean != "" || d != "" {
+				t.Error(unclean + d)
 			}
 		})
 	}
+	const anchor = `extra=(--reach-store-out "${PLAN_READS_STORE_OUT}")`
+	mainPush := []string{cache, "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/main"}
+	for _, pl := range []struct {
+		name, old, repl string
+		env             []string
+		store           bool
+	}{
+		{"a double dash before the flag", anchor, `extra=(-- --reach-store-out "${PLAN_READS_STORE_OUT}")`, mainPush, true},
+		{"a second equals-form flag", anchor, `extra=("--reach-store-out=${PLAN_READS_STORE_OUT}" --reach-store-out "${PLAN_READS_STORE_OUT}")`, mainPush, true},
+		{"the event test deleted", ` && [ "${GITHUB_EVENT_NAME:-}" = push ]`, "", []string{cache, "GITHUB_REF=refs/heads/main"}, false},
+	} {
+		t.Run("plant/"+pl.name, func(t *testing.T) {
+			planted := plantedCheckGo(t, script, pl.old, pl.repl)
+			unclean, d := planReadsStoreDefect(t, planted, pl.env, pl.store)
+			if unclean != "" {
+				t.Fatalf("plant %q did not run cleanly: %s", pl.name, unclean)
+			}
+			if d == "" {
+				t.Fatalf("plant %q not caught: the cell passed on the planted ci/check_go.sh", pl.name)
+			}
+		})
+	}
+}
+
+// plantedCheckGo is mutatedCopy of script with ROOT kept at the repository: the copy sits in a temp dir, and the script
+// derives ROOT from its own path, so a second mutation pins ROOT to the real tree (the go stand-in runs nothing there).
+func plantedCheckGo(t *testing.T, script, old, repl string) string {
+	t.Helper()
+	const rootLine = `ROOT="$(cd -- "${SCRIPT_DIR}/.." >/dev/null 2>&1 && pwd -P)"`
+	return mutatedCopy(t, mutatedCopy(t, script, old, repl), rootLine, "ROOT="+strconv.Quote(planReadsBaseArgs(t)[6]))
+}
+
+// planReadsBaseArgs is the argument vector of the plain plan-reads run: the check script derives ROOT with pwd -P.
+func planReadsBaseArgs(t *testing.T) []string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(rootOf(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []string{"run", "-mod=readonly", "-trimpath", "./cmd/cigate", "plan-reads", "--root", root}
+}
+
+// assertRunMatches reports whether run is base followed by the --reach-assert flags of a pull request with a fetched store;
+// each go list file argument must start with filePrefix and be its own mktemp file of check_plan_reads (the --golist one and
+// the --golist-integration one, two files in one directory).
+func assertRunMatches(run, base []string, store, filePrefix string) bool {
+	if len(run) != len(base)+10 || !slices.Equal(run[:len(base)], base) {
+		return false
+	}
+	x := run[len(base):]
+	return slices.Equal(x[:6], []string{"--reach-assert", store, "--reach-store-sha", "0123456789abcdef0123456789abcdef01234567", "--merge-base", "fedcba9876543210fedcba9876543210fedcba98"}) &&
+		x[6] == "--golist" && strings.HasPrefix(x[7], filePrefix) && x[8] == "--golist-integration" && strings.HasPrefix(x[9], filePrefix) &&
+		strings.HasPrefix(filepath.Base(x[7]), "dev-health-plan-reads-golist.") && strings.HasPrefix(filepath.Base(x[9]), "dev-health-plan-reads-golist-integration.") &&
+		filepath.Dir(x[7]) == filepath.Dir(x[9]) && x[7] != x[9]
+}
+
+// planReadsStoreDefect runs the plan-reads leg of script under env (@ stands for the store directory). unclean names a run
+// that did not exit 0 with exactly one go call; defect names a run whose one plan-reads call is not the one wanted
+// (--reach-store-out DIR as the last two arguments only when store is set). Both "" when the run matches.
+func planReadsStoreDefect(t *testing.T, script string, env []string, store bool) (unclean, defect string) {
+	t.Helper()
+	work := t.TempDir()
+	dir := filepath.Join(work, "plan-reads-reach")
+	full := make([]string, 0, len(env))
+	for _, kv := range env {
+		full = append(full, strings.Replace(kv, "@", dir, 1))
+	}
+	calls, res, err := recordedGoRun(work, script, full, "ci-leg", "plan-reads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := planReadsBaseArgs(t)
+	if store {
+		want = append(want, "--reach-store-out", dir)
+	}
+	if res.code != 0 || len(calls) != 1 {
+		return fmt.Sprintf("ci-leg plan-reads exited %d with go calls %q, want exactly one plan-reads run: %s", res.code, calls, failureTail(res)), ""
+	}
+	if !slices.Equal(calls[0], want) {
+		return "", fmt.Sprintf("plan-reads run %q, want %q", calls[0], want)
+	}
+	return "", ""
+}
+
+// planReadsAssertDefect is planReadsStoreDefect for a pull request with a fetched store: unclean when the run does not exit
+// 0 with the two go list calls and one plan-reads call, defect when that call is not the expected --reach-assert vector.
+func planReadsAssertDefect(t *testing.T, script string) (unclean, defect string) {
+	t.Helper()
+	work := t.TempDir()
+	store := filepath.Join(work, "reach-store")
+	env := []string{"PLAN_READS_STORE=" + store, "PLAN_READS_STORE_SHA=0123456789abcdef0123456789abcdef01234567",
+		"PLAN_READS_MERGE_BASE=fedcba9876543210fedcba9876543210fedcba98", "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/pull/1/merge"}
+	calls, res, err := recordedGoRun(work, script, env, "ci-leg", "plan-reads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.code != 0 || len(calls) != 3 || !slices.Equal(calls[0], []string{"list", "-mod=readonly", "-test", "-json", "./..."}) ||
+		!slices.Equal(calls[1], []string{"list", "-mod=readonly", "-tags=integration", "-test", "-json", "./..."}) {
+		return fmt.Sprintf("ci-leg plan-reads exited %d with go calls %q, want the two go lists and one plan-reads run: %s", res.code, calls, failureTail(res)), ""
+	}
+	if !assertRunMatches(calls[2], planReadsBaseArgs(t), store, work+string(filepath.Separator)) {
+		return "", fmt.Sprintf("plan-reads run %q is not the --reach-assert run of the store %s", calls[2], store)
+	}
+	return "", ""
 }
 
 // CHAOS-15209: on a pull request whose plan-reads leg fetched a reach store (PLAN_READS_STORE, PLAN_READS_STORE_SHA and
@@ -1150,9 +1247,8 @@ func TestPlanReadsWritesTheReachStoreOnTheMainPushOnly(t *testing.T) {
 // guard; no run reads the removed committed reach table or its cache.
 func TestPlanReadsAssertsTheFetchedStoreOnPullRequestsOnly(t *testing.T) {
 	script := scriptPath(t, "ci/check_go.sh")
-	const prefix = "run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "
-	const golistCall = "list -mod=readonly -test -json ./..."
-	const golistIntegrationCall = "list -mod=readonly -tags=integration -test -json ./..."
+	golistCall := []string{"list", "-mod=readonly", "-test", "-json", "./..."}
+	golistIntegrationCall := []string{"list", "-mod=readonly", "-tags=integration", "-test", "-json", "./..."}
 	store := []string{"PLAN_READS_STORE=@", "PLAN_READS_STORE_SHA=0123456789abcdef0123456789abcdef01234567", "PLAN_READS_MERGE_BASE=fedcba9876543210fedcba9876543210fedcba98"}
 	pr := []string{"GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/pull/1/merge"}
 	for _, c := range []struct {
@@ -1174,34 +1270,26 @@ func TestPlanReadsAssertsTheFetchedStoreOnPullRequestsOnly(t *testing.T) {
 			for _, kv := range c.env {
 				env = append(env, strings.Replace(kv, "@", dir, 1))
 			}
-			lines, res, err := recordedGoRun(work, script, env, "ci-leg", "plan-reads")
+			calls, res, err := recordedGoRun(work, script, env, "ci-leg", "plan-reads")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res.code != 0 || len(lines) == 0 || !strings.HasPrefix(lines[len(lines)-1], prefix) {
-				t.Fatalf("ci-leg plan-reads exited %d with go calls %q, want a plan-reads run last: %s", res.code, lines, failureTail(res))
+			base := planReadsBaseArgs(t)
+			if res.code != 0 || len(calls) == 0 || !slices.Equal(calls[len(calls)-1][:min(len(base), len(calls[len(calls)-1]))], base) {
+				t.Fatalf("ci-leg plan-reads exited %d with go calls %q, want a plan-reads run last: %s", res.code, calls, failureTail(res))
 			}
-			run := lines[len(lines)-1]
-			for _, gone := range []string{"--reach-cache", " --reach ", " --write"} {
-				if strings.Contains(run+" ", gone) {
-					t.Errorf("plan-reads run %q names %s", run, gone)
-				}
-			}
+			run := calls[len(calls)-1]
 			if !c.assert {
-				if len(lines) != 1 || strings.Contains(run, "--reach-assert") {
-					t.Errorf("go calls %q: want one plain plan-reads run and no --reach-assert", lines)
+				if len(calls) != 1 || !slices.Equal(run, base) {
+					t.Errorf("go calls %q: want exactly one plain plan-reads run %q", calls, base)
 				}
 				return
 			}
-			if len(lines) != 3 || lines[0] != golistCall || lines[1] != golistIntegrationCall {
-				t.Fatalf("go calls %q: want %q, %q (CHAOS-15336: the integration links), then the plan-reads run", lines, golistCall, golistIntegrationCall)
+			if len(calls) != 3 || !slices.Equal(calls[0], golistCall) || !slices.Equal(calls[1], golistIntegrationCall) {
+				t.Fatalf("go calls %q: want %q, %q (CHAOS-15336: the integration links), then the plan-reads run", calls, golistCall, golistIntegrationCall)
 			}
-			want := " --reach-assert " + dir + " --reach-store-sha 0123456789abcdef0123456789abcdef01234567 --merge-base fedcba9876543210fedcba9876543210fedcba98 --golist " + work + string(filepath.Separator)
-			if !strings.Contains(run, want) || strings.Count(run, "--reach-assert") != 1 || strings.Contains(run, "--reach-store-out") {
-				t.Errorf("plan-reads run %q: want one%s<the go list file>", run, want)
-			}
-			if !strings.Contains(run, " --golist-integration "+work+string(filepath.Separator)) {
-				t.Errorf("plan-reads run %q: want --golist-integration <the integration go list file>", run)
+			if !assertRunMatches(run, base, dir, work+string(filepath.Separator)) {
+				t.Errorf("plan-reads run %q: want %q, --reach-assert %s --reach-store-sha 0123456789abcdef0123456789abcdef01234567 --merge-base fedcba9876543210fedcba9876543210fedcba98 --golist <file in %s> --golist-integration <file in %s>", run, base, dir, work, work)
 			}
 			if left, _ := filepath.Glob(filepath.Join(work, "dev-health-plan-reads-golist.*")); len(left) != 0 {
 				t.Errorf("the go list file was left behind: %q", left)
@@ -1222,15 +1310,31 @@ func TestPlanReadsAssertsTheFetchedStoreOnPullRequestsOnly(t *testing.T) {
 		for _, kv := range append(append([]string{}, store...), pr...) {
 			env = append(env, strings.Replace(kv, "@", filepath.Join(work, "reach-store"), 1))
 		}
-		lines, res, err := recordedGoRunIn(work, work, script, env, "ci-leg", "plan-reads")
+		calls, res, err := recordedGoRunIn(work, work, script, env, "ci-leg", "plan-reads")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.code != 0 || len(lines) != 3 || lines[0] != golistCall || !strings.Contains(lines[2], " --golist /") || !strings.Contains(lines[2], " --golist-integration /") {
-			t.Fatalf("exit %d, go calls %q: want the go list, then the assert with an absolute --golist path: %s", res.code, lines, failureTail(res))
+		if res.code != 0 || len(calls) != 3 || !slices.Equal(calls[0], golistCall) || !assertRunMatches(calls[2], planReadsBaseArgs(t), filepath.Join(work, "reach-store"), "/") {
+			t.Fatalf("exit %d, go calls %q: want the go list, then the assert with an absolute --golist path: %s", res.code, calls, failureTail(res))
 		}
 		if left, _ := filepath.Glob(filepath.Join(work, "tmp", "dev-health-plan-reads-golist.*")); len(left) != 0 {
 			t.Errorf("the go list file was left behind: %q", left)
 		}
 	})
+	const anchor = `--golist "${golist}" --golist-integration "${golist_integration}")`
+	for _, pl := range []struct{ name, repl string }{
+		{"the go list files swapped", `--golist "${golist_integration}" --golist-integration "${golist}")`},
+		{"the same go list file for both flags", `--golist "${golist}" --golist-integration "${golist}")`},
+		{"the reach store as the go list file", `--golist "${PLAN_READS_STORE}" --golist-integration "${golist_integration}")`},
+	} {
+		t.Run("plant/"+pl.name, func(t *testing.T) {
+			unclean, d := planReadsAssertDefect(t, plantedCheckGo(t, script, anchor, pl.repl))
+			if unclean != "" {
+				t.Fatalf("plant %q did not run cleanly: %s", pl.name, unclean)
+			}
+			if d == "" {
+				t.Fatalf("plant %q not caught: the cell passed on the planted ci/check_go.sh", pl.name)
+			}
+		})
+	}
 }

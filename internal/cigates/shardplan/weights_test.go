@@ -237,3 +237,26 @@ func TestWeightsMergeMeasuresNoSplitPackageWhenALegOfItsKindIsDropped(t *testing
 		t.Errorf("race-packages rows %q, want %q (no race leg was dropped)", got, want)
 	}
 }
+
+// CHAOS-15209 S3c (D1): Go ends a parent test's elapsed before its t.Parallel subtests run, so a parent whose work is in
+// parallel subtests prints 0.00 s (TestWorkerSecretKeysGuardsRealTree in leg 6 of run 48867620892: parent 0.00 s, subtests
+// up to 460.75 s, a 524 s go test). The v2 share row counts the largest elapsed of the test and its subtests; the v1 row
+// keeps its old form.
+func TestWeightsMergeShareCountsTheParallelSubtestsOfAParent(t *testing.T) {
+	t.Parallel()
+	out := mergeWeights(t, shardplan.WeightsConfig{
+		Mod:      mod,
+		Splits:   tbl("splits.tsv", "s\t2\n"),
+		Packages: rootPackages("s"),
+		Legs: []shardplan.WeightsLeg{passedLeg("test-1-of-1", mod+"/s\tTestSecretKeys/census\tpass\t448.82\n"+
+			mod+"/s\tTestSecretKeys/dsn\tpass\t459.71\n"+mod+"/s\tTestSecretKeys/classified\tpass\t460.75\n"+
+			mod+"/s\tTestSecretKeys\tpass\t0.00\n"+mod+"/s\tTestLight\tpass\t2.00\n"+mod+"/s\tTestLighter\tpass\t1.00\n"+
+			mod+"/s\t\tpass\t524.00\n")},
+	})
+	if got, want := dataRows(out["test-shares.tsv"]), []string{"s\tTestLight\t2\t0\t2.26", "s\tTestLighter\t1\t0\t1.13", "s\tTestSecretKeys\t521\t0\t520.61"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("test-shares rows %q, want %q (the parallel subtests hold the time)", got, want)
+	}
+	if got, want := dataRows(out[shardplan.TestTestsTable]), []string{"s\tTestLight\t2\t0\t2.00", "s\tTestLighter\t1\t0\t1.00", "s\tTestSecretKeys\t1\t0\t0.00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("v1 test-tests rows %q, want %q (the v1 form stays)", got, want)
+	}
+}

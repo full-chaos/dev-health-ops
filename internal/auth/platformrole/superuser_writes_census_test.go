@@ -246,11 +246,11 @@ func TestEverySuperuserWriteIsProvenWhileOwned(t *testing.T) {
 	}
 	checkSuperuserCensus(t, superuserCensusRule(matchSuperuserWrite), rows,
 		"omit the column, or list the write in testdata/superuser_writes.tsv with the test of its owned behaviour")
+	for _, problem := range writeRowProblems(writes) {
+		t.Error(problem)
+	}
 	for _, row := range writes {
 		if row.proof == "fixture" {
-			if !strings.HasPrefix(row.file, "internal/testsupport/") {
-				t.Errorf("%s: only internal/testsupport may be proven by \"fixture\"", row.key())
-			}
 			continue
 		}
 		for _, test := range strings.Split(row.proof, ",") {
@@ -259,6 +259,18 @@ func TestEverySuperuserWriteIsProvenWhileOwned(t *testing.T) {
 			}
 		}
 	}
+}
+
+// writeRowProblems lists the rows of superuser_writes.tsv that no tree can make right, sorted.
+func writeRowProblems(rows []writeRow) []string {
+	var problems []string
+	for _, row := range rows {
+		if row.proof == "fixture" && !strings.HasPrefix(row.file, "internal/testsupport/") {
+			problems = append(problems, row.key()+": only internal/testsupport may be proven by \"fixture\"")
+		}
+	}
+	slices.Sort(problems)
+	return problems
 }
 
 // testExists reports whether a _test.go file in dir declares func name.
@@ -366,6 +378,34 @@ func TestSuperuserWriteCensusNamesAPlantedWrite(t *testing.T) {
 	}
 	if !slices.Equal(problems, want) {
 		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
+}
+
+// The census alone accepts a row listing an unparsed write, so the row check must refuse it.
+func TestASuperuserWriteRowCannotAcceptAnUnparsedWrite(t *testing.T) {
+	const seed = "package x\n\nfunc seed() {\n\t_ = `INSERT INTO users (id, is_superuser) SELECT id, true FROM staging`\n}\n"
+	root := plantSuperuserTree(t, map[string]string{"internal/testsupport/x/x.go": seed, "cmd/c/main.go": "package main\n"})
+	census := superuserCensusRule(matchSuperuserWrite)
+	census.MinFiles = 0
+	rows := map[string]astcensus.Row{
+		astcensus.Key("internal/testsupport/x/x.go", "seed", writesSuperuser+unparsedWrite): {Count: 1, Why: "fixture"},
+	}
+	problems, err := astcensus.CheckProblems(root, census, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 0 {
+		t.Fatalf("census problems %q, want none", problems)
+	}
+	unparsed := writeRow{file: "internal/testsupport/x/x.go", function: "seed", value: unparsedWrite, proof: "fixture", count: 1}
+	outside := writeRow{file: "cmd/c/main.go", function: "main", value: "$2", proof: "fixture", count: 1}
+	fixture := writeRow{file: "internal/testsupport/y/y.go", function: "f", value: "$3", proof: "fixture", count: 1}
+	want := []string{
+		outside.key() + ": only internal/testsupport may be proven by \"fixture\"",
+		unparsed.key() + ": a row cannot accept a write the probe cannot parse",
+	}
+	if got := writeRowProblems([]writeRow{unparsed, outside, fixture}); !slices.Equal(got, want) {
+		t.Errorf("row problems %q, want exactly %q", got, want)
 	}
 }
 

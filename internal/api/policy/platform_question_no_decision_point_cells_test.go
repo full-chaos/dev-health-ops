@@ -171,42 +171,87 @@ func TestTheNoDecisionPointReasonHasOneWriter(t *testing.T) {
 }
 
 func TestTheNoDecisionPointReasonCensusFindsACopyAndASecondReader(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, filepath.FromSlash(noDecisionPointDir))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	literal := strconv.Quote(enforceNoDecisionPointReason)
-	plants := map[string]string{
-		"reason.go": "const enforceNoDecisionPointReason = " + literal + "\n",
-		"copy.go":   "func copyReason() string { return " + literal + " }\n",
-		"reader.go": "func readReason() string { return enforceNoDecisionPointReason }\n",
+	raw := "`" + enforceNoDecisionPointReason + "`"
+	escaped := "\"\\x61" + enforceNoDecisionPointReason[1:] + "\""
+	decl := "const enforceNoDecisionPointReason = " + literal + "\n"
+	cases := []struct {
+		name  string
+		plant map[string]string
+		keys  []string
+	}{
+		{
+			name: "a copy and a second reader",
+			plant: map[string]string{
+				"reason.go": decl,
+				"copy.go":   "func copyReason() string { return " + literal + " }\n",
+				"reader.go": "func readReason() string { return enforceNoDecisionPointReason }\n",
+			},
+			keys: []string{
+				astcensus.Key(noDecisionPointDir+"/copy.go", "copyReason", noDecisionPointCopyKind),
+				astcensus.Key(noDecisionPointDir+"/reader.go", "readReason", noDecisionPointReadKind),
+			},
+		},
+		{
+			name: "a raw string copy",
+			plant: map[string]string{
+				"reason.go": decl,
+				"copy.go":   "func copyReason() string { return " + raw + " }\n",
+			},
+			keys: []string{astcensus.Key(noDecisionPointDir+"/copy.go", "copyReason", noDecisionPointCopyKind)},
+		},
+		{
+			name: "an escaped copy",
+			plant: map[string]string{
+				"reason.go": decl,
+				"copy.go":   "func copyReason() string { return " + escaped + " }\n",
+			},
+			keys: []string{astcensus.Key(noDecisionPointDir+"/copy.go", "copyReason", noDecisionPointCopyKind)},
+		},
+		{
+			name: "a local const of the name holding the text",
+			plant: map[string]string{
+				"reason.go": decl,
+				"local.go":  "func localReason() string {\n\tconst enforceNoDecisionPointReason = " + literal + "\n\treturn \"\"\n}\n",
+			},
+			keys: []string{astcensus.Key(noDecisionPointDir+"/local.go", "localReason", noDecisionPointCopyKind)},
+		},
+		{
+			name: "a package read beside a local const",
+			plant: map[string]string{
+				"reason.go": decl,
+				"local.go":  "func localReason() string {\n\tconst enforceNoDecisionPointReason = \"local\"\n\treturn \"\"\n}\n",
+				"reader.go": "func readReason() string { return enforceNoDecisionPointReason }\n",
+			},
+			keys: []string{astcensus.Key(noDecisionPointDir+"/reader.go", "readReason", noDecisionPointReadKind)},
+		},
 	}
-	for name, body := range plants {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("package policy\n\n"+body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	rule := noDecisionPointReasonRule
-	rule.MinFiles = 0
-	problems, err := astcensus.CheckProblems(root, rule, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys := []string{
-		astcensus.Key(noDecisionPointDir+"/copy.go", "copyReason", noDecisionPointCopyKind),
-		astcensus.Key(noDecisionPointDir+"/reader.go", "readReason", noDecisionPointReadKind),
-	}
-	if len(problems) != len(keys) {
-		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))
-	}
-	for _, key := range keys {
-		found := false
-		for _, problem := range problems {
-			found = found || problem == key+": found 1, no row"
-		}
-		if !found {
-			t.Errorf("no problem %q in %q", key+": found 1, no row", problems)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, filepath.FromSlash(noDecisionPointDir))
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, body := range tc.plant {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("package policy\n\n"+body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rule := noDecisionPointReasonRule
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(problems) != len(tc.keys) {
+				t.Fatalf("problems = %q, want exactly %d", problems, len(tc.keys))
+			}
+			for _, key := range tc.keys {
+				if !slices.Contains(problems, key+": found 1, no row") {
+					t.Errorf("no problem %q in %q", key+": found 1, no row", problems)
+				}
+			}
+		})
 	}
 }

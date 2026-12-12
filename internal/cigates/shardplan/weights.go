@@ -105,16 +105,21 @@ type legPart struct {
 	e map[string]float64
 }
 
-// shares is each test's share of w: w * e / E, E the summed e (in name order, so a run rounds the same way twice). Tests
-// that all read 0 s share w evenly.
-func (lp *legPart) shares() map[string]float64 {
+// names is the part's top-level tests in name order: every float sum over them runs in this order, so one input rounds the
+// same way on every merge.
+func (lp *legPart) names() []string {
 	names := make([]string, 0, len(lp.e))
 	for name := range lp.e {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	return names
+}
+
+// shares is each test's share of w: w * e / E, E the summed e in name order. Tests that all read 0 s share w evenly.
+func (lp *legPart) shares() map[string]float64 {
 	sum := 0.0
-	for _, name := range names {
+	for _, name := range lp.names() {
 		sum += lp.e[name]
 	}
 	out := make(map[string]float64, len(lp.e))
@@ -305,11 +310,12 @@ func (k *weightsKind) validate(prevShares map[string]weightsRow, prevText string
 			}
 			measured = true
 			predicted, missed := 0.0, 0.0
-			for name, s := range lp.shares() {
+			shares := lp.shares()
+			for _, name := range lp.names() {
 				if r, ok := prevShares[key+"\t"+name]; ok {
 					predicted += float64(weightOf(r.values, k.race))
 				} else {
-					missed += s
+					missed += shares[name]
 				}
 			}
 			if missed > math.Max(ValidationMissSeconds, ValidationMissShare*lp.w) ||

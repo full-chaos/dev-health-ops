@@ -412,6 +412,61 @@ func plantedLower() string {
 	})
 }
 
+// A remover whose verb sits in another literal of the same call, a parenthesized + chain or a format argument
+// is found, upper or lower case; an ALTER TABLE that adds a column is no remover, even when a DELETE word sits
+// in the body of its if (the read stops at the statement).
+func TestTeamRepoOwnershipRemoverCensusReadsTheEnclosingCall(t *testing.T) {
+	root := writeTeamRepoOwnershipPlant(t, map[string]string{
+		"planted_remover_call.go": `package providersync
+
+import "fmt"
+
+func plantedFormatJoined(table string) string {
+	return fmt.Sprintf("ALTER TABLE %s "+"DELETE WHERE x", table)
+}
+
+func plantedHeadArgument(table string) string {
+	return fmt.Sprintf("%s DELETE WHERE x", "ALTER TABLE "+table)
+}
+
+func plantedParenHead(table string) string {
+	return ("ALTER TABLE " + table) + " DELETE WHERE x"
+}
+
+func plantedFormatArgument(table string) string {
+	return fmt.Sprintf("ALTER TABLE %s %s", table, "DELETE WHERE x")
+}
+
+func plantedLowerFormat(table string) string {
+	return fmt.Sprintf("alter table %s %s", table, "delete where x")
+}
+
+func plantedAddThenDeleteWord(exec func(string) error, table string) error {
+	if err := exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN x UInt8", table)); err != nil {
+		return fmt.Errorf("delete: %v", err)
+	}
+	if err := exec("ALTER TABLE " + table + " ADD COLUMN y UInt8"); err != nil {
+		return fmt.Errorf("delete: %v", err)
+	}
+	return nil
+}
+`,
+	})
+	rule := teamRepoOwnershipRemoverRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireTeamRepoOwnershipProblems(t, problems, []string{
+		astcensus.Key("internal/providersync/planted_remover_call.go", "plantedFormatJoined", teamRepoOwnershipRemoveKind),
+		astcensus.Key("internal/providersync/planted_remover_call.go", "plantedHeadArgument", teamRepoOwnershipDynamicRemoval),
+		astcensus.Key("internal/providersync/planted_remover_call.go", "plantedParenHead", teamRepoOwnershipDynamicRemoval),
+		astcensus.Key("internal/providersync/planted_remover_call.go", "plantedFormatArgument", teamRepoOwnershipRemoveKind),
+		astcensus.Key("internal/providersync/planted_remover_call.go", "plantedLowerFormat", teamRepoOwnershipRemoveKind),
+	})
+}
+
 // The census regexes find the forms they are for.
 func TestTeamRepoOwnershipCensusFormsAreFound(t *testing.T) {
 	for _, form := range []string{

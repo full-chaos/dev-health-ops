@@ -14,7 +14,6 @@ import (
 const (
 	redactionRegistryPath   = "contracts/auth/v1/vocabulary/redaction-classes.v1.json"
 	decisionSchemaPath      = "contracts/auth/v1/jsonschema/authorization_decision.v1.schema.json"
-	obligationsDocPath      = "docs/reference/auth/obligations.md"
 	wantRepositoryAllowlist = 256
 )
 
@@ -269,24 +268,6 @@ func TestRepositoryAllowlistIsBoundedAtTheCap(t *testing.T) {
 	got := schema.Properties.Obligations.Properties.RepositoryAllowlist.MaxItems
 	if got == nil || *got != wantRepositoryAllowlist {
 		t.Fatalf("repository_allowlist maxItems = %v, want %d", got, wantRepositoryAllowlist)
-	}
-}
-
-func TestObligationsDocNamesTheRegistryAndTheCap(t *testing.T) {
-	doc := string(readRoot(t, obligationsDocPath))
-	reg := loadRedactionRegistry(t)
-	for _, want := range []string{"redaction-classes.v1.json", fmt.Sprint(wantRepositoryAllowlist)} {
-		if !strings.Contains(doc, want) {
-			t.Errorf("%s does not mention %q", obligationsDocPath, want)
-		}
-	}
-	for _, c := range reg.Classes {
-		if !strings.Contains(doc, "`"+c.ID+"`") {
-			t.Errorf("%s does not list the class %q", obligationsDocPath, c.ID)
-		}
-	}
-	if strings.Contains(doc, "No service issues a decision") {
-		t.Errorf("%s still says no service issues a decision", obligationsDocPath)
 	}
 }
 

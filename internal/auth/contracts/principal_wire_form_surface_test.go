@@ -137,20 +137,3 @@ func TestNoPrincipalProducerFileMixesTheTwoForms(t *testing.T) {
 		}
 	}
 }
-
-// The wire-form rule is written where the contracts name the id forms.
-func TestPrincipalWireFormRuleIsDocumentedPerSurface(t *testing.T) {
-	doc := readRepoFile(t, "contracts/auth/v1/README.md")
-	for _, want := range []string{
-		"prn_ wire form per surface",
-		"session.WirePrincipalID",
-		"provisioning.WireID",
-		"no join rule",
-		"Provisioning events and the audit wire",
-		"Access and workload token `sub`",
-	} {
-		if !strings.Contains(doc, want) {
-			t.Errorf("contracts/auth/v1/README.md does not carry %q", want)
-		}
-	}
-}

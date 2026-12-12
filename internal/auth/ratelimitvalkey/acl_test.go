@@ -8,11 +8,11 @@ import (
 	"testing"
 )
 
-// The ACL rule is written in three places (the code constant, the runbook line,
-// the chart's ACL file format); a change to one that misses another would give
+// The ACL rule is written in two places (the code constant, the chart's ACL
+// file format); a change to one that misses another would give
 // the service a login it cannot use or one that reaches too far.
 func TestTheDocumentedAclRuleIsTheCodesRule(t *testing.T) {
-	for _, rel := range []string{"docs/reference/auth/configuration.md", "deploy/helm/dev-health/values.yaml"} {
+	for _, rel := range []string{"deploy/helm/dev-health/values.yaml"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatal(err)

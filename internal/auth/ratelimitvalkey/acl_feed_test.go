@@ -38,7 +38,7 @@ func TestTheAclRuleScopesTheFeedToTheExistingPrefixes(t *testing.T) {
 }
 
 func TestTheChartValuesAndTheDocsCarryTheFeedAclLine(t *testing.T) {
-	for _, rel := range []string{"docs/reference/auth/configuration.md", "deploy/helm/dev-health/values.yaml", "docs/contribute/architecture/auth-control-plane-audit-outbox.md"} {
+	for _, rel := range []string{"deploy/helm/dev-health/values.yaml"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatal(err)

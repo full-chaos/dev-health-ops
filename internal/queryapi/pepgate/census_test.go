@@ -57,9 +57,9 @@ func matchScopeCall(f *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	switch fun := call.Fun.(type) {
+	switch fun := ast.Unparen(call.Fun).(type) {
 	case *ast.SelectorExpr:
-		pkg, ok := fun.X.(*ast.Ident)
+		pkg, ok := ast.Unparen(fun.X).(*ast.Ident)
 		if !ok {
 			return nil
 		}
@@ -220,5 +220,41 @@ func TestPackageImportsTheStandardLibraryOnly(t *testing.T) {
 				t.Errorf("%s imports %s", name, path)
 			}
 		}
+	}
+}
+
+func TestScopeCensusSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call string
+		want int
+	}{
+		{"plain control", "pepgate.Legacy()", 1},
+		{"callee", "(pepgate.Legacy)()", 1},
+		{"receiver", "(pepgate).Legacy()", 1},
+		{"callee and receiver", "((pepgate).Legacy)()", 1},
+		{"other receiver control", "(other).Legacy()", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			src := "package x\n\nimport \"" + importPath + "\"\n\nfunc Planted() { " + tc.call + " }\n"
+			if err := os.WriteFile(filepath.Join(root, "internal", "x", "x.go"), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rule := scopeRule
+			rule.Dirs = []string{"internal/x"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := astcensus.Key("internal/x/x.go", "Planted", "call pepgate.Legacy")
+			if len(problems) != tc.want || (tc.want == 1 && !strings.Contains(problems[0], key)) {
+				t.Fatalf("problems = %q, want %d naming %q", problems, tc.want, key)
+			}
+		})
 	}
 }

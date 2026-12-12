@@ -43,7 +43,7 @@ var selectionLockCalls = map[string]bool{
 }
 
 func callName(call *ast.CallExpr) string {
-	switch fn := call.Fun.(type) {
+	switch fn := ast.Unparen(call.Fun).(type) {
 	case *ast.Ident:
 		return fn.Name
 	case *ast.SelectorExpr:

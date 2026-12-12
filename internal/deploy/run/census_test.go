@@ -98,11 +98,11 @@ func matchCensusSite(f *ast.File, stack []ast.Node) []string {
 			kinds = append(kinds, "import os/exec")
 		}
 	case *ast.CallExpr:
-		sel, ok := x.Fun.(*ast.SelectorExpr)
+		sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr)
 		if !ok {
 			return nil
 		}
-		id, ok := sel.X.(*ast.Ident)
+		id, ok := ast.Unparen(sel.X).(*ast.Ident)
 		if !ok || local[id.Name] != "os/exec" {
 			return nil
 		}
@@ -111,12 +111,12 @@ func matchCensusSite(f *ast.File, stack []ast.Node) []string {
 			if len(x.Args) <= i {
 				return []string{"exec name not a literal"}
 			}
-			if lit, ok := x.Args[i].(*ast.BasicLit); !ok || lit.Kind != token.STRING {
+			if lit, ok := ast.Unparen(x.Args[i]).(*ast.BasicLit); !ok || lit.Kind != token.STRING {
 				kinds = append(kinds, "exec name not a literal")
 			}
 		}
 	case *ast.SelectorExpr:
-		id, ok := x.X.(*ast.Ident)
+		id, ok := ast.Unparen(x.X).(*ast.Ident)
 		if !ok {
 			return nil
 		}
@@ -235,4 +235,44 @@ func plantedProblems(t *testing.T, rel, src string) []string {
 		t.Fatal(err)
 	}
 	return problems
+}
+
+func TestTheCensusSeesThroughParentheses(t *testing.T) {
+	for _, c := range []struct {
+		name, rel, src, fn, kind string
+	}{
+		{"callee of an exec call", execFile, `package x; import "os/exec"; func f(n string) { (exec.Command)(n) }`, "f", "exec name not a literal"},
+		{"receiver of an exec call", execFile, `package x; import "os/exec"; func f(n string) { (exec).Command(n) }`, "f", "exec name not a literal"},
+		{"callee and receiver of an exec call", execFile, `package x; import "os/exec"; func f(n string) { ((exec).Command)(n) }`, "f", "exec name not a literal"},
+		{"base of an env read", "inputs/x.go", `package x; import "os"; func f() { (os).Getenv("X") }`, "f", "env access os.Getenv"},
+		{"base of a process start", "run/x.go", `package x; import "syscall"; var _ = (syscall).ForkExec`, "<decl>", "process start syscall.ForkExec"},
+		{"callee of an env read control", "inputs/x.go", `package x; import "os"; func f() { (os.Getenv)("X") }`, "f", "env access os.Getenv"},
+		{"plain exec name control", execFile, `package x; import "os/exec"; func f(n string) { exec.Command(n) }`, "f", "exec name not a literal"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			problems := plantedProblems(t, c.rel, c.src)
+			key := astcensus.Key("internal/deploy/"+c.rel, c.fn, c.kind)
+			for _, p := range problems {
+				if strings.Contains(p, key+": found") {
+					return
+				}
+			}
+			t.Fatalf("want a problem naming %q, got %q", key, problems)
+		})
+	}
+}
+
+// A parenthesized literal is a literal: exec.Command(("ls")) is no false hit.
+func TestTheCensusTakesAParenthesizedExecNameAsALiteral(t *testing.T) {
+	for _, c := range []struct{ name, src string }{
+		{"parenthesized name", `package x; import "os/exec"; func f() { exec.Command(("ls")) }`},
+		{"parenthesized name of a context call", `package x; import ("context"; "os/exec"); func f(c context.Context) { exec.CommandContext(c, (("ls"))) }`},
+		{"parenthesized callee and name", `package x; import "os/exec"; func f() { (exec.Command)(("ls")) }`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := plantedProblems(t, execFile, c.src); len(got) != 0 {
+				t.Fatalf("problems = %q, want none", got)
+			}
+		})
+	}
 }

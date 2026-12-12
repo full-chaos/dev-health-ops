@@ -119,7 +119,7 @@ func (c *gateCensus) collect(rel string, file *ast.File) {
 }
 
 func stringLiteral(e ast.Expr) (string, bool) {
-	lit, ok := e.(*ast.BasicLit)
+	lit, ok := ast.Unparen(e).(*ast.BasicLit)
 	if !ok || lit.Kind != token.STRING {
 		return "", false
 	}
@@ -161,13 +161,13 @@ func newFileScope(dir string, f *ast.File) fileScope {
 // OrgHasFeature, ProcessHasFeature, LoadState/Decide, FeatureFlagState, a three-argument .Decide(ctx, org, key) on a
 // store, and the wrappers over them: the admin requireFeature and gatedOrg and the sso gate.
 func gateFamily(scope fileScope, call *ast.CallExpr) string {
-	switch fun := call.Fun.(type) {
+	switch fun := ast.Unparen(call.Fun).(type) {
 	case *ast.Ident:
 		if scope.dir == licensingDir {
 			return licensingGate(fun.Name)
 		}
 	case *ast.SelectorExpr:
-		if x, ok := fun.X.(*ast.Ident); ok && scope.imports[x.Name] == licensingDir {
+		if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && scope.imports[x.Name] == licensingDir {
 			return licensingGate(fun.Sel.Name)
 		}
 		switch {
@@ -249,11 +249,11 @@ func declaredNames(root ast.Node) map[string]bool {
 // isStoreCall is a method call named in storeCallNames; a call qualified by an imported package name (httpapi.Query) is
 // not one unless the function declares that name. A dot import is not resolved.
 func isStoreCall(scope fileScope, declared map[string]bool, call *ast.CallExpr) bool {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok || !slices.Contains(storeCallNames, sel.Sel.Name) {
 		return false
 	}
-	if recv, ok := sel.X.(*ast.Ident); ok && scope.packages[recv.Name] && !declared[recv.Name] {
+	if recv, ok := ast.Unparen(sel.X).(*ast.Ident); ok && scope.packages[recv.Name] && !declared[recv.Name] {
 		return false
 	}
 	return true
@@ -290,17 +290,17 @@ func (c *gateCensus) useClass(scope fileScope, use ast.Node, parent ast.Node) st
 
 // resolve is the registry key a node names: a string literal in the key set that is a direct call argument, or a
 // reference to a pass-1 const wherever it stands.
-func (c *gateCensus) resolve(scope fileScope, n ast.Node, parent ast.Node) (string, bool) {
+func (c *gateCensus) resolve(scope fileScope, n ast.Node, use ast.Node, parent ast.Node) (string, bool) {
 	switch x := n.(type) {
 	case *ast.BasicLit:
 		call, isArg := parent.(*ast.CallExpr)
-		if !isArg || !slices.Contains(call.Args, ast.Expr(x)) {
+		if !isArg || !slices.ContainsFunc(call.Args, func(arg ast.Expr) bool { return arg == use }) {
 			return "", false
 		}
 		value, ok := stringLiteral(x)
 		return value, ok && c.keys[value]
 	case *ast.SelectorExpr:
-		if pkg, ok := x.X.(*ast.Ident); ok {
+		if pkg, ok := ast.Unparen(x.X).(*ast.Ident); ok {
 			if dir, imported := scope.imports[pkg.Name]; imported {
 				value, found := c.consts[dir][x.Sel.Name]
 				return value, found
@@ -366,9 +366,14 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 			return true
 		}
 		stack = append(stack, n)
-		var parent ast.Node
-		if len(stack) > 1 {
-			parent = stack[len(stack)-2]
+		use, parent := n, ast.Node(nil)
+		for i := len(stack) - 2; i >= 0; i-- {
+			if paren, ok := stack[i].(*ast.ParenExpr); ok {
+				use = paren
+				continue
+			}
+			parent = stack[i]
+			break
 		}
 		if call, ok := n.(*ast.CallExpr); ok {
 			if family := gateFamily(scope, call); family != "" {
@@ -382,11 +387,11 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 				stores = append(stores, call.Pos())
 			}
 		}
-		key, ok := c.resolve(scope, n, parent)
+		key, ok := c.resolve(scope, n, use, parent)
 		if !ok {
 			return true
 		}
-		class := c.useClass(scope, n, parent)
+		class := c.useClass(scope, use, parent)
 		c.stats[astcensus.Key(c.rel, fn, class+":"+key)]++
 		switch {
 		case class == "use":
@@ -955,4 +960,57 @@ func TestEveryFunctionNamingAFeatureKeyCallsTheGateFirst(t *testing.T) {
 			t.Log(line)
 		}
 	}
+}
+
+func TestGateCensusSeesAGateThroughParentheses(t *testing.T) {
+	for _, family := range []plantFamily{
+		{name: "OrgHasFeature plain control", dir: "internal/x", gate: "licensing.OrgHasFeature(ctx, db, org, plantFeature)", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "OrgHasFeature callee", dir: "internal/x", gate: "(licensing.OrgHasFeature)(ctx, db, org, plantFeature)", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "OrgHasFeature package", dir: "internal/x", gate: "(licensing).OrgHasFeature(ctx, db, org, plantFeature)", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "OrgHasFeature argument", dir: "internal/x", gate: "licensing.OrgHasFeature(ctx, db, org, (plantFeature))", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "OrgHasFeature doubled argument", dir: "internal/x", gate: "licensing.OrgHasFeature(ctx, db, org, ((plantFeature)))", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "OrgHasFeature unqualified callee", dir: licensingDir, gate: "(OrgHasFeature)(ctx, db, org, plantFeature)", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "Store.Decide callee", dir: "internal/x", gate: "(store.Decide)(ctx, org, plantFeature)", kind: "gate:Store.Decide:plant_alpha"},
+		{name: "admin requireFeature callee", dir: adminDir, gate: "(h.requireFeature)(ctx, w, plantFeature, org)", kind: "gate:admin requireFeature:plant_alpha"},
+		{name: "admin gatedOrg callee", dir: adminDir, gate: "(h.gatedOrg)(ctx, w, plantFeature, errs)", kind: "gate:admin gatedOrg:plant_alpha"},
+	} {
+		t.Run(family.name, func(t *testing.T) {
+			rel := family.dir + "/x.go"
+			rows := map[string]astcensus.Row{astcensus.Key(rel, "Plant", family.kind): {Count: 1, Why: "the gate call"}}
+			wantProblems(t, plantProblems(t, map[string]string{rel: plantFamilySource("\t" + family.gate + "\n")}, rows))
+		})
+	}
+}
+
+func TestGateCensusSeesAParenthesizedKeyUse(t *testing.T) {
+	rel := "internal/x/x.go"
+	plant := func(body string) string {
+		return plantHeader + "func Plant(ctx Ctx, db DB, org string, detail D) {\n\t" + body + "\n}\n"
+	}
+	t.Run("a parenthesized literal call argument is counted", func(t *testing.T) {
+		got := plantProblems(t, map[string]string{rel: plant("db.Query(ctx, \"select\", (\"plant_alpha\"))")}, nil)
+		wantProblems(t, got, astcensus.Key(rel, "Plant", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a parenthesized label key makes a label use", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, map[string]string{rel: plant("db.Exec(ctx, \"update\")\n\tdetail.Set((\"feature\"), plantFeature)")}, nil))
+	})
+	t.Run("a parenthesized const reference is counted control", func(t *testing.T) {
+		got := plantProblems(t, map[string]string{rel: plant("db.Query(ctx, \"select\", (plantFeature))")}, nil)
+		wantProblems(t, got, astcensus.Key(rel, "Plant", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a parenthesized package of a const of another package is resolved", func(t *testing.T) {
+		files := map[string]string{
+			"internal/feat/feat.go": "package feat\n\nconst Alpha = \"plant_alpha\"\n",
+			"internal/y/y.go":       "package y\n\nimport \"" + modulePath + "/internal/feat\"\n\nfunc Use(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", (feat).Alpha)\n}\n",
+		}
+		wantProblems(t, plantProblems(t, files, nil), astcensus.Key("internal/y/y.go", "Use", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a parenthesized gate literal outside the registry is a finding", func(t *testing.T) {
+		got := plantProblems(t, map[string]string{rel: plant("licensing.OrgHasFeature(ctx, db, org, (\"plant_unknown\"))")}, nil)
+		wantProblems(t, got, "passes \"plant_unknown\"")
+	})
+	t.Run("a plain gate literal outside the registry is a finding control", func(t *testing.T) {
+		got := plantProblems(t, map[string]string{rel: plant("licensing.OrgHasFeature(ctx, db, org, \"plant_unknown\")")}, nil)
+		wantProblems(t, got, "passes \"plant_unknown\"")
+	})
 }

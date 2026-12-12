@@ -40,9 +40,9 @@ func matchProviderSelection(_ *ast.File, stack []ast.Node) []string {
 	switch n := stack[len(stack)-1].(type) {
 	case *ast.CallExpr:
 		kind := ""
-		switch fn := n.Fun.(type) {
+		switch fn := ast.Unparen(n.Fun).(type) {
 		case *ast.SelectorExpr:
-			if pkg, ok := fn.X.(*ast.Ident); ok {
+			if pkg, ok := ast.Unparen(fn.X).(*ast.Ident); ok {
 				kind = pkg.Name + "." + fn.Sel.Name
 			}
 		case *ast.Ident:
@@ -235,5 +235,52 @@ func Planted() {
 		if !found {
 			t.Errorf("no problem names %q in %q", key, problems)
 		}
+	}
+}
+
+func TestProviderSelectionCensusSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call string
+		kind string
+	}{
+		{"selector control", "categorize.NewTypeSafeClient(nil)", "categorize.NewTypeSafeClient"},
+		{"selector callee", "(categorize.NewTypeSafeClient)(nil)", "categorize.NewTypeSafeClient"},
+		{"selector receiver", "(categorize).NewTypeSafeClient(nil)", "categorize.NewTypeSafeClient"},
+		{"selector callee and receiver", "((categorize).NewTypeSafeClient)(nil)", "categorize.NewTypeSafeClient"},
+		{"ident control", "ResolveProviderKindForOrg(nil)", "-.ResolveProviderKindForOrg"},
+		{"ident callee", "(ResolveProviderKindForOrg)(nil)", "-.ResolveProviderKindForOrg"},
+		{"unlisted name control", "(categorize).Other(nil)", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "cmd"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(root, "internal", "x")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			src := "package x\n\nfunc Planted() { _ = " + tc.call + " }\n"
+			if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rule := providerSelectionRule
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.kind == "" {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			key := astcensus.Key("internal/x/x.go", "Planted", tc.kind)
+			if len(problems) != 1 || !strings.Contains(problems[0], key) {
+				t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
+			}
+		})
 	}
 }

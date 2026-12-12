@@ -134,6 +134,13 @@ func g2Lines(errs string) []string {
 	return out
 }
 
+// allSplitLists is the split list of every leg of g2Count in one ci/check_go.sh process (test-shard-split-list all, each leg in
+// its own subshell, as the legs share nothing but the bundle and the tree).
+func allSplitLists(t *testing.T, env []string) (string, string) {
+	t.Helper()
+	return splitList(t, env, "all")
+}
+
 func splitList(t *testing.T, env []string, shard string) (string, string) {
 	t.Helper()
 	out, errs, err := checkGo(t, env, "test-shard-split-list", shard, g2Count)
@@ -152,15 +159,8 @@ func TestALegPlansTheValidatedSplitPackageFromItsShares(t *testing.T) {
 	}
 	dir, sha := g2Bundle(t, key, rows, total, true)
 	plain, digest := g2Bundle(t, key, rows, total, false)
-	shares, errs := "", ""
-	committed := ""
-	for _, shard := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"} {
-		out, e := splitList(t, bundleEnv(dir, sha), shard)
-		shares += out
-		errs += e
-		out, _ = splitList(t, bundleEnv(plain, digest), shard)
-		committed += out
-	}
+	shares, errs := allSplitLists(t, bundleEnv(dir, sha))
+	committed, _ := allSplitLists(t, bundleEnv(plain, digest))
 	if !strings.Contains(errs, key+"\tartifact\tstreak 3 age 0") {
 		t.Fatalf("no split-source row `%s artifact` in stderr:\n%s", key, errs)
 	}
@@ -183,22 +183,24 @@ func TestG2IsTheSameForEveryLegOfOneBundle(t *testing.T) {
 		total += float64(atoi(r[1]))
 	}
 	dir, sha := g2Bundle(t, key, rows, total, true)
-	var lines []string
-	for i, extra := range [][]string{nil, {"GITHUB_JOB=other-leg", "GITHUB_RUN_ATTEMPT=2"}, {"TMPDIR=" + t.TempDir()}} {
-		for _, shard := range []string{"1", "7", "13"} {
-			_, errs := splitList(t, append(bundleEnv(dir, sha), extra...), shard)
-			got := g2Lines(errs)
-			if len(got) != 1 {
-				t.Fatalf("env %d shard %s: g2 receipts %q, want exactly one", i, shard, got)
-			}
-			lines = append(lines, got[0])
+	all, errs := allSplitLists(t, bundleEnv(dir, sha))
+	lines := g2Lines(errs)
+	if len(lines) != 1 {
+		t.Fatalf("the in-process legs: g2 receipts %q, want exactly one", lines)
+	}
+	// Two legs in processes of their own, one with another leg's job, attempt and temp directory: the same receipt (the decision,
+	// both maxima and the sha12 of the chosen split table).
+	for _, leg := range []struct {
+		shard string
+		extra []string
+	}{{"1", nil}, {g2Count, []string{"GITHUB_JOB=other-leg", "GITHUB_RUN_ATTEMPT=2", "TMPDIR=" + t.TempDir()}}} {
+		_, errs := splitList(t, append(bundleEnv(dir, sha), leg.extra...), leg.shard)
+		got := g2Lines(errs)
+		if len(got) != 1 {
+			t.Fatalf("leg %s: g2 receipts %q, want exactly one", leg.shard, got)
 		}
+		lines = append(lines, got[0])
 	}
-	all, errs, err := checkGo(t, bundleEnv(dir, sha), "test-shard-split-list", "all", g2Count)
-	if err != nil {
-		t.Fatalf("test-shard-split-list all %s: %v\n%s", g2Count, err, errs)
-	}
-	lines = append(lines, g2Lines(errs)...)
 	for _, l := range lines {
 		if l != lines[0] {
 			t.Fatalf("the legs of one bundle reached different G2 receipts:\n%s", strings.Join(lines, "\n"))

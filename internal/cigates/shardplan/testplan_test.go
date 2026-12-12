@@ -428,3 +428,41 @@ func TestTestUnweightedSlowWarnsOnlyForAnUnmeasuredRootPackageWhenTheArtifactIsR
 			"unweighted-slow-package: m/a took 46.6s (>= 30 s) in this test leg and has no row in ci/go_test_weights.tsv; add this row (measured seconds):\na\t47\n")
 	}
 }
+
+// CHAOS-15209 S3c PR2: -walls prints the modelled wall of every test leg, max(chain, rest / 2) + serial (the chain
+// placement), summed over the modules of the leg (they run one after another) and rounded up, instead of the packages.
+func wallsConfig() shardplan.TestPlanConfig {
+	return shardplan.TestPlanConfig{
+		Shard: "1", Count: "2", Weights: tbl("w", "x\t10\ns\t12\nz\t6\nq\t3\n"), Splits: tbl("sp", "s\t2\n"),
+		Tests: tbl("ts", "s\tTestA\t8\ns\tTestB\t4\n"), Serial: mod + "/z", Walls: true,
+	}
+}
+
+// Leg 1: part s#1 (8) on the chain and x (10) in the rest: max(8, 10 / 2) = 8. Leg 2: part s#2 (4) on the chain and the
+// serial z (6): max(4, 0) + 6 = 10.
+func TestTestPlanWallsPrintsTheModelledWallOfEveryLeg(t *testing.T) {
+	t.Parallel()
+	r := shardplan.TestPlan(wallsConfig(), frame(".", mod, mod+"/x", mod+"/s", mod+"/z"))
+	if got, want := outLines(r.Stdout), []string{"1\t8", "2\t10"}; r.Code != 0 || !slices.Equal(got, want) {
+		t.Errorf("exit %d, stderr %q, walls %q; want %q", r.Code, r.Stderr, got, want)
+	}
+}
+
+// A nested module adds its own wall to the leg: q (3) alone in the rest of leg 1 is 1.5 s, so leg 1 is 9.5 s, rounded up.
+func TestTestPlanWallsSumsTheModulesOfALeg(t *testing.T) {
+	t.Parallel()
+	in := frame(".", mod, mod+"/x", mod+"/s", mod+"/z") + frame("sub", nestedMod, nestedMod+"/q")
+	r := shardplan.TestPlan(wallsConfig(), in)
+	if got, want := outLines(r.Stdout), []string{"1\t10", "2\t10"}; r.Code != 0 || !slices.Equal(got, want) {
+		t.Errorf("exit %d, stderr %q, walls %q; want %q", r.Code, r.Stderr, got, want)
+	}
+}
+
+// The walls are the model of the chain placement of the test legs only: the race form refuses them.
+func TestTestPlanWallsRefusesTheRaceForm(t *testing.T) {
+	t.Parallel()
+	r := shardplan.Plan(shardplan.Config{Mod: mod, Shard: "1", Count: "2", Defw: "1", Walls: true}, mod+"/x\n")
+	if r.Code != 2 || !strings.Contains(r.Stderr, "walls") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want exit 2 and a message that names the walls", r.Code, r.Stdout, r.Stderr)
+	}
+}

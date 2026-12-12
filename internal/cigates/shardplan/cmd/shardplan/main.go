@@ -311,6 +311,7 @@ func runWeightsEffective(fs *flag.FlagSet, args []string, stdout, stderr io.Writ
 	splits := fs.String("splits", "", "the test split table (ci/go_test_splits.tsv)")
 	rsplits := fs.String("rsplits", "", "the race split table (ci/go_race_splits.tsv)")
 	out := fs.String("out", "", "the directory the effective tables are written to")
+	shares := fs.String("shares", "0", "1 takes the v2 shares of a validated split package for its test split rows")
 	if !parse(fs, args, stderr) {
 		return 2
 	}
@@ -318,6 +319,13 @@ func runWeightsEffective(fs *flag.FlagSet, args []string, stdout, stderr io.Writ
 		fmt.Fprintln(stderr, "shardplan weights-effective: -artifact and -out are required")
 		return 2
 	}
+	switch *shares {
+	case "0", "1":
+	default:
+		fmt.Fprintf(stderr, "shardplan weights-effective: -shares must be 0 or 1, got %q\n", *shares)
+		return 2
+	}
+	c.Shares = *shares == "1"
 	c.Artifact = map[string]string{}
 	for _, name := range []string{shardplan.TestPackagesTable, shardplan.TestTestsTable, shardplan.RaceTestsTable} {
 		if b, err := os.ReadFile(filepath.Join(*artifact, "v1", name)); err == nil {

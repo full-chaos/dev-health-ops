@@ -54,6 +54,8 @@ type Config struct {
 	Apart    Table
 	Tapart   Table
 	LaxTests Table
+	// Walls prints the modelled wall of every shard instead of the shard's packages (chain=1 only).
+	Walls bool
 }
 
 const planPrefix = "go_race_shard.awk: "

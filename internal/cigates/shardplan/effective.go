@@ -13,6 +13,19 @@ const (
 	EffectiveRaceSplitWeights  = "race-split-weights.tsv"
 	EffectiveTestArtifactTests = "test-artifact-tests.tsv"
 	EffectiveRaceArtifactTests = "race-artifact-tests.tsv"
+	// EffectiveSplitSource names, per test split package, where its split rows came from and why (CHAOS-15209 S3c).
+	EffectiveSplitSource = "split-source.tsv"
+)
+
+// The checks a split package's v2 shares pass, beside its validation row, before they plan it (CHAOS-15209 S3c, -shares 1).
+const (
+	// SharesSumLow and SharesSumHigh bound the summed share weights of a package against its package weight: the medians
+	// of the rows do not add up to the median of the package exactly, and 25 % still catches a unit or form fault.
+	SharesSumLow  = 0.8
+	SharesSumHigh = 1.25
+	// SharesCoverSeconds is the committed split row a package's shares must also hold: the measured-row floor of the
+	// committed cold rows (CHAOS-13800).
+	SharesCoverSeconds = 10
 )
 
 // EffectiveTables is every file of WeightsEffective, in the order the verb writes them.
@@ -27,6 +40,9 @@ type EffectiveConfig struct {
 	RaceSplitWeights Table
 	Splits           Table
 	Rsplits          Table
+	// Shares reads the v2 shares (V2: TestSharesTable, TestValidationTable) for the test split rows (-shares 1).
+	Shares bool
+	V2     map[string]string
 }
 
 const effectivePrefix = "shardplan weights-effective: "

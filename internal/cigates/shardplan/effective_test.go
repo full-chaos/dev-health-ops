@@ -2,6 +2,7 @@ package shardplan_test
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -211,5 +212,129 @@ func TestWeightsEffectiveWithOnlyThePackageTableLeavesTheCommittedSplitTablesAsT
 		if out[name] != "" {
 			t.Errorf("%s holds %q, want nothing: no artifact test row was read", name, out[name])
 		}
+	}
+}
+
+// CHAOS-15209 S3c PR2: with -shares 1 the v2 shares plan a split package whose shares passed their checks; every other
+// package keeps its committed split rows. split-source.tsv names the source and the reason of each split package.
+const v2Header = "# v2 synthetic\n"
+
+func v2Tables(shares, validation string) map[string]string {
+	return map[string]string{shardplan.TestSharesTable: v2Header + shares, shardplan.TestValidationTable: v2Header + validation}
+}
+
+// sharesConfig is two split packages: a (package row 400, committed rows 100 + 100) and b (package row 100, committed 50 + 50).
+func sharesConfig(shares, validation string) shardplan.EffectiveConfig {
+	return shardplan.EffectiveConfig{
+		Artifact:         artifactTables("a\t400\t0\t400.00\nb\t100\t0\t100.00\n", "", ""),
+		Splits:           tbl("splits.tsv", "a\t2\nb\t2\n"),
+		TestSplitWeights: tbl("t.tsv", "a\tTestA1\t100\na\tTestA2\t100\nb\tTestB1\t50\nb\tTestB2\t50\n"),
+		Shares:           true,
+		V2:               v2Tables(shares, validation),
+	}
+}
+
+const sharesAB = "a\tTestA1\t300\t0\t300.00\na\tTestA2\t100\t0\t100.00\nb\tTestB1\t60\t0\t60.00\nb\tTestB2\t40\t0\t40.00\n"
+
+func TestWeightsEffectiveTakesTheSharesOfAValidatedPackageOnly(t *testing.T) {
+	t.Parallel()
+	out := effective(t, sharesConfig(sharesAB, "a\tyes\t3\t0\t1.00\nb\tno\t2\t0\t1.00\n"))
+	if got, want := dataRows(out[shardplan.EffectiveTestSplitWeights]), []string{"a\tTestA1\t300", "a\tTestA2\t100", "b\tTestB1\t50", "b\tTestB2\t50"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("split rows %q, want %q (a from its shares, b committed)", got, want)
+	}
+	if got, want := dataRows(out[shardplan.EffectiveSplitSource]), []string{"a\tartifact\tstreak 3 age 0", "b\tcommitted\tnot-ok streak 2 age 0"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("split source %q, want %q", got, want)
+	}
+	if got := dataRows(out[shardplan.EffectiveTestArtifactTests]); len(got) != 0 {
+		t.Errorf("artifact-origin rows %q, want none: every share key is also a committed row", got)
+	}
+}
+
+func TestWeightsEffectiveRefusesAStaleOrShortStreak(t *testing.T) {
+	t.Parallel()
+	out := effective(t, sharesConfig(sharesAB, "a\tyes\t5\t2\t1.00\n"))
+	if got, want := dataRows(out[shardplan.EffectiveSplitSource]), []string{"a\tcommitted\tnot-ok streak 5 age 2", "b\tcommitted\tno-check"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("split source %q, want %q", got, want)
+	}
+	c := sharesConfig(sharesAB, "a\tyes\t3\t0\t1.00\n")
+	c.V2 = map[string]string{shardplan.TestSharesTable: v2Header + sharesAB}
+	if got, want := dataRows(effective(t, c)[shardplan.EffectiveSplitSource]), []string{"a\tcommitted\tno-v2", "b\tcommitted\tno-v2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("no validation table: split source %q, want %q", got, want)
+	}
+}
+
+func TestWeightsEffectiveRefusesSharesThatDoNotSumToThePackageRow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ shares, reason string }{
+		{"a\tTestA1\t50\t0\t50.00\na\tTestA2\t18\t0\t18.00\n", "form shares 68 package 400"},
+		{"a\tTestA1\t300000\t0\t300000.00\na\tTestA2\t1\t0\t1.00\n", "form shares 300001 package 400"},
+	} {
+		out := effective(t, sharesConfig(tc.shares, "a\tyes\t3\t0\t1.00\n"))
+		if got, want := dataRows(out[shardplan.EffectiveSplitSource]), "a\tcommitted\t"+tc.reason; len(got) == 0 || got[0] != want {
+			t.Errorf("shares %q: split source %q, want the first row %q", tc.shares, got, want)
+		}
+	}
+}
+
+func TestWeightsEffectiveRefusesSharesMissingAHeavyCommittedTest(t *testing.T) {
+	t.Parallel()
+	c := sharesConfig("a\tTestA1\t400\t0\t400.00\n", "a\tyes\t3\t0\t1.00\n")
+	c.TestSplitWeights = tbl("t.tsv", "a\tTestA1\t100\na\tTestBig\t440\n")
+	if got, want := dataRows(effective(t, c)[shardplan.EffectiveSplitSource]), "a\tcommitted\tcoverage TestBig 440"; len(got) == 0 || got[0] != want {
+		t.Errorf("split source %q, want the first row %q", got, want)
+	}
+}
+
+func TestWeightsEffectiveKeepsTheCommittedRowOfATestTheSharesLack(t *testing.T) {
+	t.Parallel()
+	c := sharesConfig("a\tTestA1\t300\t0\t300.00\na\tTestA3\t100\t0\t100.00\n", "a\tyes\t3\t0\t1.00\n")
+	c.TestSplitWeights = tbl("t.tsv", "a\tTestA1\t100\na\tTestNew\t5\n")
+	out := effective(t, c)
+	if got, want := dataRows(out[shardplan.EffectiveTestSplitWeights]), []string{"a\tTestA1\t300", "a\tTestNew\t5", "a\tTestA3\t100"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("split rows %q, want %q", got, want)
+	}
+	if got, want := dataRows(out[shardplan.EffectiveTestArtifactTests]), []string{"a\tTestA3\t100"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("artifact-origin rows %q, want %q", got, want)
+	}
+}
+
+func TestWeightsEffectiveNeverMixesV1TestRowsWithShares(t *testing.T) {
+	t.Parallel()
+	c := sharesConfig(sharesAB, "a\tyes\t3\t0\t1.00\nb\tno\t0\t0\t1.00\n")
+	c.Artifact = artifactTables("a\t400\t0\t400.00\nb\t100\t0\t100.00\n", "a\tTestA1\t999\t0\t999.00\nb\tTestB1\t777\t0\t777.00\n", "")
+	if got, want := dataRows(effective(t, c)[shardplan.EffectiveTestSplitWeights]), []string{"a\tTestA1\t300", "a\tTestA2\t100", "b\tTestB1\t50", "b\tTestB2\t50"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("split rows %q, want %q (no v1 test row)", got, want)
+	}
+}
+
+func TestWeightsEffectiveRefusesAnUnreadableV2Table(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		c    shardplan.EffectiveConfig
+	}{
+		{"a share weight that is no number", sharesConfig("a\tTestA1\tabc\t0\t9.00\n", "a\tyes\t3\t0\t1.00\n")},
+		{"a validation row that does not parse", sharesConfig(sharesAB, "a\tmaybe\t3\t0\t1.00\n")},
+	} {
+		if out, r := shardplan.WeightsEffective(tc.c); r.Code != 2 || out != nil {
+			t.Errorf("%s: exit %d, %d table(s), stderr %q; want exit 2 and no table", tc.name, r.Code, len(out), r.Stderr)
+		}
+	}
+}
+
+func TestWeightsEffectiveWithoutTheSharesFlagIsTheS3bOutput(t *testing.T) {
+	t.Parallel()
+	c := sharesConfig(sharesAB, "a\tyes\t3\t0\t1.00\n")
+	c.Artifact = map[string]string{shardplan.TestPackagesTable: artifactHeader + "a\t400\t0\t400.00\nb\t100\t0\t100.00\n"}
+	c.Shares = false
+	out := effective(t, c)
+	if got := out[shardplan.EffectiveTestSplitWeights]; got != c.TestSplitWeights.Text {
+		t.Errorf("split rows %q, want the committed table byte for byte", got)
+	}
+	if got, want := dataRows(out[shardplan.EffectiveSplitSource]), []string{"a\tcommitted\toff", "b\tcommitted\toff"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("split source %q, want %q", got, want)
+	}
+	if !slices.Contains(shardplan.EffectiveTables, shardplan.EffectiveSplitSource) {
+		t.Errorf("EffectiveTables %q does not write %s", shardplan.EffectiveTables, shardplan.EffectiveSplitSource)
 	}
 }

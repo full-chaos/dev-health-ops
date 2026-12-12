@@ -293,3 +293,53 @@ func TestTheLaxTestsAndWarnOnlyFlagsReachTheirPorts(t *testing.T) {
 		t.Errorf("unweighted-slow -warn-only 1: exit %d, stderr %q; want exit 0 and unmeasured", code, errs)
 	}
 }
+
+// CHAOS-15209 S3c PR2: weights-effective reads v2/ of -artifact only with -shares 1, and always writes split-source.tsv.
+func TestTheWeightsEffectiveVerbReadsV2OnlyWithTheSharesFlag(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, d := range []string{"v1", "v2"} {
+		if err := os.MkdirAll(filepath.Join(dir, "art", d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head := "# synthetic\n"
+	writeFile(t, filepath.Join(dir, "art", "v1"), shardplan.TestPackagesTable, head+"a\t400\t0\t400.00\n")
+	writeFile(t, filepath.Join(dir, "art", "v2"), shardplan.TestSharesTable, head+"a\tTestA1\t400\t0\t400.00\n")
+	writeFile(t, filepath.Join(dir, "art", "v2"), shardplan.TestValidationTable, head+"a\tyes\t3\t0\t1.00\n")
+	ts := writeFile(t, dir, "ts.tsv", "a\tTestA1\t100\n")
+	sp := writeFile(t, dir, "sp.tsv", "a\t2\n")
+	for _, tc := range []struct{ shares, split, source string }{
+		{"0", "a\tTestA1\t100\n", "\na\tcommitted\toff\n"},
+		{"1", "\na\tTestA1\t400\n", "\na\tartifact\tstreak 3 age 0\n"},
+	} {
+		out := filepath.Join(dir, "out"+tc.shares)
+		args := []string{"weights-effective", "-artifact", filepath.Join(dir, "art"), "-test-split-weights", ts, "-splits", sp, "-shares", tc.shares, "-out", out}
+		if _, errs, code := runVerb(t, "", args...); code != 0 {
+			t.Fatalf("-shares %s: exit %d, stderr %q", tc.shares, code, errs)
+		}
+		for name, want := range map[string]string{shardplan.EffectiveTestSplitWeights: tc.split, shardplan.EffectiveSplitSource: tc.source} {
+			if got, err := os.ReadFile(filepath.Join(out, name)); err != nil || !strings.Contains(string(got), want) {
+				t.Errorf("-shares %s: %s %q (%v), want a line %q", tc.shares, name, got, err, want)
+			}
+		}
+	}
+	if _, errs, code := runVerb(t, "", "weights-effective", "-artifact", filepath.Join(dir, "art"), "-shares", "2", "-out", filepath.Join(dir, "bad")); code != 2 || errs == "" {
+		t.Errorf("-shares 2: exit %d, stderr %q; want exit 2", code, errs)
+	}
+}
+
+// CHAOS-15209 S3c PR2: test-plan -walls 1 prints the modelled wall of every leg (x 10 on leg 1, y 4 in the rest of leg 2).
+func TestTheTestPlanVerbPrintsWallsWithTheFlag(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	w := writeFile(t, dir, "w.tsv", "x\t10\ny\t4\n")
+	in := shardplan.ModuleFrame + ".\tm\nm/x\nm/y\n"
+	stdout, errs, code := runVerb(t, in, "test-plan", "-shard", "1", "-count", "2", "-weights", w, "-walls", "1")
+	if code != 0 || stdout != "1\t5\n2\t2\n" {
+		t.Errorf("-walls 1: exit %d, stdout %q, stderr %q; want the walls 1 5 and 2 2", code, stdout, errs)
+	}
+	if _, errs, code := runVerb(t, in, "test-plan", "-shard", "1", "-count", "2", "-weights", w, "-walls", "2"); code != 2 || errs == "" {
+		t.Errorf("-walls 2: exit %d, stderr %q; want exit 2", code, errs)
+	}
+}

@@ -22,6 +22,7 @@ type TestPlanConfig struct {
 	Serial   string
 	Defw     string
 	Filtered bool
+	Walls    bool
 }
 
 // ModuleFrame starts the packages of one module in the input of TestPlan: "#module<TAB>dir<TAB>module path". An import

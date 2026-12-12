@@ -172,7 +172,7 @@ func TestPromptRedactionsLogHoldsCountsAndNoValues(t *testing.T) {
 	var logs bytes.Buffer
 	logPromptRedactions(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)), "org-1", "run-1", result.PromptRedactions)
 	line := logs.String()
-	for _, want := range []string{promptRedactionsEvent, "emails=5", "mentions=3", "phones=2", "total="} {
+	for _, want := range []string{promptRedactionsEvent, "emails=5", "mentions=3", "phones=2", "unsettled_texts=", "total="} {
 		if !strings.Contains(line, want) {
 			t.Errorf("log line lacks %q: %s", want, line)
 		}

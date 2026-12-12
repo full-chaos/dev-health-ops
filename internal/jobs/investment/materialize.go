@@ -58,6 +58,7 @@ func logPromptRedactions(ctx context.Context, logger *slog.Logger, orgID, runID 
 		"org_id", orgID, "run_id", runID,
 		"credentials", counts.Credentials, "emails", counts.Emails,
 		"phones", counts.Phones, "mentions", counts.Mentions,
+		"unsettled_texts", counts.UnsettledTexts,
 		"total", counts.Total(),
 	)
 }

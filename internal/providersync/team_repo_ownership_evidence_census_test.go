@@ -36,6 +36,7 @@ var (
 		teamRepoOwnershipInputTables + "`?\\b|TRUNCATE(?:\\s+TABLE)?(?:\\s+IF\\s+EXISTS)?\\s+`?" + teamRepoOwnershipInputTables + "`?\\b)")
 	teamRepoOwnershipRemoveHead    = regexp.MustCompile("(?i)^(?:ALTER TABLE|DELETE FROM|TRUNCATE TABLE|TRUNCATE)\\s*`?$")
 	teamRepoOwnershipRemoveDynamic = regexp.MustCompile("(?i)(?:ALTER TABLE|DELETE FROM|TRUNCATE TABLE|TRUNCATE)\\s+`?%s")
+	teamRepoOwnershipRemoveVerb    = regexp.MustCompile(`(?i)\b(?:DELETE|TRUNCATE)\b`)
 )
 
 var teamRepoOwnershipWriterRule = astcensus.Rule{
@@ -111,7 +112,7 @@ var teamRepoOwnershipInputRemovers = map[string]astcensus.Row{
 			"folded run; the key keeps its first row",
 	},
 	astcensus.Key("internal/providersync/work_item_dependency_drain.go", "applyDependencyDrain", teamRepoOwnershipDynamicRemoval): {
-		Count: 2, Why: "work_item_dependencies (dynamic WorkItemDependencyDrainTable): deletes only ended rows of " +
+		Count: 1, Why: "work_item_dependencies (dynamic WorkItemDependencyDrainTable): deletes only ended rows of " +
 			"the two blocking types, which are never inheritable, so never evidence",
 	},
 	astcensus.Key("internal/apiservice/admin/orgdeletion.go", "deletionTarget.deleteSQL", teamRepoOwnershipRemoveKind): {
@@ -193,13 +194,36 @@ func matchTeamRepoOwnershipRemoval(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	if teamRepoOwnershipRemoveStatic.MatchString(text) || teamRepoOwnershipRemoveDynamic.MatchString(text) {
+	if teamRepoOwnershipRemoveStatic.MatchString(text) || (teamRepoOwnershipRemoveDynamic.MatchString(text) && teamRepoOwnershipRemoveVerb.MatchString(text)) {
 		return []string{teamRepoOwnershipRemoveKind}
 	}
-	if strings.HasPrefix(lit.Value, `"`) && teamRepoOwnershipRemoveHead.MatchString(text) && teamRepoOwnershipEndsLeftOperand(stack) {
+	if strings.HasPrefix(lit.Value, `"`) && teamRepoOwnershipRemoveHead.MatchString(text) && teamRepoOwnershipEndsLeftOperand(stack) &&
+		teamRepoOwnershipChainRemoves(stack) {
 		return []string{teamRepoOwnershipDynamicRemoval}
 	}
 	return nil
+}
+
+// An ALTER TABLE head removes rows only when a literal of its + chain holds the DELETE.
+func teamRepoOwnershipChainRemoves(stack []ast.Node) bool {
+	top := len(stack) - 1
+	for top > 0 {
+		sum, ok := stack[top-1].(*ast.BinaryExpr)
+		if !ok || sum.Op != token.ADD {
+			break
+		}
+		top--
+	}
+	removes := false
+	ast.Inspect(stack[top], func(n ast.Node) bool {
+		if lit, ok := n.(*ast.BasicLit); ok {
+			if text, ok := teamRepoOwnershipString(lit); ok && teamRepoOwnershipRemoveVerb.MatchString(text) {
+				removes = true
+			}
+		}
+		return !removes
+	})
+	return removes
 }
 
 func teamRepoOwnershipWriterFiles(found map[string]int) []string {

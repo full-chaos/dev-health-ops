@@ -276,3 +276,66 @@ func TestKeepTestdataReadsTestdataDirs(t *testing.T) {
 		t.Errorf("KeepTestdata: files %d, found %v, want a.go and testdata/t.go", files, found)
 	}
 }
+
+func TestKeepTestsReadsTestFiles(t *testing.T) {
+	root := plant(t, map[string]string{
+		"internal/a/x.go":               "package a\n\nfunc F() {}\n",
+		"internal/a/x_test.go":          "package a\n\nfunc TestF() {}\n",
+		"internal/a/testdata/t_test.go": "package t\n\nfunc G() {}\n",
+	})
+	rule := Rule{Dirs: []string{"internal"}, Match: matchFuncs}
+	found, files, err := Scan(root, rule)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if files != 1 || len(found) != 1 || found[Key("internal/a/x.go", "F", "func")] != 1 {
+		t.Errorf("default: files %d, found %v, want only x.go", files, found)
+	}
+	rule.KeepTests = true
+	found, files, err = Scan(root, rule)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if files != 2 || len(found) != 2 || found[Key("internal/a/x.go", "F", "func")] != 1 || found[Key("internal/a/x_test.go", "TestF", "func")] != 1 {
+		t.Errorf("KeepTests: files %d, found %v, want x.go and x_test.go", files, found)
+	}
+	rule.KeepTestdata = true
+	found, files, err = Scan(root, rule)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if files != 3 || len(found) != 3 || found[Key("internal/a/testdata/t_test.go", "G", "func")] != 1 {
+		t.Errorf("KeepTests and KeepTestdata: files %d, found %v, want x.go, x_test.go and testdata/t_test.go", files, found)
+	}
+}
+
+func matchImportsAndFuncs(_ *ast.File, stack []ast.Node) []string {
+	switch stack[len(stack)-1].(type) {
+	case *ast.ImportSpec:
+		return []string{"import"}
+	case *ast.FuncDecl:
+		return []string{"func"}
+	}
+	return nil
+}
+
+func TestImportsOnlyParsesOnlyTheImports(t *testing.T) {
+	root := plant(t, map[string]string{"internal/a/a.go": "package a\n\nimport \"fmt\"\n\nfunc F() { fmt.Println() }\n"})
+	importKey, funcKey := Key("internal/a/a.go", "<decl>", "import"), Key("internal/a/a.go", "F", "func")
+	rule := Rule{Dirs: []string{"internal"}, Match: matchImportsAndFuncs}
+	found, files, err := Scan(root, rule)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if files != 1 || len(found) != 2 || found[importKey] != 1 || found[funcKey] != 1 {
+		t.Errorf("default: files %d, found %v, want the import and F", files, found)
+	}
+	rule.ImportsOnly = true
+	found, files, err = Scan(root, rule)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if files != 1 || len(found) != 1 || found[importKey] != 1 {
+		t.Errorf("ImportsOnly: files %d, found %v, want only the import", files, found)
+	}
+}

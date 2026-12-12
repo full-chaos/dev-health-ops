@@ -17,8 +17,9 @@ import (
 )
 
 // Rule says which Go files a census reads and what it counts in them. Dirs are repo-relative and walked recursively
-// (_test.go files are skipped, and testdata dirs unless KeepTestdata), Skip drops a repo-relative file, MinFiles is the
-// vacuity floor, Match returns the kinds found at stack[len(stack)-1], and SkipDir prunes a repo-relative dir.
+// (_test.go files are skipped unless KeepTests, and testdata dirs unless KeepTestdata), Skip drops a repo-relative file,
+// MinFiles is the vacuity floor, Match returns the kinds found at stack[len(stack)-1], and SkipDir prunes a repo-relative
+// dir.
 type Rule struct {
 	Dirs     []string
 	Skip     func(rel string) bool
@@ -28,6 +29,10 @@ type Rule struct {
 	SkipDir func(rel string) bool
 	// KeepTestdata reads testdata dirs too.
 	KeepTestdata bool
+	// KeepTests reads _test.go files too.
+	KeepTests bool
+	// ImportsOnly parses only the package clause and imports.
+	ImportsOnly bool
 }
 
 // Row is one accepted site: the exact count and the reason it is accepted.
@@ -64,7 +69,7 @@ func Scan(root string, r Rule) (found map[string]int, files int, err error) {
 				return nil
 			}
 			name := d.Name()
-			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			if !strings.HasSuffix(name, ".go") || (strings.HasSuffix(name, "_test.go") && !r.KeepTests) {
 				return nil
 			}
 			relPath, rerr := filepath.Rel(root, full)
@@ -75,7 +80,11 @@ func Scan(root string, r Rule) (found map[string]int, files int, err error) {
 			if r.Skip != nil && r.Skip(rel) {
 				return nil
 			}
-			file, perr := parser.ParseFile(fset, full, nil, parser.SkipObjectResolution)
+			mode := parser.SkipObjectResolution
+			if r.ImportsOnly {
+				mode |= parser.ImportsOnly
+			}
+			file, perr := parser.ParseFile(fset, full, nil, mode)
 			if perr != nil {
 				return perr
 			}

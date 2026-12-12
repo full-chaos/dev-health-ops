@@ -1130,8 +1130,8 @@ func TestPlanReadsWritesTheReachStoreOnTheMainPushOnly(t *testing.T) {
 		{"pull_request_event_on_the_main_ref", []string{cache, "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/heads/main"}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if d := planReadsStoreDefect(t, script, c.env, c.store); d != "" {
-				t.Error(d)
+			if unclean, d := planReadsStoreDefect(t, script, c.env, c.store); unclean != "" || d != "" {
+				t.Error(unclean + d)
 			}
 		})
 	}
@@ -1148,7 +1148,11 @@ func TestPlanReadsWritesTheReachStoreOnTheMainPushOnly(t *testing.T) {
 	} {
 		t.Run("plant/"+pl.name, func(t *testing.T) {
 			planted := plantedCheckGo(t, script, pl.old, pl.repl)
-			if d := planReadsStoreDefect(t, planted, pl.env, pl.store); d == "" {
+			unclean, d := planReadsStoreDefect(t, planted, pl.env, pl.store)
+			if unclean != "" {
+				t.Fatalf("plant %q did not run cleanly: %s", pl.name, unclean)
+			}
+			if d == "" {
 				t.Fatalf("plant %q not caught: the cell passed on the planted ci/check_go.sh", pl.name)
 			}
 		})
@@ -1174,20 +1178,23 @@ func planReadsBaseArgs(t *testing.T) []string {
 }
 
 // assertRunMatches reports whether run is base followed by the --reach-assert flags of a pull request with a fetched store;
-// each go list file argument must start with filePrefix.
+// each go list file argument must start with filePrefix and be its own mktemp file of check_plan_reads (the --golist one and
+// the --golist-integration one, two files in one directory).
 func assertRunMatches(run, base []string, store, filePrefix string) bool {
 	if len(run) != len(base)+10 || !slices.Equal(run[:len(base)], base) {
 		return false
 	}
 	x := run[len(base):]
 	return slices.Equal(x[:6], []string{"--reach-assert", store, "--reach-store-sha", "0123456789abcdef0123456789abcdef01234567", "--merge-base", "fedcba9876543210fedcba9876543210fedcba98"}) &&
-		x[6] == "--golist" && strings.HasPrefix(x[7], filePrefix) && x[8] == "--golist-integration" && strings.HasPrefix(x[9], filePrefix)
+		x[6] == "--golist" && strings.HasPrefix(x[7], filePrefix) && x[8] == "--golist-integration" && strings.HasPrefix(x[9], filePrefix) &&
+		strings.HasPrefix(filepath.Base(x[7]), "dev-health-plan-reads-golist.") && strings.HasPrefix(filepath.Base(x[9]), "dev-health-plan-reads-golist-integration.") &&
+		filepath.Dir(x[7]) == filepath.Dir(x[9]) && x[7] != x[9]
 }
 
-// planReadsStoreDefect runs the plan-reads leg of script under env (@ stands for the store directory) and returns what
-// differs from the run wanted: exactly one plan-reads call, with --reach-store-out DIR as the last two arguments only when
-// store is set; "" when it matches.
-func planReadsStoreDefect(t *testing.T, script string, env []string, store bool) string {
+// planReadsStoreDefect runs the plan-reads leg of script under env (@ stands for the store directory). unclean names a run
+// that did not exit 0 with exactly one go call; defect names a run whose one plan-reads call is not the one wanted
+// (--reach-store-out DIR as the last two arguments only when store is set). Both "" when the run matches.
+func planReadsStoreDefect(t *testing.T, script string, env []string, store bool) (unclean, defect string) {
 	t.Helper()
 	work := t.TempDir()
 	dir := filepath.Join(work, "plan-reads-reach")
@@ -1203,10 +1210,35 @@ func planReadsStoreDefect(t *testing.T, script string, env []string, store bool)
 	if store {
 		want = append(want, "--reach-store-out", dir)
 	}
-	if res.code != 0 || len(calls) != 1 || !slices.Equal(calls[0], want) {
-		return fmt.Sprintf("ci-leg plan-reads exited %d with go calls %q, want exactly one %q: %s", res.code, calls, want, failureTail(res))
+	if res.code != 0 || len(calls) != 1 {
+		return fmt.Sprintf("ci-leg plan-reads exited %d with go calls %q, want exactly one plan-reads run: %s", res.code, calls, failureTail(res)), ""
 	}
-	return ""
+	if !slices.Equal(calls[0], want) {
+		return "", fmt.Sprintf("plan-reads run %q, want %q", calls[0], want)
+	}
+	return "", ""
+}
+
+// planReadsAssertDefect is planReadsStoreDefect for a pull request with a fetched store: unclean when the run does not exit
+// 0 with the two go list calls and one plan-reads call, defect when that call is not the expected --reach-assert vector.
+func planReadsAssertDefect(t *testing.T, script string) (unclean, defect string) {
+	t.Helper()
+	work := t.TempDir()
+	store := filepath.Join(work, "reach-store")
+	env := []string{"PLAN_READS_STORE=" + store, "PLAN_READS_STORE_SHA=0123456789abcdef0123456789abcdef01234567",
+		"PLAN_READS_MERGE_BASE=fedcba9876543210fedcba9876543210fedcba98", "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/pull/1/merge"}
+	calls, res, err := recordedGoRun(work, script, env, "ci-leg", "plan-reads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.code != 0 || len(calls) != 3 || !slices.Equal(calls[0], []string{"list", "-mod=readonly", "-test", "-json", "./..."}) ||
+		!slices.Equal(calls[1], []string{"list", "-mod=readonly", "-tags=integration", "-test", "-json", "./..."}) {
+		return fmt.Sprintf("ci-leg plan-reads exited %d with go calls %q, want the two go lists and one plan-reads run: %s", res.code, calls, failureTail(res)), ""
+	}
+	if !assertRunMatches(calls[2], planReadsBaseArgs(t), store, work+string(filepath.Separator)) {
+		return "", fmt.Sprintf("plan-reads run %q is not the --reach-assert run of the store %s", calls[2], store)
+	}
+	return "", ""
 }
 
 // CHAOS-15209: on a pull request whose plan-reads leg fetched a reach store (PLAN_READS_STORE, PLAN_READS_STORE_SHA and
@@ -1289,4 +1321,20 @@ func TestPlanReadsAssertsTheFetchedStoreOnPullRequestsOnly(t *testing.T) {
 			t.Errorf("the go list file was left behind: %q", left)
 		}
 	})
+	const anchor = `--golist "${golist}" --golist-integration "${golist_integration}")`
+	for _, pl := range []struct{ name, repl string }{
+		{"the go list files swapped", `--golist "${golist_integration}" --golist-integration "${golist}")`},
+		{"the same go list file for both flags", `--golist "${golist}" --golist-integration "${golist}")`},
+		{"the reach store as the go list file", `--golist "${PLAN_READS_STORE}" --golist-integration "${golist_integration}")`},
+	} {
+		t.Run("plant/"+pl.name, func(t *testing.T) {
+			unclean, d := planReadsAssertDefect(t, plantedCheckGo(t, script, anchor, pl.repl))
+			if unclean != "" {
+				t.Fatalf("plant %q did not run cleanly: %s", pl.name, unclean)
+			}
+			if d == "" {
+				t.Fatalf("plant %q not caught: the cell passed on the planted ci/check_go.sh", pl.name)
+			}
+		})
+	}
 }

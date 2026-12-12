@@ -2,15 +2,17 @@ package policy
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 // noActionPlatformRoute is a WrapPlatform row whose profile row names no action: the guard asks only the wrap's own
@@ -105,62 +107,106 @@ func TestPlatformQuestionWithADeadDecisionPointKeepsTheRetryAnswer(t *testing.T)
 	}
 }
 
+const noDecisionPointDir = "internal/api/policy"
+
+const (
+	noDecisionPointCopyKind = "copies the no decision point reason"
+	noDecisionPointReadKind = "reads enforceNoDecisionPointReason"
+)
+
+var noDecisionPointReasonRule = astcensus.Rule{
+	Dirs:     []string{noDecisionPointDir},
+	SkipDir:  func(rel string) bool { return rel != noDecisionPointDir },
+	MinFiles: 28,
+	Match:    matchNoDecisionPointReason,
+}
+
+func matchNoDecisionPointReason(_ *ast.File, stack []ast.Node) []string {
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.BasicLit:
+		if n.Kind != token.STRING || n.Value != strconv.Quote(enforceNoDecisionPointReason) {
+			return nil
+		}
+		for _, outer := range stack {
+			if spec, ok := outer.(*ast.ValueSpec); ok && specDeclares(spec, "enforceNoDecisionPointReason") {
+				return nil
+			}
+		}
+		return []string{noDecisionPointCopyKind}
+	case *ast.Ident:
+		if n.Name != "enforceNoDecisionPointReason" {
+			return nil
+		}
+		if spec, ok := stack[len(stack)-2].(*ast.ValueSpec); ok && slices.Contains(spec.Names, n) {
+			return nil
+		}
+		return []string{noDecisionPointReadKind}
+	}
+	return nil
+}
+
+func specDeclares(spec *ast.ValueSpec, name string) bool {
+	for _, id := range spec.Names {
+		if id.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+var noDecisionPointReasonSites = map[string]astcensus.Row{
+	astcensus.Key(noDecisionPointDir+"/enforce.go", "writeEnforceRefusal", noDecisionPointReadKind): {
+		Count: 1, Why: "the no decision point 503 sets the reason code from the constant",
+	},
+}
+
 // The no decision point reason has one writer: the literal is only the constant, and only writeEnforceRefusal reads
 // the constant.
 func TestTheNoDecisionPointReasonHasOneWriter(t *testing.T) {
-	files, err := filepath.Glob("*.go")
+	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
+	astcensus.Check(t, root, noDecisionPointReasonRule, noDecisionPointReasonSites)
+}
+
+func TestTheNoDecisionPointReasonCensusFindsACopyAndASecondReader(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, filepath.FromSlash(noDecisionPointDir))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	literal := strconv.Quote(enforceNoDecisionPointReason)
-	literals, readers, declared := 0, map[string]int{}, map[*ast.Ident]bool{}
-	fset := token.NewFileSet()
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
+	plants := map[string]string{
+		"reason.go": "const enforceNoDecisionPointReason = " + literal + "\n",
+		"copy.go":   "func copyReason() string { return " + literal + " }\n",
+		"reader.go": "func readReason() string { return enforceNoDecisionPointReason }\n",
+	}
+	for name, body := range plants {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("package policy\n\n"+body), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		for _, decl := range file.Decls {
-			owner := "package level"
-			if fn, ok := decl.(*ast.FuncDecl); ok {
-				owner = fn.Name.Name
-			}
-			ast.Inspect(decl, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.ValueSpec:
-					for _, id := range n.Names {
-						declared[id] = true
-						if id.Name == "enforceNoDecisionPointReason" {
-							for _, v := range n.Values {
-								ast.Inspect(v, func(m ast.Node) bool {
-									if lit, ok := m.(*ast.BasicLit); ok && lit.Value == literal {
-										literals--
-									}
-									return true
-								})
-							}
-						}
-					}
-				case *ast.BasicLit:
-					if n.Value == literal {
-						literals++
-					}
-				case *ast.Ident:
-					if n.Name == "enforceNoDecisionPointReason" && !declared[n] {
-						readers[owner]++
-					}
-				}
-				return true
-			})
+	}
+	rule := noDecisionPointReasonRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		astcensus.Key(noDecisionPointDir+"/copy.go", "copyReason", noDecisionPointCopyKind),
+		astcensus.Key(noDecisionPointDir+"/reader.go", "readReason", noDecisionPointReadKind),
+	}
+	if len(problems) != len(keys) {
+		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))
+	}
+	for _, key := range keys {
+		found := false
+		for _, problem := range problems {
+			found = found || problem == key+": found 1, no row"
 		}
-	}
-	if literals != 0 {
-		t.Errorf("%d copies of %s outside its constant, want 0", literals, literal)
-	}
-	if len(readers) != 1 || readers["writeEnforceRefusal"] == 0 {
-		t.Errorf("enforceNoDecisionPointReason is read by %v, want writeEnforceRefusal only", readers)
+		if !found {
+			t.Errorf("no problem %q in %q", key+": found 1, no row", problems)
+		}
 	}
 }

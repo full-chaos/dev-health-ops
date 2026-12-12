@@ -115,7 +115,7 @@ func (h compatHandlers) withSwitchOrgRoute(routes []httpapi.Route, rows []byte) 
 	if h.SwitchOrg == nil {
 		return routes, nil
 	}
-	if h.SwitchOrg.Sessions == nil || h.SwitchOrg.Reads == nil || h.SwitchOrg.Actors == nil {
+	if h.SwitchOrg.Sessions == nil || h.SwitchOrg.Reads == nil || oauthgrant.NilActors(h.SwitchOrg.Actors) {
 		return nil, errors.New("authapi: the switch-org route needs its sessions, its reads and its actor check")
 	}
 	if h.Issuer == nil || h.Issuer.access == nil {

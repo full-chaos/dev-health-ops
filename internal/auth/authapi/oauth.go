@@ -128,7 +128,7 @@ func oauthRoutesRows(deps OAuthDeps, rows []byte) ([]httpapi.Route, error) {
 		logger.Info("auth oauth routes not mounted: no endpoint-profile row", "route", missing)
 		return nil, nil
 	}
-	if deps.Store == nil || deps.Limits == nil || deps.JWKS == nil || deps.Actors == nil {
+	if deps.Store == nil || deps.Limits == nil || deps.JWKS == nil || oauthgrant.NilActors(deps.Actors) {
 		return nil, errors.New("authapi: the OAuth routes need a store, limits, a key set and an actor check")
 	}
 	if deps.Session.Sessions == nil || deps.Session.Users == nil || deps.Session.Issuer == nil {
@@ -454,7 +454,7 @@ func (h oauthHandlers) refuseDecision(w http.ResponseWriter, r *http.Request, er
 		errors.Is(err, oauthgrant.ErrAlreadyDecided):
 		h.refuse(w, r, refusal{http.StatusBadRequest, reasonMalformed}, "invalid_request")
 	case errors.Is(err, oauthgrant.ErrActorRefused), errors.Is(err, session.ErrWebSessionDelegated):
-		h.refuse(w, r, refusal{http.StatusForbidden, reasonMalformed}, "impersonating")
+		h.refuse(w, r, refusal{http.StatusForbidden, reasonNotEntitled}, "impersonating")
 	case errors.Is(err, oauthgrant.ErrNoOrganization), errors.Is(err, session.ErrWebSessionNoOrganization):
 		h.refuse(w, r, refusal{http.StatusForbidden, reasonMalformed}, "no_organization")
 	case errors.Is(err, session.ErrWebSessionNotLive):

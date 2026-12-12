@@ -232,7 +232,7 @@ func buildIdentityConflictDecisionOracle(t *testing.T, input map[string]any) con
 // never uses row.source="manual" -- Python's _conflict_for short-circuits
 // to None for a manual-source row (a case a native provider_access
 // collector's own rows never construct; the pre-existing, already-shipped
-// membershipConflictsWithManualState guard this file's detail-lookup only
+// teamDriftMembershipViewConflictsWithManualState guard this file's detail-lookup only
 // ever runs AFTER also lacks that check -- CHAOS-4499 tracks reconciling
 // this, out of scope here, see that ticket's description for the full
 // analysis).

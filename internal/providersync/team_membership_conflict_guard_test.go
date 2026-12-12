@@ -14,7 +14,7 @@ func TestMembershipConflictsWithManualStateConfirmsExactManualPair(t *testing.T)
 	manualTeamsByMember := map[string]map[string]struct{}{
 		"linear:alice@example.com": {"ENG": {}},
 	}
-	if membershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if teamDriftMembershipViewConflictsWithManualState(linearMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("a manual membership to the SAME team is a confirmation, not a conflict")
 	}
 }
@@ -28,7 +28,7 @@ func TestMembershipConflictsWithManualStateRejectsDifferentTeamManualPin(t *test
 	manualTeamsByMember := map[string]map[string]struct{}{
 		"linear:alice@example.com": {"ENG": {}},
 	}
-	if !membershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if !teamDriftMembershipViewConflictsWithManualState(linearMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("want conflict: member has an active manual pin to a DIFFERENT team than this native row")
 	}
 }
@@ -46,7 +46,7 @@ func TestMembershipConflictsWithManualStateRejectsWhenAnotherManualTeamExists(t 
 	manualTeamsByMember := map[string]map[string]struct{}{
 		"linear:alice@example.com": {"ENG": {}, "OPS": {}},
 	}
-	if !membershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if !teamDriftMembershipViewConflictsWithManualState(linearMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("want conflict: the member also has an active manual membership to a DIFFERENT team")
 	}
 }
@@ -60,7 +60,7 @@ func TestMembershipConflictsWithManualStateAllowsMemberWithNoManualMembership(t 
 	manualTeamsByMember := map[string]map[string]struct{}{
 		"linear:alice@example.com": {"ENG": {}},
 	}
-	if membershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if teamDriftMembershipViewConflictsWithManualState(linearMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("a member with no manual membership at all must not be flagged")
 	}
 }
@@ -81,7 +81,7 @@ func TestMembershipConflictsWithManualStateConfirmsSameTeamFallback(t *testing.T
 	fallbackTeamsByIdentity := map[string]map[string]struct{}{
 		"alice@example.com": {"ENG": {}},
 	}
-	if membershipConflictsWithManualState(row, nil, fallbackTeamsByIdentity) {
+	if teamDriftMembershipViewConflictsWithManualState(linearMembershipRowToDriftView(row), nil, fallbackTeamsByIdentity) {
 		t.Fatal("a member-scoped fallback already pointing at the incoming team is a confirmation, not a conflict")
 	}
 }
@@ -97,7 +97,7 @@ func TestMembershipConflictsWithManualStateRejectsDifferentTeamFallback(t *testi
 	fallbackTeamsByIdentity := map[string]map[string]struct{}{
 		"alice@example.com": {"OPS": {}},
 	}
-	if !membershipConflictsWithManualState(row, nil, fallbackTeamsByIdentity) {
+	if !teamDriftMembershipViewConflictsWithManualState(linearMembershipRowToDriftView(row), nil, fallbackTeamsByIdentity) {
 		t.Fatal("want conflict: the fallback points at a DIFFERENT team than this native row")
 	}
 }
@@ -115,7 +115,7 @@ func TestMembershipConflictsWithManualStateMatchesViaIdentityFacets(t *testing.T
 	fallbackTeamsByIdentity := map[string]map[string]struct{}{
 		"bob@example.com": {"OPS": {}},
 	}
-	if !membershipConflictsWithManualState(row, nil, fallbackTeamsByIdentity) {
+	if !teamDriftMembershipViewConflictsWithManualState(linearMembershipRowToDriftView(row), nil, fallbackTeamsByIdentity) {
 		t.Fatal("want conflict via an identity_facets match")
 	}
 }
@@ -135,7 +135,7 @@ func TestMembershipConflictsWithManualStateAllowsCleanRow(t *testing.T) {
 	fallbackTeamsByIdentity := map[string]map[string]struct{}{
 		"someone-else@example.com": {"OPS": {}},
 	}
-	if membershipConflictsWithManualState(row, manualTeamsByMember, fallbackTeamsByIdentity) {
+	if teamDriftMembershipViewConflictsWithManualState(linearMembershipRowToDriftView(row), manualTeamsByMember, fallbackTeamsByIdentity) {
 		t.Fatal("a clean row with no matching manual conflict or fallback must not be skipped")
 	}
 }
@@ -160,7 +160,7 @@ func TestApplyTeamMembershipConflictGuardCountsAndFiltersSkippedRows(t *testing.
 	kept := make([]linearReferenceMembershipRow, 0, len(rows))
 	skipped := 0
 	for _, row := range rows {
-		if membershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+		if teamDriftMembershipViewConflictsWithManualState(linearMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 			skipped++
 			continue
 		}

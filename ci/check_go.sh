@@ -70,6 +70,34 @@ shardplan_bin() {
   printf '%s\n' "${SHARDPLAN_BIN}"
 }
 
+# venueplan_bin prints the path of internal/cigates/venueplan/cmd/venueplan (the venue-oracle skip judge: skips,
+# known-summary) built from this tree, building it once per module path, go.sum, source and Go version, as shardplan_bin
+# builds its program; a key or build failure dies (no other judge runs).
+# The program imports the standard library and internal/cigates/venueplan only (TestImportsOnlyTheStandardLibrary). A
+# scratch tree without the source builds it from VENUE_PLAN_MODULE.
+VENUEPLAN_BIN=""
+venueplan_bin() {
+  local source="internal/cigates/venueplan/cmd/venueplan" mod key target tmp built
+  if [ -z "${VENUEPLAN_BIN:-}" ]; then
+    mod="${VENUE_PLAN_MODULE:-${ROOT}}"
+    [ -f "${mod}/${source}/main.go" ] || die "${source}/main.go is missing"
+    key="$(cd "${mod}" && { printf '%s\n' "${mod}"; sha256sum go.sum internal/cigates/venueplan/*.go "${source}"/*.go; "${GO_ENV_OFF[@]}" GOWORK=off go env GOVERSION; } | sha256sum | cut -c1-16)" \
+      || die "could not key the venueplan build"
+    target="${TMPDIR:-/tmp}/dev-health-venueplan-${key}"
+    if [ ! -x "${target}" ]; then
+      # The name is fixed here: inside the ( ) below BASHPID is the subshell's pid, not this one.
+      tmp="${target}.${BASHPID}"
+      built="$(date +%s)"
+      (cd "${mod}" && "${GO_ENV_OFF[@]}" GOWORK=off go build -mod=readonly -trimpath -o "${tmp}" "./${source}") \
+        || die "go build of ${source} failed"
+      printf 'venueplan build: %ss\n' "$(($(date +%s) - built))" >&2
+      mv -f "${tmp}" "${target}"
+    fi
+    VENUEPLAN_BIN="${target}"
+  fi
+  printf '%s\n' "${VENUEPLAN_BIN}"
+}
+
 # CHAOS-11794: the job deadline. A go test -timeout that is only a constant can sit past the end of the job: a call that starts
 # late in a 25 min job with a 22 min -timeout is cancelled by the job cap before its own timeout prints the goroutines. Every
 # integration go test call takes `job_go_test_timeout N` instead: min(N min, CHECK_GO_JOB_CAP_MIN - elapsed - 3 min) in seconds,
@@ -2595,7 +2623,7 @@ check_ci_leg_warm_all() {
 # ran while the real one silently didn't" -- the only honest response is to
 # refuse rather than trust an ambiguous signal.
 #
-# Status is read from `go test -json` (via jq), not a text-line grep: a
+# Status is read from `go test -json` (venue_oracle_skips: venueplan), not a text-line grep: a
 # grep anchored on `--- SKIP: <name>` cannot see a skip inside a SUBTEST
 # (`<name>/Sub`, no top-level line at all) and can be fooled by ordinary
 # captured output that happens to look like a status line. The JSON event
@@ -2779,63 +2807,17 @@ venue_oracle_changed_selects() {
 # "KNOWN-DIVERGENCE CHAOS-<n>", carries python=<answer> and go=<answer> (both planes ran), and the ledger
 # (internal/testsupport/venueoracle/testdata/known_divergences.tsv: ticket, test, row, reason) holds that ticket, test and row.
 # CI does not ask the tracker. Every other skip is an ERROR. It prints one "KNOWN <ticket>" line per passing skip and
-# returns 1 when any skip is refused.
+# returns 1 when any skip is refused. The judge is `venueplan skips` (internal/cigates/venueplan).
 venue_oracle_skips() {
-  local json_log="$1" ledger="$2" name skip_test ticket py go top row skips refused=0
+  local json_log="$1" ledger="$2"
   shift 2
-  for name in "$@"; do
-    # Each line is read on its own (fromjson?): a line go test wrote that is not an event never hides a skip event.
-    skips="$(jq -Rrs --arg name "${name}" '
-      [ split("\n")[] | fromjson? | objects ] as $all
-      | [ $all[] | select((.Test // "") == $name or ((.Test // "") | startswith($name + "/"))) ] as $events
-      | [ $events[] | select(.Action == "skip") | .Test ] | unique[] as $test
-      | ([ $events[] | select(.Action == "output" and .Test == $test) | .Output
-           | select(test("^ +[^ ]+\\.go:[0-9]+: KNOWN-DIVERGENCE ")) ] | first // "") as $line
-      | [ $test,
-          (($line | capture("^ +[^ ]+\\.go:[0-9]+: KNOWN-DIVERGENCE (?<t>CHAOS-[0-9]+)\\b") | .t) // ""),
-          (($line | capture(" python=(?<v>[^ :\n]+)") | .v) // ""),
-          (($line | capture(" go=(?<v>[^ :\n]+)") | .v) // "") ]
-      | @tsv' "${json_log}")" || { printf 'ERROR: venue oracle %s: cannot read the skips of %s\n' "${name}" "${json_log}" >&2; refused=1; continue; }
-    while IFS=$'\t' read -r skip_test ticket py go; do
-      [ -n "${skip_test}" ] || continue
-      if [ -z "${ticket}" ]; then
-        printf 'ERROR: venue oracle %s reported SKIP without a KNOWN-DIVERGENCE CHAOS-<n> message -- a discovered venue oracle test must never skip under this verb; no real comparison ran\n' "${skip_test}" >&2
-        refused=1
-        continue
-      fi
-      if [ -z "${py}" ] || [ -z "${go}" ]; then
-        printf 'ERROR: venue oracle %s reported a KNOWN-DIVERGENCE %s skip without python=<answer> go=<answer>: no proof that both planes ran\n' "${skip_test}" "${ticket}" >&2
-        refused=1
-        continue
-      fi
-      if [ ! -r "${ledger}" ]; then
-        printf 'ERROR: venue oracle %s reported a KNOWN-DIVERGENCE %s skip, but the ledger %s is missing or unreadable\n' "${skip_test}" "${ticket}" "${ledger}" >&2
-        refused=1
-        continue
-      fi
-      top="${skip_test%%/*}"
-      row=""
-      [ "${top}" = "${skip_test}" ] || row="${skip_test#*/}"
-      if ! awk -F'\t' -v t="${ticket}" -v n="${top}" -v r="${row}" \
-          'substr($0, 1, 1) != "#" && $1 == t && $2 == n && $3 == r && r != "" {found = 1} END {exit found ? 0 : 1}' "${ledger}"; then
-        printf 'ERROR: venue oracle %s reported a KNOWN-DIVERGENCE %s skip that the ledger %s does not hold (ticket, test, row)\n' "${skip_test}" "${ticket}" "${ledger}" >&2
-        refused=1
-        continue
-      fi
-      printf 'KNOWN %s %s python=%s go=%s\n' "${ticket}" "${skip_test}" "${py}" "${go}"
-    done <<< "${skips}"
-  done
-  return "${refused}"
+  "$(venueplan_bin)" skips --json "${json_log}" --ledger "${ledger}" "$@"
 }
 
 # venue_oracle_known_summary reads venue_oracle_skips "KNOWN" lines on stdin and prints the one loud line of a run:
-# how many known-divergence skips passed and under which tickets.
+# how many known-divergence skips passed and under which tickets (`venueplan known-summary`).
 venue_oracle_known_summary() {
-  local lines count tickets
-  lines="$(awk '$1 == "KNOWN"')"
-  count="$(printf '%s\n' "${lines}" | awk '$1 == "KNOWN" {n++} END {print n + 0}')"
-  tickets="$(printf '%s\n' "${lines}" | awk '$1 == "KNOWN" {print $2}' | sort -u | paste -sd' ' -)"
-  printf 'KNOWN-DIVERGENCE skips: %d (tickets %s)\n' "${count}" "${tickets:-none}"
+  "$(venueplan_bin)" known-summary
 }
 
 # venue_oracle_closure_derive DIR: write the dependency closure of every venue test binary into DIR, one <package>.txt
@@ -2923,7 +2905,7 @@ check_venue_oracles() {
     return 0
   fi
   command -v jq >/dev/null 2>&1 \
-    || die "venue-oracles requires jq to read go test -json status events (a text-line grep cannot see a subtest skip or tell captured output from a real status line)"
+    || die "venue-oracles requires jq to print the output events of the go test -json log (the receipt of each package)"
 
   # The registry is what runs (CHAOS-6584): validate it against discovery and
   # against every Test*VenueOracle* by name FIRST, so a venue test nothing
@@ -3023,6 +3005,8 @@ check_venue_oracles() {
   local rel pattern pkg_proof_dir json_log stderr_log go_test_status proof failed=0 tmo known
   local known_ledger="${ROOT}/internal/testsupport/venueoracle/testdata/known_divergences.tsv"
   local -a compared=() go_only=() known_lines=()
+  # Built here, so a failed build stops the verb instead of reading as a refused skip in the subshells below.
+  venueplan_bin >/dev/null
   for index in "${!vo_dirs[@]}"; do
     rel="./${vo_dirs[${index}]#"${ROOT}"/}"
     pattern="^(${vo_names[${index}]})\$"
@@ -5513,6 +5497,7 @@ case "${1:-all}" in
   venue-oracle-skips)
     [ "$#" -ge 4 ] || die "venue-oracle-skips accepts JSON_LOG LEDGER NAME..."
     shift
+    venueplan_bin >/dev/null
     skips_rc=0
     skips_out="$(venue_oracle_skips "$@")" || skips_rc=$?
     [ -z "${skips_out}" ] || printf '%s\n' "${skips_out}"

@@ -96,7 +96,9 @@ func skipsCases() []skipsCase {
 	ledgerGone := func(test, ticket string) string {
 		return "ERROR: venue oracle " + test + " reported a KNOWN-DIVERGENCE " + ticket + " skip, but the ledger LEDGER is missing or unreadable\n"
 	}
-	unread := func(name string) string { return "ERROR: venue oracle " + name + ": cannot read the skips of LOG\n" }
+	unread := func(name string) string {
+		return "ERROR: venue oracle " + name + ": cannot read the skips of LOG\n"
+	}
 	return []skipsCase{
 		{name: "no skip", log: logOf(testLines("TestVenueX/row_a", "pass", "--- PASS\n"), testLines("TestVenueX", "pass")),
 			want: result{"", "", 0}, summary: noneKnown},
@@ -256,8 +258,18 @@ func goRun(stdin string, args ...string) result {
 	return result{out.String(), errb.String(), rc}
 }
 
-// shellFunctions writes a bash script of the named functions of ci/check_go.sh, under its set -euo pipefail, that runs
-// its arguments as a command.
+// cellVerbEnv set to 1 makes this test binary the venueplan program, the venueplan_bin of the cut shell functions.
+const cellVerbEnv = "VENUEPLAN_CELL_VERB"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(cellVerbEnv) == "1" {
+		os.Exit(venueplan.Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+// shellFunctions writes a bash script, under the set -euo pipefail of ci/check_go.sh, of its venueplan_bin with
+// VENUEPLAN_BIN set to this test binary and of the named functions, that runs its arguments as a command.
 func shellFunctions(t *testing.T, names ...string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "ci", "check_go.sh"))
@@ -266,27 +278,35 @@ func shellFunctions(t *testing.T, names ...string) string {
 	}
 	src := string(raw)
 	script := "set -euo pipefail\n"
+	starts := []string{"VENUEPLAN_BIN=\"\"\nvenueplan_bin() {\n"}
 	for _, name := range names {
-		start := strings.Index(src, "\n"+name+"() {\n")
-		if start < 0 {
-			t.Fatalf("ci/check_go.sh has no function %s", name)
+		starts = append(starts, name+"() {\n")
+	}
+	for _, start := range starts {
+		i := strings.Index(src, "\n"+start)
+		if i < 0 {
+			t.Fatalf("ci/check_go.sh has no %q", start)
 		}
-		end := strings.Index(src[start:], "\n}\n")
+		end := strings.Index(src[i:], "\n}\n")
 		if end < 0 {
-			t.Fatalf("ci/check_go.sh: the function %s has no end", name)
+			t.Fatalf("ci/check_go.sh: %q has no end", start)
 		}
-		script += src[start+1 : start+end+3]
+		script += src[i+1 : i+end+3]
 	}
 	path := filepath.Join(t.TempDir(), "functions.sh")
-	writeFile(t, path, script+"\"$@\"\n")
+	writeFile(t, path, script+"VENUEPLAN_BIN=\"${CELL_VENUEPLAN}\"\n\"$@\"\n")
 	return path
 }
 
-// shellRun runs the script with bash; its stderr is returned without jq's own error lines, which the Go judge does not
-// print.
+// shellRun runs the script with bash, this test binary as its venueplan program.
 func shellRun(t *testing.T, script, stdin string, args ...string) result {
 	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("bash", append([]string{script}, args...)...)
+	cmd.Env = append(os.Environ(), cellVerbEnv+"=1", "CELL_VENUEPLAN="+self)
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -298,26 +318,14 @@ func shellRun(t *testing.T, script, stdin string, args ...string) result {
 		}
 		rc = exit.ExitCode()
 	}
-	var kept []string
-	for _, l := range strings.SplitAfter(errb.String(), "\n") {
-		if !strings.HasPrefix(l, "jq: ") {
-			kept = append(kept, l)
-		}
-	}
-	return result{out.String(), strings.Join(kept, ""), rc}
+	return result{out.String(), errb.String(), rc}
 }
 
 // The written rows of skipsCases and summaryCases are what the Go judge and venue_oracle_skips and
-// venue_oracle_known_summary of ci/check_go.sh (run here with bash and jq) print: stdout, stderr (less jq's own error
-// lines) and exit code.
+// venue_oracle_known_summary of ci/check_go.sh (cut from it and run with bash, on venueplan_bin) print: stdout, stderr
+// and exit code.
 func TestSkipsMatchTheShellFunctions(t *testing.T) {
 	t.Parallel()
-	if _, err := exec.LookPath("jq"); err != nil {
-		if os.Getenv("GITHUB_ACTIONS") == "true" {
-			t.Fatalf("jq is not on PATH (%v): CI runs this cell, it never skips it", err)
-		}
-		t.Skip("jq is not on PATH: this cell runs venue_oracle_skips of ci/check_go.sh, which needs jq")
-	}
 	script := shellFunctions(t, "venue_oracle_skips", "venue_oracle_known_summary")
 	passed, refused, unread := 0, 0, 0
 	for _, c := range skipsCases() {

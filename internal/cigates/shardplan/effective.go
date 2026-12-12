@@ -138,8 +138,9 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 
 // pickShares reads the v2 shares and their validation rows and sets the source of each test split package in sources: the
 // shares plan a package only when its validation row has a streak of ValidationMinStreak and an age of ValidationMaxAge
-// at most, its unrounded share values (shareValue) sum to SharesSumLow .. SharesSumHigh of its package weight (the artifact row, else the
-// committed row), and every committed split row of SharesCoverSeconds or more names a test that has a share. The first
+// at most, its unrounded share values (shareValue) sum to SharesSumLow .. SharesSumHigh of its package weight (the artifact
+// row, else the committed row; both ends included, compared in hundredths as the sum is), and every committed split row of
+// SharesCoverSeconds or more names a test that has a share. The first
 // check that fails is the reason. Every v2 table that is present is read first: a row that does not read is an error
 // (exit 2), also when the other table is missing; then a table that is missing or has no row (WeightsMerge always writes
 // its header) makes every package no-v2. It returns the share rows and the packages they plan.
@@ -200,7 +201,7 @@ func (c EffectiveConfig) pickShares(pkgRows map[string]weightsRow, sources map[s
 		if r, ok := pkgRows[key]; ok {
 			pw = float64(weightOf(r.values, false))
 		}
-		if s := round2(sum[key]); pw <= 0 || s < SharesSumLow*pw || s > SharesSumHigh*pw {
+		if s := round2(sum[key]); pw <= 0 || s < round2(SharesSumLow*pw) || s > round2(SharesSumHigh*pw) {
 			sources[key] = "committed\tform shares " + strconv.FormatFloat(s, 'f', -1, 64) + " package " + NumString(pw)
 			continue
 		}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -793,7 +794,8 @@ func TestOtherShardsStillRunWithoutSetsid(t *testing.T) {
 
 const jobDeadlineT0 = 1700000000
 
-// jobBudgetSnippet returns job_budget_init and job_go_test_timeout from ci/check_go.sh.
+// jobBudgetSnippet returns shardplan_bin and job_budget_init .. job_go_test_timeout from ci/check_go.sh, with SHARDPLAN_BIN set to
+// the program built once for the cells.
 func jobBudgetSnippet(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile(scriptPath(t, "ci/check_go.sh"))
@@ -801,12 +803,81 @@ func jobBudgetSnippet(t *testing.T) string {
 		t.Fatal(err)
 	}
 	s := string(raw)
-	start := strings.Index(s, "job_budget_init() {")
+	start := strings.Index(s, "SHARDPLAN_BIN=\"\"\nshardplan_bin() {")
 	fn := strings.Index(s, "job_go_test_timeout() {")
 	if start < 0 || fn < start {
-		t.Fatal("job_budget_init / job_go_test_timeout not found in ci/check_go.sh")
+		t.Fatal("shardplan_bin / job_go_test_timeout not found in ci/check_go.sh")
 	}
-	return s[start : fn+strings.Index(s[fn:], "\n}\n")+3]
+	return s[start:fn+strings.Index(s[fn:], "\n}\n")+3] + "SHARDPLAN_BIN=" + strconv.Quote(cellShardplan(t)) + "\n"
+}
+
+var (
+	cellShardplanOnce sync.Once
+	cellShardplanPath string
+	cellShardplanErr  string
+)
+
+// cellShardplan is the shardplan program built by shardplan_bin of ci/check_go.sh (under the default TMPDIR, where
+// check_go.sh runs of the cells find it again), once per test binary.
+func cellShardplan(t *testing.T) string {
+	t.Helper()
+	script := scriptPath(t, "ci/check_go.sh")
+	cellShardplanOnce.Do(func() {
+		raw, err := os.ReadFile(script)
+		if err != nil {
+			cellShardplanErr = err.Error()
+			return
+		}
+		s := string(raw)
+		start := strings.Index(s, "GO_TOOLCHAIN=")
+		fn := strings.Index(s, "shardplan_bin() {")
+		if start < 0 || fn < start {
+			cellShardplanErr = "GO_TOOLCHAIN / shardplan_bin not found in ci/check_go.sh"
+			return
+		}
+		body := "set -euo pipefail\nROOT=" + strconv.Quote(filepath.Dir(filepath.Dir(script))) + "\n" +
+			s[start:fn+strings.Index(s[fn:], "\n}\n")+3] + "shardplan_bin\n"
+		out, err := exec.Command("bash", "-c", body).Output()
+		if err != nil {
+			cellShardplanErr = "build shardplan: " + err.Error()
+			if ee, ok := err.(*exec.ExitError); ok {
+				cellShardplanErr += "\n" + string(ee.Stderr)
+			}
+			return
+		}
+		cellShardplanPath = strings.TrimSpace(string(out))
+	})
+	if cellShardplanErr != "" {
+		t.Fatal(cellShardplanErr)
+	}
+	return cellShardplanPath
+}
+
+// runJobTimeoutScript runs `bash ci/check_go.sh job-timeout <minutes>` with only the env given (and PATH, HOME, TMPDIR). The
+// "shardplan build: <n>s" line of a build is dropped from stderr.
+func runJobTimeoutScript(t *testing.T, env []string, minutes string) (code int, stdout, stderr string) {
+	t.Helper()
+	script := scriptPath(t, "ci/check_go.sh")
+	cellShardplan(t)
+	cmd := exec.Command("bash", script, "job-timeout", minutes)
+	cmd.Dir = filepath.Dir(filepath.Dir(script))
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.TempDir()}, env...)
+	var so, se strings.Builder
+	cmd.Stdout, cmd.Stderr = &so, &se
+	if err := cmd.Run(); err != nil {
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatal(err)
+		}
+		code = ee.ExitCode()
+	}
+	var kept []string
+	for _, line := range strings.SplitAfter(se.String(), "\n") {
+		if !strings.HasPrefix(line, "shardplan build: ") {
+			kept = append(kept, line)
+		}
+	}
+	return code, strings.TrimSpace(so.String()), strings.Join(kept, "")
 }
 
 func runJobFn(t *testing.T, env []string, body string) (code int, stdout, stderr string) {
@@ -846,7 +917,7 @@ func TestJobGoTestTimeoutCells(t *testing.T) {
 		{"the fake clock is ignored in CI", []string{"GITHUB_ACTIONS=true", "CHECK_GO_JOB_CAP_MIN=25", "CHECK_GO_JOB_START=" + strconv.FormatInt(time.Now().Unix(), 10), "CHECK_GO_NOW_EPOCH=" + strconv.FormatInt(time.Now().Unix()+9999, 10)}, "1", 0, "60s", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			code, out, errText := runJobFn(t, c.env, "job_go_test_timeout "+c.arg)
+			code, out, errText := runJobTimeoutScript(t, c.env, c.arg)
 			if code != c.wantCode || out != c.wantOut || !strings.Contains(errText, c.wantErr) {
 				t.Fatalf("rc %d (want %d) stdout %q (want %q) stderr %q (want it to contain %q)", code, c.wantCode, out, c.wantOut, errText, c.wantErr)
 			}

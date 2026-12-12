@@ -77,8 +77,7 @@ case "$*" in
 esac
 exit 0
 `
-	goShim := `#!/bin/sh
-case "$*" in
+	goShim := "#!/bin/sh\n" + realGoPassThrough(t) + `case "$*" in
   *" certs -out "*)
     for arg in "$@"; do last="$arg"; done
     mkdir -p "$last" && : > "$last/ca.pem" && : > "$last/server.pem" && : > "$last/server.key" ;;

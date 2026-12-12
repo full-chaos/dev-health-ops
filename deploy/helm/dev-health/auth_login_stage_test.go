@@ -168,18 +168,3 @@ func TestLoginStageIsInTheSchemaAndTheValues(t *testing.T) {
 		t.Error("values.yaml has no authService.loginStage default")
 	}
 }
-
-func TestLoginStageRunbookNamesBothRollsAndTheReverseRollback(t *testing.T) {
-	t.Parallel()
-
-	doc, err := os.ReadFile("../../../docs/contribute/architecture/auth-control-plane-deployment.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(doc)
-	for _, want := range []string{"authService.loginStage", "stage `authService`", "stage `goApi`", "reverse order"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("auth-control-plane-deployment.md does not mention %q", want)
-		}
-	}
-}

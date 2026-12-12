@@ -164,14 +164,33 @@ func TestEveryPRAndCommitSourcedWriterIsCovered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := map[string]astcensus.Row{}
-	for key, row := range coveredWriters {
-		rows[key] = row
-	}
-	for key, row := range notWriters {
-		rows[key] = row
+	rows, err := mergeWriterRows(coveredWriters, notWriters)
+	if err != nil {
+		t.Fatal(err)
 	}
 	astcensus.Check(t, root, writerRule, rows)
+}
+
+func mergeWriterRows(covered, not map[string]astcensus.Row) (map[string]astcensus.Row, error) {
+	rows := map[string]astcensus.Row{}
+	for key, row := range covered {
+		rows[key] = row
+	}
+	for key, row := range not {
+		rows[key] = row
+	}
+	return rows, nil
+}
+
+func TestWriterRowListsRefuseAKeyOnBothLists(t *testing.T) {
+	row := astcensus.Row{Count: 1, Why: "planted"}
+	if _, err := mergeWriterRows(map[string]astcensus.Row{"planted.go F|k": row}, map[string]astcensus.Row{"planted.go F|k": row}); err == nil || !strings.Contains(err.Error(), "planted.go F|k") {
+		t.Fatalf("error %v, want one naming the key on both lists", err)
+	}
+	rows, err := mergeWriterRows(map[string]astcensus.Row{"a.go F|k": row}, map[string]astcensus.Row{"b.go F|k": row})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("disjoint lists: %d rows, error %v, want 2 rows and no error", len(rows), err)
+	}
 }
 
 func TestWriterCensusNamesAPlantedSourceType(t *testing.T) {

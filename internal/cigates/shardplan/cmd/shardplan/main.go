@@ -300,8 +300,9 @@ var weightsSets = []struct {
 	tables []string
 }{{"v1", shardplan.WeightsTables}, {"v2", shardplan.SharesTables}}
 
-// runWeightsEffective (CHAOS-15209) reads the v1/ tables of -artifact and the committed tables and writes the effective
-// tables the planner reads (WeightsEffective) into -out. An artifact that does not read exits 2 and writes nothing.
+// runWeightsEffective (CHAOS-15209) reads the v1/ tables of -artifact (and with -shares 1 its v2/ shares and validation) and
+// the committed tables and writes the effective tables the planner reads (WeightsEffective) into -out. An artifact that
+// does not read exits 2 and writes nothing.
 func runWeightsEffective(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
 	var c shardplan.EffectiveConfig
 	artifact := fs.String("artifact", "", "the shard-weights artifact directory (v1/ inside)")
@@ -311,6 +312,7 @@ func runWeightsEffective(fs *flag.FlagSet, args []string, stdout, stderr io.Writ
 	splits := fs.String("splits", "", "the test split table (ci/go_test_splits.tsv)")
 	rsplits := fs.String("rsplits", "", "the race split table (ci/go_race_splits.tsv)")
 	out := fs.String("out", "", "the directory the effective tables are written to")
+	shares := fs.String("shares", "0", "1 takes the v2 shares of a validated split package for its test split rows")
 	if !parse(fs, args, stderr) {
 		return 2
 	}
@@ -318,10 +320,25 @@ func runWeightsEffective(fs *flag.FlagSet, args []string, stdout, stderr io.Writ
 		fmt.Fprintln(stderr, "shardplan weights-effective: -artifact and -out are required")
 		return 2
 	}
+	switch *shares {
+	case "0", "1":
+	default:
+		fmt.Fprintf(stderr, "shardplan weights-effective: -shares must be 0 or 1, got %q\n", *shares)
+		return 2
+	}
+	c.Shares = *shares == "1"
 	c.Artifact = map[string]string{}
 	for _, name := range []string{shardplan.TestPackagesTable, shardplan.TestTestsTable, shardplan.RaceTestsTable} {
 		if b, err := os.ReadFile(filepath.Join(*artifact, "v1", name)); err == nil {
 			c.Artifact[name] = string(b)
+		}
+	}
+	if c.Shares {
+		c.V2 = map[string]string{}
+		for _, name := range []string{shardplan.TestSharesTable, shardplan.TestValidationTable} {
+			if b, err := os.ReadFile(filepath.Join(*artifact, "v2", name)); err == nil {
+				c.V2[name] = string(b)
+			}
 		}
 	}
 	c.TestWeights = readTable(*testWeights)

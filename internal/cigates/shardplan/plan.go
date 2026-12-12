@@ -54,6 +54,8 @@ type Config struct {
 	Apart    Table
 	Tapart   Table
 	LaxTests Table
+	// Walls prints the modelled wall of every shard instead of the shard's packages (chain=1 only).
+	Walls bool
 }
 
 const planPrefix = "go_race_shard.awk: "
@@ -94,6 +96,7 @@ type planner struct {
 	psum        map[string][]float64
 	mtot        map[string]float64
 	items       []item
+	asg         []int
 	out         strings.Builder
 	errs        strings.Builder
 }
@@ -210,6 +213,9 @@ func Plan(c Config, input string) Result {
 			return refusal(planPrefix, err)
 		}
 		return Result{Stdout: p.out.String()}
+	}
+	if c.Walls && !p.chain {
+		return refusal(planPrefix, errors.New("walls mode needs chain 1: it models the test legs only"))
 	}
 	if err := p.readPlacementTables(); err != nil {
 		return refusal(planPrefix, err)
@@ -641,6 +647,10 @@ func (p *planner) place() {
 	rserial := truth(c.Rserial)
 	if p.chain {
 		p.placeChain(order, keep, count, size, isShard, shardText)
+		if c.Walls {
+			p.writeWalls(count, size)
+			return
+		}
 	}
 	for ppass := 0; ppass <= 1 && !p.chain; ppass++ {
 		for _, k := range order {
@@ -816,6 +826,30 @@ func (p *planner) placeChain(order []int, keep []bool, count, size int, isShard 
 		if isShard(asg[k]) {
 			keep[k] = true
 		}
+	}
+	p.asg = asg
+}
+
+// writeWalls prints "shard<TAB>seconds" for every shard of the chain placement: the modelled wall wall2 / 2 of the items
+// placeChain assigned to it (CHAOS-15209 S3c).
+func (p *planner) writeWalls(count, size int) {
+	cl := make([]float64, size)
+	rl := make([]float64, size)
+	sl := make([]float64, size)
+	for k, it := range p.items {
+		s := p.asg[k]
+		switch {
+		case it.serial:
+			sl[s] += it.weight
+		case it.nparts > 1:
+			cl[s] += it.weight
+		default:
+			rl[s] += it.weight
+		}
+	}
+	for s := 1; s <= count; s++ {
+		w := wall2(cl[s], rl[s], sl[s], 0) / 2
+		p.out.WriteString(itoa(s) + "\t" + strconv.FormatFloat(w, 'f', -1, 64) + "\n")
 	}
 }
 

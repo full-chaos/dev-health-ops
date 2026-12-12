@@ -17,6 +17,7 @@ func runTestPlan(fs *flag.FlagSet, args []string, stdin io.Reader, stdout, stder
 	fs.StringVar(&c.Serial, "serial", "", "the import path of the package that runs alone, after the rest")
 	fs.StringVar(&c.Defw, "defw", "", "the weight of a root-module package with no row (TEST_DEFW; default 1)")
 	filtered := fs.String("filtered", "0", "1 when the go-quality selection filtered the package lists (QUALITY_FILTER_ACTIVE)")
+	walls := fs.String("walls", "0", "1 prints the modelled wall seconds of every leg instead of the shard's packages")
 	tables := map[string]*string{}
 	for _, name := range []string{"weights", "pin", "splits", "tests", "tapart"} {
 		tables[name] = fs.String(name, "", "the file of the awk variable "+name)
@@ -31,6 +32,13 @@ func runTestPlan(fs *flag.FlagSet, args []string, stdin io.Reader, stdout, stder
 		return 2
 	}
 	c.Filtered = *filtered == "1"
+	switch *walls {
+	case "0", "1":
+	default:
+		fmt.Fprintf(stderr, "shardplan test-plan: -walls must be 0 or 1, got %q\n", *walls)
+		return 2
+	}
+	c.Walls = *walls == "1"
 	c.Weights = readTable(*tables["weights"])
 	c.Pin = readTable(*tables["pin"])
 	c.Splits = readTable(*tables["splits"])

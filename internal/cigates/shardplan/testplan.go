@@ -2,6 +2,7 @@ package shardplan
 
 import (
 	"errors"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ type TestPlanConfig struct {
 	Serial   string
 	Defw     string
 	Filtered bool
+	Walls    bool
 }
 
 // ModuleFrame starts the packages of one module in the input of TestPlan: "#module<TAB>dir<TAB>module path". An import
@@ -85,6 +87,8 @@ func tabFields(line string, n int) []string {
 // its import paths after the go-quality filter), one "module<TAB>package<TAB>key" line per package of the shard, or
 // "module<TAB>package<TAB>key<TAB>part<TAB>parts" for a part of a split package, from Plan with chain 1 and default weight 1.
 // A plan that fails names its module; a shard that selects no package fails unless the selection filtered the lists.
+// CHAOS-15209 S3c: with c.Walls it prints "leg<TAB>seconds" for every leg instead: the modelled walls of the modules'
+// plans summed per leg (check_test_shard runs the modules one after another), rounded up.
 func TestPlan(c TestPlanConfig, in string) Result {
 	mods, err := testModules(in)
 	if err != nil {
@@ -92,10 +96,11 @@ func TestPlan(c TestPlanConfig, in string) Result {
 	}
 	var out, errs strings.Builder
 	selected := 0
+	var walls []float64
 	for _, m := range mods {
 		pc := Config{
 			Mod: m.modpath, Shard: c.Shard, Count: c.Count, Weights: c.Weights, Pin: c.Pin, Splits: c.Splits, Tests: c.Tests,
-			Serial: strings.TrimPrefix(c.Serial, m.modpath+"/"), Chain: "1", Defw: "1",
+			Serial: strings.TrimPrefix(c.Serial, m.modpath+"/"), Chain: "1", Defw: "1", Walls: c.Walls,
 		}
 		if m.dir == "." {
 			pc.Tapart = c.Tapart
@@ -109,6 +114,19 @@ func TestPlan(c TestPlanConfig, in string) Result {
 			errs.WriteString("ERROR: test shard " + c.Shard + "/" + c.Count + ": the package list or its split (shardplan plan) failed in " + m.dir + "\n")
 			return Result{Stdout: out.String(), Stderr: errs.String(), Code: 2}
 		}
+		if c.Walls {
+			for _, line := range shellLines(r.Stdout) {
+				f := tabFields(line, 2)
+				leg, secs := int(Num(f[0])), Num(f[1])
+				for len(walls) < leg {
+					walls = append(walls, 0)
+				}
+				if leg > 0 {
+					walls[leg-1] += secs
+				}
+			}
+			continue
+		}
 		for _, line := range shellLines(r.Stdout) {
 			f := tabFields(line, 3)
 			if f[0] == "" {
@@ -121,6 +139,13 @@ func TestPlan(c TestPlanConfig, in string) Result {
 			out.WriteString(row + "\n")
 			selected++
 		}
+	}
+	if c.Walls {
+		for i, w := range walls {
+			leg := i + 1
+			out.WriteString(itoa(leg) + "\t" + NumString(math.Ceil(w)) + "\n")
+		}
+		return Result{Stdout: out.String(), Stderr: errs.String()}
 	}
 	if selected == 0 && !c.Filtered {
 		errs.WriteString("ERROR: test shard " + c.Shard + "/" + c.Count + " selected zero packages -- the matrix is wider than the package list, so this leg would read green while running nothing\n")

@@ -13,10 +13,23 @@ const (
 	EffectiveRaceSplitWeights  = "race-split-weights.tsv"
 	EffectiveTestArtifactTests = "test-artifact-tests.tsv"
 	EffectiveRaceArtifactTests = "race-artifact-tests.tsv"
+	// EffectiveSplitSource names, per test split package, where its split rows came from and why (CHAOS-15209 S3c).
+	EffectiveSplitSource = "split-source.tsv"
+)
+
+// The checks a split package's v2 shares pass, beside its validation row, before they plan it (CHAOS-15209 S3c, -shares 1).
+const (
+	// SharesSumLow and SharesSumHigh bound the summed share weights of a package against its package weight: the medians
+	// of the rows do not add up to the median of the package exactly, and 25 % still catches a unit or form fault.
+	SharesSumLow  = 0.8
+	SharesSumHigh = 1.25
+	// SharesCoverSeconds is the committed split row a package's shares must also hold: the measured-row floor of the
+	// committed cold rows (CHAOS-13800).
+	SharesCoverSeconds = 10
 )
 
 // EffectiveTables is every file of WeightsEffective, in the order the verb writes them.
-var EffectiveTables = []string{EffectiveTestWeights, EffectiveTestSplitWeights, EffectiveRaceSplitWeights, EffectiveTestArtifactTests, EffectiveRaceArtifactTests}
+var EffectiveTables = []string{EffectiveTestWeights, EffectiveTestSplitWeights, EffectiveRaceSplitWeights, EffectiveTestArtifactTests, EffectiveRaceArtifactTests, EffectiveSplitSource}
 
 // EffectiveConfig holds the inputs of WeightsEffective (CHAOS-15209): the shard-weights artifact's tables by file name
 // (TestPackagesTable, TestTestsTable, RaceTestsTable), the three committed tables and the two split tables.
@@ -27,6 +40,9 @@ type EffectiveConfig struct {
 	RaceSplitWeights Table
 	Splits           Table
 	Rsplits          Table
+	// Shares reads the v2 shares (V2: TestSharesTable, TestValidationTable) for the test split rows (-shares 1).
+	Shares bool
+	V2     map[string]string
 }
 
 const effectivePrefix = "shardplan weights-effective: "
@@ -38,6 +54,10 @@ const effectivePrefix = "shardplan weights-effective: "
 // its effective split table is the committed table byte for byte and its artifact-origin table is empty. A table that is
 // required and missing, or present with a row that does not parse, is an error (exit 2) and nothing is written: the caller
 // falls back to the committed tables whole.
+//
+// CHAOS-15209 S3c: with c.Shares the test split rows come from the v2 shares (c.V2) instead, per test split package, and
+// only for a package whose shares pass pickShares; the v1 test-tests table is not read, so the raw v1 form and the share
+// form never mix. EffectiveSplitSource names the source of every test split package and why (without c.Shares: "off").
 func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 	type src struct {
 		name  string
@@ -47,6 +67,9 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 	parsed := map[string]map[string]weightsRow{}
 	for _, s := range []src{{TestPackagesTable, false, false}, {TestTestsTable, true, false}, {RaceTestsTable, true, true}} {
 		text := c.Artifact[s.name]
+		if s.tests && c.Shares && s.name == TestTestsTable {
+			continue
+		}
 		if text == "" && s.tests {
 			continue
 		}
@@ -80,19 +103,134 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 	out := map[string]string{}
 	out[EffectiveTestWeights] = overlay(c.TestWeights, 1, parsed[TestPackagesTable], false, nil)
 	var artTest, artRace strings.Builder
+	sources := map[string]string{}
+	for key := range splitKeys(c.Splits) {
+		sources[key] = "committed\toff"
+	}
+	testRows, testSplit := parsed[TestTestsTable], splitKeys(c.Splits)
+	if c.Shares {
+		var r Result
+		if testRows, testSplit, r = c.pickShares(parsed[TestPackagesTable], sources); r.Code != 0 {
+			return nil, r
+		}
+	}
 	out[EffectiveTestSplitWeights] = c.TestSplitWeights.Text
-	if _, ok := parsed[TestTestsTable]; ok {
-		out[EffectiveTestSplitWeights] = overlay(c.TestSplitWeights, 2, parsed[TestTestsTable], false, splitKeys(c.Splits))
+	overlayTests := testRows != nil
+	if c.Shares {
+		overlayTests = len(testSplit) > 0
+	}
+	if overlayTests {
+		out[EffectiveTestSplitWeights] = overlay(c.TestSplitWeights, 2, testRows, false, testSplit)
 	}
 	out[EffectiveRaceSplitWeights] = c.RaceSplitWeights.Text
 	if _, ok := parsed[RaceTestsTable]; ok {
 		out[EffectiveRaceSplitWeights] = overlay(c.RaceSplitWeights, 2, parsed[RaceTestsTable], true, splitKeys(c.Rsplits))
 	}
-	artifactOnly(&artTest, parsed[TestTestsTable], false, splitKeys(c.Splits), committedKeys(c.TestSplitWeights, 2))
+	artifactOnly(&artTest, testRows, false, testSplit, committedKeys(c.TestSplitWeights, 2))
 	artifactOnly(&artRace, parsed[RaceTestsTable], true, splitKeys(c.Rsplits), committedKeys(c.RaceSplitWeights, 2))
 	out[EffectiveTestArtifactTests] = artTest.String()
 	out[EffectiveRaceArtifactTests] = artRace.String()
+	out[EffectiveSplitSource] = writeSplitSource(sources)
 	return out, Result{}
+}
+
+// pickShares reads the v2 shares and their validation rows and sets the source of each test split package in sources: the
+// shares plan a package only when its validation row has a streak of ValidationMinStreak and an age of ValidationMaxAge
+// at most, its share weights sum to SharesSumLow .. SharesSumHigh of its package weight (the artifact row, else the
+// committed row), and every committed split row of SharesCoverSeconds or more names a test that has a share. The first
+// check that fails is the reason. Every v2 table that is present is read first: a row that does not read is an error
+// (exit 2), also when the other table is missing; then a table that is missing or has no row (WeightsMerge always writes
+// its header) makes every package no-v2. It returns the share rows and the packages they plan.
+func (c EffectiveConfig) pickShares(pkgRows map[string]weightsRow, sources map[string]string) (map[string]weightsRow, map[string]bool, Result) {
+	picked := map[string]bool{}
+	sharesText, checksText := c.V2[TestSharesTable], c.V2[TestValidationTable]
+	badWeight := 0
+	for _, f := range rows(Table{Path: TestSharesTable, Text: sharesText}) {
+		if len(f) > 2 && (!allDigits(f[2]) || Num(f[2]) < 1) {
+			badWeight++
+		}
+	}
+	shares, bad := parseWeightsTable(sharesText, true)
+	if bad += badWeight; bad > 0 {
+		return nil, nil, Result{Stderr: effectivePrefix + itoa(bad) + " row(s) of " + TestSharesTable + " do not parse\n", Code: 2}
+	}
+	for k := range shares {
+		if strings.Contains(k, "#") {
+			return nil, nil, Result{Stderr: effectivePrefix + "a key of " + TestSharesTable + " holds '#': " + k + "\n", Code: 2}
+		}
+	}
+	checks, bad := parseValidationTable(checksText)
+	if bad > 0 {
+		return nil, nil, Result{Stderr: effectivePrefix + itoa(bad) + " row(s) of " + TestValidationTable + " do not parse\n", Code: 2}
+	}
+	if len(shares) == 0 || len(checks) == 0 {
+		for key := range sources {
+			sources[key] = "committed\tno-v2"
+		}
+		return nil, picked, Result{}
+	}
+	sum := map[string]int{}
+	for k, r := range shares {
+		sum[strings.SplitN(k, "\t", 2)[0]] += weightOf(r.values, false)
+	}
+	committedWeight := map[string]float64{}
+	for _, f := range rows(c.TestWeights) {
+		if len(f) >= 2 {
+			committedWeight[f[0]] = Num(f[1])
+		}
+	}
+	for key := range sources {
+		v, ok := checks[key]
+		if !ok {
+			sources[key] = "committed\tno-check"
+			continue
+		}
+		if v.streak < ValidationMinStreak || v.age > ValidationMaxAge {
+			sources[key] = "committed\tnot-ok streak " + itoa(v.streak) + " age " + itoa(v.age)
+			continue
+		}
+		pw := committedWeight[key]
+		if r, ok := pkgRows[key]; ok {
+			pw = float64(weightOf(r.values, false))
+		}
+		if s := float64(sum[key]); pw <= 0 || s < SharesSumLow*pw || s > SharesSumHigh*pw {
+			sources[key] = "committed\tform shares " + itoa(sum[key]) + " package " + NumString(pw)
+			continue
+		}
+		if name, secs := uncoveredRow(c.TestSplitWeights, key, shares); name != "" {
+			sources[key] = "committed\tcoverage " + name + " " + secs
+			continue
+		}
+		sources[key] = "artifact\tstreak " + itoa(v.streak) + " age " + itoa(v.age)
+		picked[key] = true
+	}
+	return shares, picked, Result{}
+}
+
+// uncoveredRow is the first committed split row of key, in table order, of SharesCoverSeconds or more whose test has no share.
+func uncoveredRow(committed Table, key string, shares map[string]weightsRow) (string, string) {
+	for _, f := range rows(committed) {
+		if len(f) >= 3 && f[0] == key && Num(f[2]) >= SharesCoverSeconds {
+			if _, ok := shares[key+"\t"+f[1]]; !ok {
+				return f[1], f[2]
+			}
+		}
+	}
+	return "", ""
+}
+
+func writeSplitSource(sources map[string]string) string {
+	var b strings.Builder
+	b.WriteString("# split source of CHAOS-15209 S3c, written by shardplan weights-effective; columns: package<TAB>source<TAB>reason\n")
+	keys := make([]string, 0, len(sources))
+	for k := range sources {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b.WriteString(k + "\t" + sources[k] + "\n")
+	}
+	return b.String()
 }
 
 func artifactRows(rows map[string]weightsRow, race bool, split map[string]bool) []string {

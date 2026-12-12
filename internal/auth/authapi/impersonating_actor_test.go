@@ -202,7 +202,7 @@ func TestCredentialRoutesNeedTheActorCheck(t *testing.T) {
 
 // The whole error body of a consent actor refusal, as the code answers today,
 // at describe, deny and approve: an actor is a 403 error.v1 reason_code
-// malformed (the consent line's reason is impersonating), a failed actor read a
+// not_entitled (the consent line's reason is impersonating), a failed actor read a
 // 503 store_unavailable with retry_after_seconds, and approve's delegated web
 // session the same 403. error.v1 has no error or detail member, and none other
 // than these. approve's check is the store's, so its cells set the store's
@@ -262,7 +262,7 @@ func TestConsentActorRefusalIsOneErrorDocument(t *testing.T) {
 				}
 				r := post(o, body)
 				if tc.impersonating {
-					wholeBody(t, o, r, http.StatusForbidden, "malformed")
+					wholeBody(t, o, r, http.StatusForbidden, "not_entitled")
 				} else {
 					wholeBody(t, o, r, http.StatusServiceUnavailable, "store_unavailable")
 				}
@@ -273,6 +273,36 @@ func TestConsentActorRefusalIsOneErrorDocument(t *testing.T) {
 		o := newPlainOAuthFixture(t)
 		o.store.err = session.ErrWebSessionDelegated
 		r := post(o, url.Values{"action": {"approve"}, "request_id": {uuid.NewString()}, "csrf_token": {"fcocs_token"}})
-		wholeBody(t, o, r, http.StatusForbidden, "malformed")
+		wholeBody(t, o, r, http.StatusForbidden, "not_entitled")
 	})
+}
+
+func TestOAuthRoutesRefuseATypedNilActorCheck(t *testing.T) {
+	f := newFixture(t)
+	signer, _, _ := fileSigner(t)
+	var typedNil *fakeActors
+	deps := OAuthDeps{Store: &oauthStoreFake{}, Registry: oauthRegistry(t), Limits: mustLimits(t, httpapi.NewMemoryCounters(nil)),
+		JWKS: documentOf(signer), IssuerURL: oauthIssuer, Actors: typedNil, Session: Deps{Sessions: f.sessions, Users: f.users, Issuer: f.issuer}}
+	if _, err := oauthRoutesRows(deps, oauthRows()); err == nil {
+		t.Fatal("the OAuth routes mounted with a typed nil actor check")
+	}
+}
+
+func TestSwitchOrgRefusesATypedNilActorCheck(t *testing.T) {
+	f := newSwitchFixture(t)
+	var typedNil *fakeActors
+	deps := f.deps()
+	deps.SwitchOrg = &SwitchOrgConfig{Sessions: f.store, Reads: f.reads, Actors: typedNil}
+	if _, err := compatRoutes(deps, switchRows("user_access_token")); err == nil {
+		t.Fatal("the switch-org route built with a typed nil actor check")
+	}
+}
+
+func TestCredentialRoutesRefuseATypedNilActorCheck(t *testing.T) {
+	c := newCredFixture(t)
+	var typedNil *fakeActors
+	deps := CredentialDeps{Flows: &local.Flows{}, Sessions: c.sessions, Users: c.users, Issuer: c.issuer, Limits: mustLimits(t, httpapi.NewMemoryCounters(nil)), Actors: typedNil}
+	if _, err := CredentialRoutes(deps); err == nil {
+		t.Fatal("the credential routes built with a typed nil actor check")
+	}
 }

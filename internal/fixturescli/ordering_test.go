@@ -2,6 +2,7 @@ package fixturescli
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -38,11 +39,21 @@ func TestStampOrderingAddsTheContractTwoColumns(t *testing.T) {
 	if len(table.Columns) != 8 {
 		t.Fatalf("the input table was changed")
 	}
-	if again, _, _ := stampOrdering(stamped, rows); len(again.Columns) != len(stamped.Columns) {
-		t.Fatalf("a stamped table was stamped twice")
+	// CHAOS-15430: a stamped table comes back as it is, with no error.
+	again, againRows, err := stampOrdering(stamped, rows)
+	if err != nil {
+		t.Fatalf("a stamped table was refused: %v", err)
+	}
+	if !reflect.DeepEqual(again, stamped) || !reflect.DeepEqual(againRows, rows) {
+		t.Fatalf("a stamped table was stamped twice: columns %d, rows %v", len(again.Columns), againRows)
 	}
 	other := WorldTable{FrozenTable: FrozenTable{Name: "git_commits", Columns: []FrozenColumn{{Name: "a", Type: "String"}}}}
-	if same, _, _ := stampOrdering(other, nil); len(same.Columns) != 1 {
+	otherRows := [][]any{{"x"}}
+	same, sameRows, err := stampOrdering(other, otherRows)
+	if err != nil {
+		t.Fatalf("a table that is not an operational entity table was refused: %v", err)
+	}
+	if !reflect.DeepEqual(same, other) || !reflect.DeepEqual(sameRows, otherRows) {
 		t.Fatalf("a table that is not an operational entity table was stamped")
 	}
 }

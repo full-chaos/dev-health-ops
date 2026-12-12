@@ -1,16 +1,17 @@
 package providersync
 
 import (
-	"io/fs"
+	"go/ast"
+	"go/token"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
@@ -20,189 +21,395 @@ import (
 // with why a recorded key of a removed row cannot hold a close for ever, or why
 // its removal is witnessed.
 
-// teamRepoOwnershipWriters is every production file that writes
-// team_repo_ownership rows, statically or through a table list.
-var teamRepoOwnershipWriters = map[string]string{
-	"internal/providersync/team_repo_ownership_derivation_clickhouse.go": "the sole writer of new inferred rows (TeamRepoOwnershipDerivationService)",
-	"internal/providersync/github_team_catalog_effects_clickhouse.go":    "writes provider_access rows of the GitHub catalog, never source inferred",
-	"internal/providersync/jira_project_as_team_retire.go": "closes the open inferred rows of a retired Jira project-as-team id: the team is gone, " +
-		"a removal of the team, not a close on a missing input row",
-	"internal/providersync/ownership_interval_compaction.go": "folds adjacent closed rows of one shape into one; opens and closes no claim",
-	"internal/providersync/catalog_evidence_start.go":        "re-states the evidence start of a catalog link (provider_access, native); never source inferred",
-	"internal/providersync/team_id_carry.go":                 "moves the open rows of a bare team id to its prefixed id, with their evidence keys (planRepoOwnershipEvidence)",
-}
-
-// teamRepoOwnershipInputRemovers is every production file that removes rows of
-// an input table of the derivation, statically or through a dynamic table name.
-var teamRepoOwnershipInputRemovers = map[string]string{
-	"internal/jobs/workgraph/issueprlinks/fallback_clickhouse.go": "work_graph_issue_pr: RetractOutranked removes a fallback row that a native " +
-		"link of its pull request or issue outranks, or whose issue side is a pull request; the run holds the witness (teamRepoOwnershipEvidenceHeld.holds)",
-	"internal/providersync/linear_stale_project_ownership_cleanup.go": "team_project_ownership: deletes a stale Linear row only beside a sibling of the " +
-		"same (org_id, project_id) and team, so the key (provider, project_id, team_id) stays",
-	"internal/providersync/ownership_interval_compaction.go": "team_project_ownership (dynamic spec.table): deletes only the tombstone versions of a " +
-		"folded run; the key keeps its first row",
-	"internal/providersync/work_item_dependency_drain.go": "work_item_dependencies (dynamic WorkItemDependencyDrainTable): deletes only ended rows of " +
-		"the two blocking types, which are never inheritable, so never evidence",
-	"internal/apiservice/admin/orgdeletion.go": "every org table (dynamic): a whole-organization delete, the claims and their evidence go with it",
-	"internal/auth/restorefence/specs.go":      "Postgres credential tables only (dynamic): no input table of the derivation",
-}
+const (
+	teamRepoOwnershipWriteKind      = "writes team_repo_ownership"
+	teamRepoOwnershipDynamicWrite   = "INSERT from a table variable into team_repo_ownership"
+	teamRepoOwnershipRemoveKind     = "removes a derivation input row"
+	teamRepoOwnershipDynamicRemoval = "removes rows of a table variable"
+)
 
 var (
-	teamRepoOwnershipWriteStatic  = regexp.MustCompile("INSERT INTO `?team_repo_ownership`?[\\s(]|\\bteamRepoOwnership(?:Share)?Insert\\b")
-	teamRepoOwnershipWriteDynamic = regexp.MustCompile(`"INSERT INTO "\s*\+`)
-	teamRepoOwnershipTableLiteral = regexp.MustCompile(`"team_repo_ownership"`)
+	teamRepoOwnershipWriteStatic  = regexp.MustCompile("INSERT INTO `?team_repo_ownership`?[\\s(]")
+	teamRepoOwnershipInsertName   = regexp.MustCompile("^teamRepoOwnership(?:Share)?Insert$")
 	teamRepoOwnershipInputTables  = `(?:work_items|work_item_dependencies|work_graph_issue_pr|team_project_ownership|teams)`
 	teamRepoOwnershipRemoveStatic = regexp.MustCompile("(?i)(?:ALTER\\s+TABLE\\s+`?" + teamRepoOwnershipInputTables + "`?\\s+DELETE\\b|DELETE\\s+FROM\\s+`?" +
 		teamRepoOwnershipInputTables + "`?\\b|TRUNCATE(?:\\s+TABLE)?(?:\\s+IF\\s+EXISTS)?\\s+`?" + teamRepoOwnershipInputTables + "`?\\b)")
-	teamRepoOwnershipRemoveDynamic = regexp.MustCompile("(?i)(?:\"(?:ALTER TABLE|DELETE FROM|TRUNCATE TABLE|TRUNCATE)\\s*`?\"\\s*\\+|(?:ALTER TABLE|DELETE FROM|TRUNCATE TABLE|TRUNCATE)\\s+`?%s)")
+	teamRepoOwnershipRemoveHead    = regexp.MustCompile("(?i)^(?:ALTER TABLE|DELETE FROM|TRUNCATE TABLE|TRUNCATE)\\s*`?$")
+	teamRepoOwnershipRemoveDynamic = regexp.MustCompile("(?i)(?:ALTER TABLE|DELETE FROM|TRUNCATE TABLE|TRUNCATE)\\s+`?%s")
+	teamRepoOwnershipRemoveVerb    = regexp.MustCompile(`(?i)\b(?:DELETE|TRUNCATE)\b`)
 )
 
-var (
-	teamRepoOwnershipSourcesOnce sync.Once
-	teamRepoOwnershipSources     map[string]string
-	teamRepoOwnershipSourcesErr  error
+var teamRepoOwnershipWriterRule = astcensus.Rule{
+	Dirs:     []string{"internal", "cmd"},
+	MinFiles: 500,
+	Match:    matchTeamRepoOwnershipWrite,
+}
+
+var teamRepoOwnershipRemoverRule = astcensus.Rule{
+	Dirs:     []string{"internal", "cmd"},
+	MinFiles: 500,
+	Match:    matchTeamRepoOwnershipRemoval,
+}
+
+const (
+	teamRepoOwnershipDerivationWhy = "the sole writer of new inferred rows (TeamRepoOwnershipDerivationService)"
+	teamRepoOwnershipCompactionWhy = "folds adjacent closed rows of one shape into one; opens and closes no claim"
+	teamRepoOwnershipOrgDeleteWhy  = "every org table (dynamic): a whole-organization delete, the claims and their evidence go with it"
 )
 
-// teamRepoOwnershipProductionSources reads every non-test Go file of the
-// module's internal and cmd trees, once for both censuses.
-func teamRepoOwnershipProductionSources(t *testing.T) map[string]string {
-	t.Helper()
-	teamRepoOwnershipSourcesOnce.Do(func() {
-		teamRepoOwnershipSources, teamRepoOwnershipSourcesErr = readTeamRepoOwnershipProductionSources()
+// teamRepoOwnershipWriters is every production site that writes
+// team_repo_ownership rows, statically or through a table list.
+var teamRepoOwnershipWriters = map[string]astcensus.Row{
+	astcensus.Key("internal/providersync/team_repo_ownership_derivation_clickhouse.go", "<decl>", teamRepoOwnershipWriteKind): {
+		Count: 4, Why: teamRepoOwnershipDerivationWhy,
+	},
+	astcensus.Key("internal/providersync/team_repo_ownership_derivation_clickhouse.go", "retractTeamRepoOwnershipRows", teamRepoOwnershipWriteKind): {
+		Count: 1, Why: teamRepoOwnershipDerivationWhy,
+	},
+	astcensus.Key("internal/providersync/team_repo_ownership_derivation_clickhouse.go", "writeEmptyIntervalTeamRepoOwnershipRows", teamRepoOwnershipWriteKind): {
+		Count: 1, Why: teamRepoOwnershipDerivationWhy,
+	},
+	astcensus.Key("internal/providersync/team_repo_ownership_derivation_clickhouse.go", "writeTeamRepoOwnershipRows", teamRepoOwnershipWriteKind): {
+		Count: 1, Why: teamRepoOwnershipDerivationWhy,
+	},
+	astcensus.Key("internal/providersync/github_team_catalog_effects_clickhouse.go", "<decl>", teamRepoOwnershipWriteKind): {
+		Count: 1, Why: "writes provider_access rows of the GitHub catalog, never source inferred",
+	},
+	astcensus.Key("internal/providersync/jira_project_as_team_retire.go", "<decl>", teamRepoOwnershipWriteKind): {
+		Count: 1, Why: "closes the open inferred rows of a retired Jira project-as-team id: the team is gone, " +
+			"a removal of the team, not a close on a missing input row",
+	},
+	astcensus.Key("internal/providersync/ownership_interval_compaction.go", "ownershipCompactionSpec.backupInsert", teamRepoOwnershipDynamicWrite): {
+		Count: 1, Why: teamRepoOwnershipCompactionWhy,
+	},
+	astcensus.Key("internal/providersync/ownership_interval_compaction.go", "ownershipCompactionPlan.applyRuns", teamRepoOwnershipDynamicWrite): {
+		Count: 1, Why: teamRepoOwnershipCompactionWhy,
+	},
+	astcensus.Key("internal/providersync/ownership_interval_compaction.go", "restoreOwnershipOrg", teamRepoOwnershipDynamicWrite): {
+		Count: 1, Why: teamRepoOwnershipCompactionWhy,
+	},
+	astcensus.Key("internal/providersync/catalog_evidence_start.go", "writeCatalogEvidenceCarry", teamRepoOwnershipDynamicWrite): {
+		Count: 1, Why: "re-states the evidence start of a catalog link (provider_access, native); never source inferred",
+	},
+	astcensus.Key("internal/providersync/team_id_carry.go", "teamIDCarryRun.write", teamRepoOwnershipDynamicWrite): {
+		Count: 1, Why: "moves the open rows of a bare team id to its prefixed id, with their evidence keys (planRepoOwnershipEvidence)",
+	},
+}
+
+// teamRepoOwnershipInputRemovers is every production site that removes rows
+// of an input table of the derivation, statically or through a dynamic table name.
+var teamRepoOwnershipInputRemovers = map[string]astcensus.Row{
+	astcensus.Key("internal/jobs/workgraph/issueprlinks/fallback_clickhouse.go", "<decl>", teamRepoOwnershipRemoveKind): {
+		Count: 1, Why: "work_graph_issue_pr: RetractOutranked removes a fallback row that a native " +
+			"link of its pull request or issue outranks, or whose issue side is a pull request; the run holds the witness (teamRepoOwnershipEvidenceHeld.holds)",
+	},
+	astcensus.Key("internal/providersync/linear_stale_project_ownership_cleanup.go", "<decl>", teamRepoOwnershipRemoveKind): {
+		Count: 1, Why: "team_project_ownership: deletes a stale Linear row only beside a sibling of the " +
+			"same (org_id, project_id) and team, so the key (provider, project_id, team_id) stays",
+	},
+	astcensus.Key("internal/providersync/ownership_interval_compaction.go", "deleteOwnershipTombstones", teamRepoOwnershipDynamicRemoval): {
+		Count: 1, Why: "team_project_ownership (dynamic spec.table): deletes only the tombstone versions of a " +
+			"folded run; the key keeps its first row",
+	},
+	astcensus.Key("internal/providersync/work_item_dependency_drain.go", "applyDependencyDrain", teamRepoOwnershipDynamicRemoval): {
+		Count: 1, Why: "work_item_dependencies (dynamic WorkItemDependencyDrainTable): deletes only ended rows of " +
+			"the two blocking types, which are never inheritable, so never evidence",
+	},
+	astcensus.Key("internal/apiservice/admin/orgdeletion.go", "deletionTarget.deleteSQL", teamRepoOwnershipRemoveKind): {
+		Count: 1, Why: teamRepoOwnershipOrgDeleteWhy,
+	},
+	astcensus.Key("internal/apiservice/admin/orgdeletion.go", "handlers.orgDeletionPurgeClickHouse", teamRepoOwnershipRemoveKind): {
+		Count: 1, Why: teamRepoOwnershipOrgDeleteWhy,
+	},
+	astcensus.Key("internal/apiservice/admin/orgdeletion.go", "orgDeletionPurgeRefreshFed", teamRepoOwnershipRemoveKind): {
+		Count: 1, Why: teamRepoOwnershipOrgDeleteWhy,
+	},
+	astcensus.Key("internal/auth/restorefence/specs.go", "section.applySQL", teamRepoOwnershipRemoveKind): {
+		Count: 2, Why: "Postgres credential tables only (dynamic): no input table of the derivation",
+	},
+}
+
+func teamRepoOwnershipString(lit *ast.BasicLit) (string, bool) {
+	if lit.Kind != token.STRING {
+		return "", false
+	}
+	text, err := strconv.Unquote(lit.Value)
+	return text, err == nil
+}
+
+// A quoted statement head that a + joins to the table name: the literal ends the left operand of a +.
+func teamRepoOwnershipEndsLeftOperand(stack []ast.Node) bool {
+	child := stack[len(stack)-1]
+	for i := len(stack) - 2; i >= 0; i-- {
+		sum, ok := stack[i].(*ast.BinaryExpr)
+		if !ok || sum.Op != token.ADD {
+			return false
+		}
+		if sum.X == child {
+			return true
+		}
+		child = sum
+	}
+	return false
+}
+
+func teamRepoOwnershipHoldsTableLiteral(f *ast.File) bool {
+	held := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && lit.Value == `"team_repo_ownership"` {
+			held = true
+		}
+		return !held
 	})
-	if teamRepoOwnershipSourcesErr != nil {
-		t.Fatal(teamRepoOwnershipSourcesErr)
-	}
-	if len(teamRepoOwnershipSources) < 500 {
-		t.Fatalf("the census read %d source files: it measured nothing", len(teamRepoOwnershipSources))
-	}
-	return teamRepoOwnershipSources
+	return held
 }
 
-func readTeamRepoOwnershipProductionSources() (map[string]string, error) {
-	root, err := moduleroot.Root()
-	if err != nil {
-		return nil, err
-	}
-	sources := map[string]string{}
-	for _, tree := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.IsDir() {
-				if entry.Name() == "testdata" || strings.HasPrefix(entry.Name(), ".") {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			rel, _ := filepath.Rel(root, path)
-			sources[filepath.ToSlash(rel)] = string(raw)
+func matchTeamRepoOwnershipWrite(f *ast.File, stack []ast.Node) []string {
+	switch x := stack[len(stack)-1].(type) {
+	case *ast.Ident:
+		if teamRepoOwnershipInsertName.MatchString(x.Name) {
+			return []string{teamRepoOwnershipWriteKind}
+		}
+	case *ast.BasicLit:
+		text, ok := teamRepoOwnershipString(x)
+		if !ok {
 			return nil
-		})
-		if err != nil {
-			return nil, err
+		}
+		if teamRepoOwnershipWriteStatic.MatchString(text) {
+			return []string{teamRepoOwnershipWriteKind}
+		}
+		if text == "INSERT INTO " && strings.HasPrefix(x.Value, `"`) && teamRepoOwnershipEndsLeftOperand(stack) && teamRepoOwnershipHoldsTableLiteral(f) {
+			return []string{teamRepoOwnershipDynamicWrite}
 		}
 	}
-	return sources, nil
+	return nil
 }
 
-func censusKeys(found map[string]bool) []string {
-	out := make([]string, 0, len(found))
+func matchTeamRepoOwnershipRemoval(_ *ast.File, stack []ast.Node) []string {
+	lit, ok := stack[len(stack)-1].(*ast.BasicLit)
+	if !ok {
+		return nil
+	}
+	text, ok := teamRepoOwnershipString(lit)
+	if !ok {
+		return nil
+	}
+	if teamRepoOwnershipRemoveStatic.MatchString(text) || (teamRepoOwnershipRemoveDynamic.MatchString(text) && teamRepoOwnershipRemoveVerb.MatchString(text)) {
+		return []string{teamRepoOwnershipRemoveKind}
+	}
+	if strings.HasPrefix(lit.Value, `"`) && teamRepoOwnershipRemoveHead.MatchString(text) && teamRepoOwnershipEndsLeftOperand(stack) &&
+		teamRepoOwnershipChainRemoves(stack) {
+		return []string{teamRepoOwnershipDynamicRemoval}
+	}
+	return nil
+}
+
+// An ALTER TABLE head removes rows only when a literal of its + chain holds the DELETE.
+func teamRepoOwnershipChainRemoves(stack []ast.Node) bool {
+	top := len(stack) - 1
+	for top > 0 {
+		sum, ok := stack[top-1].(*ast.BinaryExpr)
+		if !ok || sum.Op != token.ADD {
+			break
+		}
+		top--
+	}
+	removes := false
+	ast.Inspect(stack[top], func(n ast.Node) bool {
+		if lit, ok := n.(*ast.BasicLit); ok {
+			if text, ok := teamRepoOwnershipString(lit); ok && teamRepoOwnershipRemoveVerb.MatchString(text) {
+				removes = true
+			}
+		}
+		return !removes
+	})
+	return removes
+}
+
+func teamRepoOwnershipWriterFiles(found map[string]int) []string {
+	seen := map[string]bool{}
 	for key := range found {
-		out = append(out, key)
+		rel, _, _ := strings.Cut(key, " ")
+		seen[rel] = true
 	}
-	sort.Strings(out)
-	return out
-}
-
-func namedKeys(named map[string]string, t *testing.T) []string {
-	out := make([]string, 0, len(named))
-	for key, reason := range named {
-		if strings.TrimSpace(reason) == "" {
-			t.Errorf("%s is named with no reason", key)
-		}
-		out = append(out, key)
+	files := make([]string, 0, len(seen))
+	for rel := range seen {
+		files = append(files, rel)
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(files)
+	return files
 }
 
 // TestInferredRepoOwnershipHasOneWriter: a new writer of team_repo_ownership
 // is named here, and only the derivation writes new inferred rows (the scope
 // of the kind inferred_repo_ownership).
 func TestInferredRepoOwnershipHasOneWriter(t *testing.T) {
-	sources := teamRepoOwnershipProductionSources(t)
-	found := map[string]bool{}
-	for path, source := range sources {
-		// The literal checks only skip the regexes on files that cannot match them.
-		if !strings.Contains(source, "team_repo_ownership") && !strings.Contains(source, "teamRepoOwnership") {
-			continue
-		}
-		if teamRepoOwnershipWriteStatic.MatchString(source) ||
-			(teamRepoOwnershipWriteDynamic.MatchString(source) && teamRepoOwnershipTableLiteral.MatchString(source)) {
-			found[path] = true
-		}
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, want := censusKeys(found), namedKeys(teamRepoOwnershipWriters, t); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the writers of team_repo_ownership changed.\n got  %v\n want %v\nName a writer with why it writes no new inferred row.", got, want)
+	astcensus.Check(t, root, teamRepoOwnershipWriterRule, teamRepoOwnershipWriters)
+	found, _, err := astcensus.Scan(root, teamRepoOwnershipWriterRule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := teamRepoOwnershipWriterFiles(found)
+	if len(files) == 0 {
+		t.Fatal("the census found no writer file: the inferred check read nothing")
 	}
 	// A row is written with source inferred by an Append of the literal; the
 	// compaction names the source in its spec (it folds existing rows).
-	for path := range found {
-		writesInferred := strings.Contains(sources[path], `"inferred",`) && !strings.Contains(sources[path], `source: "inferred"`)
+	for _, path := range files {
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := string(raw)
+		writesInferred := strings.Contains(source, `"inferred",`) && !strings.Contains(source, `source: "inferred"`)
 		if writesInferred != (path == "internal/providersync/team_repo_ownership_derivation_clickhouse.go") {
 			t.Errorf("%s: writes the source value \"inferred\" = %v; only the derivation writes new inferred rows", path, writesInferred)
 		}
 	}
 }
 
-// teamRepoOwnershipRemoveWords are the spellings of the verbs a remover form
-// holds; only a line that holds one is matched against the case-blind forms
-// (a whole-file case-blind match of every source is too slow under -race).
-var teamRepoOwnershipRemoveWords = []string{"DELETE", "delete", "Delete", "TRUNCATE", "truncate", "Truncate"}
-
-func teamRepoOwnershipRemovesRows(source string) bool {
-	holds := func(text string) bool {
-		for _, word := range teamRepoOwnershipRemoveWords {
-			if strings.Contains(text, word) {
-				return true
-			}
-		}
-		return false
-	}
-	if !holds(source) {
-		return false
-	}
-	for _, line := range strings.Split(source, "\n") {
-		if holds(line) && (teamRepoOwnershipRemoveStatic.MatchString(line) || teamRepoOwnershipRemoveDynamic.MatchString(line)) {
-			return true
-		}
-	}
-	return false
-}
-
 // TestTeamRepoOwnershipInputRemoverCensus: every statement that removes rows
 // of an input table of the derivation (and every dynamic remover, whatever
 // table it names) is named with its witness.
 func TestTeamRepoOwnershipInputRemoverCensus(t *testing.T) {
-	found := map[string]bool{}
-	for path, source := range teamRepoOwnershipProductionSources(t) {
-		if teamRepoOwnershipRemovesRows(source) {
-			found[path] = true
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	astcensus.Check(t, root, teamRepoOwnershipRemoverRule, teamRepoOwnershipInputRemovers)
+}
+
+func writeTeamRepoOwnershipPlant(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "providersync")
+	for _, tree := range []string{dir, filepath.Join(root, "cmd")} {
+		if err := os.MkdirAll(tree, 0o755); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if got, want := censusKeys(found), namedKeys(teamRepoOwnershipInputRemovers, t); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the removers of the derivation's input rows changed.\n got  %v\n want %v\n"+
-			"Name a remover with why a recorded key of a row it removes cannot hold a close for ever, or how the run witnesses the removal.", got, want)
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
+	return root
+}
+
+func requireTeamRepoOwnershipProblems(t *testing.T, problems []string, keys []string) {
+	t.Helper()
+	if len(problems) != len(keys) {
+		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))
+	}
+	for _, key := range keys {
+		want := key + ": found 1, no row"
+		found := false
+		for _, problem := range problems {
+			found = found || problem == want
+		}
+		if !found {
+			t.Errorf("no problem %q in %q", want, problems)
+		}
+	}
+}
+
+// A planted writer is found with no row; a dynamic INSERT counts only in a file
+// that also holds the table name as a literal.
+func TestTeamRepoOwnershipWriterCensusFindsPlantedWriters(t *testing.T) {
+	root := writeTeamRepoOwnershipPlant(t, map[string]string{
+		"planted_static.go": `package providersync
+
+func plantedStatic() string {
+	return "INSERT INTO team_repo_ownership ("
+}
+`,
+		"planted_dynamic.go": `package providersync
+
+func plantedDynamic(table string) string {
+	_ = "team_repo_ownership"
+	return "INSERT INTO " + table
+}
+`,
+		"planted_other_table.go": `package providersync
+
+func plantedOtherTable(table string) string {
+	return "INSERT INTO " + table
+}
+`,
+	})
+	rule := teamRepoOwnershipWriterRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireTeamRepoOwnershipProblems(t, problems, []string{
+		astcensus.Key("internal/providersync/planted_static.go", "plantedStatic", teamRepoOwnershipWriteKind),
+		astcensus.Key("internal/providersync/planted_dynamic.go", "plantedDynamic", teamRepoOwnershipDynamicWrite),
+	})
+}
+
+// A planted remover is found with no row, as a literal statement and as a
+// head joined to a table variable; an ALTER TABLE that deletes nothing is no remover.
+func TestTeamRepoOwnershipRemoverCensusFindsPlantedRemovers(t *testing.T) {
+	root := writeTeamRepoOwnershipPlant(t, map[string]string{
+		"planted_remover.go": `package providersync
+
+func plantedAlter() string {
+	return "ALTER TABLE work_items DELETE WHERE org_id = ?"
+}
+
+func plantedFormat() string {
+	return "DELETE FROM %s WHERE x"
+}
+
+func plantedHead(table string) string {
+	return "TRUNCATE " + table
+}
+
+func plantedAdd() string {
+	return "ALTER TABLE work_items ADD COLUMN x UInt8"
+}
+
+func plantedAddJoined(table string) string {
+	return "ALTER TABLE " + table + " ADD COLUMN x UInt8"
+}
+
+func plantedAddFormat() string {
+	return "ALTER TABLE %s ADD COLUMN x UInt8"
+}
+
+func plantedAlterJoined(table string) string {
+	return "ALTER TABLE " + table + " DELETE WHERE x"
+}
+
+func plantedMidChain(prefix, table string) string {
+	return prefix + "DELETE FROM " + table
+}
+
+func plantedLower() string {
+	return "delete from work_items where x"
+}
+`,
+	})
+	rule := teamRepoOwnershipRemoverRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireTeamRepoOwnershipProblems(t, problems, []string{
+		astcensus.Key("internal/providersync/planted_remover.go", "plantedAlter", teamRepoOwnershipRemoveKind),
+		astcensus.Key("internal/providersync/planted_remover.go", "plantedFormat", teamRepoOwnershipRemoveKind),
+		astcensus.Key("internal/providersync/planted_remover.go", "plantedHead", teamRepoOwnershipDynamicRemoval),
+		astcensus.Key("internal/providersync/planted_remover.go", "plantedAlterJoined", teamRepoOwnershipDynamicRemoval),
+		astcensus.Key("internal/providersync/planted_remover.go", "plantedMidChain", teamRepoOwnershipDynamicRemoval),
+		astcensus.Key("internal/providersync/planted_remover.go", "plantedLower", teamRepoOwnershipRemoveKind),
+	})
 }
 
 // The census regexes find the forms they are for.
@@ -212,13 +419,18 @@ func TestTeamRepoOwnershipCensusFormsAreFound(t *testing.T) {
 		"ALTER TABLE `teams` DELETE WHERE id = ?",
 		"TRUNCATE TABLE work_graph_issue_pr",
 		"DELETE FROM team_project_ownership WHERE org_id = ?",
-		"const x = `ALTER TABLE work_graph_issue_pr DELETE\nWHERE org_id = ?`",
+		"ALTER TABLE work_graph_issue_pr DELETE\nWHERE org_id = ?",
 	} {
-		if !teamRepoOwnershipRemovesRows(form) {
+		if !teamRepoOwnershipRemoveStatic.MatchString(form) {
 			t.Errorf("static remover form not found: %s", form)
 		}
 	}
-	for _, form := range []string{`"ALTER TABLE "+spec.table`, "\"DELETE FROM %s WHERE %s\"", "\"ALTER TABLE `%s` DELETE WHERE %s\""} {
+	for _, form := range []string{"ALTER TABLE ", "DELETE FROM `", "TRUNCATE TABLE", "truncate "} {
+		if !teamRepoOwnershipRemoveHead.MatchString(form) {
+			t.Errorf("remover head form not found: %s", form)
+		}
+	}
+	for _, form := range []string{"DELETE FROM %s WHERE %s", "ALTER TABLE `%s` DELETE WHERE %s"} {
 		if !teamRepoOwnershipRemoveDynamic.MatchString(form) {
 			t.Errorf("dynamic remover form not found: %s", form)
 		}

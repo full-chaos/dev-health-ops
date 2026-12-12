@@ -466,6 +466,17 @@ func TestPlanReadsRefusesAFlagPairThatSkipsACheck(t *testing.T) {
 			cases = append(cases, flagCase{append([]string{diag}, work...), "plan-reads: " + diag + " runs no check: drop " + work[0]})
 		}
 	}
+	cases = append(cases,
+		flagCase{[]string{"--reach-budget-mib=1"}, "plan-reads: --reach-budget-mib is skipped without --reach-store-out or --reach-assert"},
+		flagCase{[]string{"--print-tables", "--reach-budget-mib=1"}, "plan-reads: --reach-budget-mib is skipped by --print-tables"},
+		flagCase{[]string{"--print-tables", "--print-reach-key"}, "plan-reads: --print-tables and --print-reach-key are both diagnostics"},
+		flagCase{[]string{"--print-reach-key", "--list-unresolved-spreads"}, "plan-reads: --print-reach-key and --list-unresolved-spreads are both diagnostics"},
+		flagCase{[]string{"--print-tables", "--print-reach-key", "--list-unresolved-spreads"}, "are both diagnostics"},
+		flagCase{[]string{"--tables=" + store, "--print-reach-key"}, "plan-reads: --tables is skipped by --print-reach-key"},
+		flagCase{[]string{"--tables=" + store, "--list-unresolved-spreads"}, "plan-reads: --tables is skipped by --list-unresolved-spreads"},
+		flagCase{[]string{"--reach-store-out", store, "--merge-base=x"}, "plan-reads: --merge-base is skipped without --reach-assert"},
+		flagCase{[]string{"--golist-integration=x"}, "plan-reads: --golist-integration is skipped without --reach-assert"},
+	)
 	for _, gone := range []string{"--write", "--reach", "--reach-cache=" + store, "--reach-cache-fresh"} {
 		name, _, _ := strings.Cut(gone, "=")
 		cases = append(cases, flagCase{[]string{gone}, "flag provided but not defined: -" + strings.TrimPrefix(name, "--")})

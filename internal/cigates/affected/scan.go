@@ -562,6 +562,35 @@ func codeOnly(classes map[string]string) map[string]string {
 	return out
 }
 
+// planReadsFlagRefusal names the first explicitly set flag that the selected mode skips (set holds the flag names
+// flag.Visit reports), or "" when every set flag is used.
+func planReadsFlagRefusal(set map[string]bool) string {
+	var diags []string
+	for _, d := range []string{"print-tables", "print-reach-key", "list-unresolved-spreads"} {
+		if set[d] {
+			diags = append(diags, "--"+d)
+		}
+	}
+	if len(diags) > 1 {
+		return "plan-reads: " + strings.Join(diags, " and ") + " are both diagnostics: run one"
+	}
+	for _, c := range []string{"reach-store-sha", "golist", "golist-integration", "merge-base"} {
+		if set[c] && !set["reach-assert"] {
+			return "plan-reads: --" + c + " is skipped without --reach-assert: drop it, or add --reach-assert"
+		}
+	}
+	if len(diags) == 1 {
+		for _, skipped := range []string{"reach-budget-mib", "tables"} {
+			if set[skipped] && !(skipped == "tables" && diags[0] == "--print-tables") {
+				return "plan-reads: --" + skipped + " is skipped by " + diags[0] + ": drop it"
+			}
+		}
+	} else if set["reach-budget-mib"] && !set["reach-store-out"] && !set["reach-assert"] {
+		return "plan-reads: --reach-budget-mib is skipped without --reach-store-out or --reach-assert: drop it, or add one"
+	}
+	return ""
+}
+
 // PlanReads is the guard of the read tables: it fails, naming each one, when a Go package reads a path of a declared
 // class without a reads.tsv row that covers it. The scan tables (walks, dynreads, edges, patterns) are made from the
 // code on each run and are never files; a committed reach table is refused (the reach rows live in the reach store).
@@ -602,6 +631,12 @@ func PlanReads(args []string, stdout, stderr io.Writer) int {
 			other = "--reach-assert"
 		}
 		fmt.Fprintf(stderr, "plan-reads: %s runs no check: drop %s, or run %s without %s\n", diag, other, other, diag)
+		return 2
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if msg := planReadsFlagRefusal(set); msg != "" {
+		fmt.Fprintln(stderr, msg)
 		return 2
 	}
 	if *root == "" {

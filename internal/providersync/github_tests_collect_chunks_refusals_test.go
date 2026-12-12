@@ -22,6 +22,7 @@ func TestGitHubTestsCollectChunksRefusesAnInvalidCall(t *testing.T) {
 		claim  Claim
 		client func(*providerfoundation.HTTPClient) *providerfoundation.HTTPClient
 		resume string
+		reason string
 		noCtx  bool
 		zero   bool
 		noEmit bool
@@ -62,6 +63,10 @@ func TestGitHubTestsCollectChunksRefusesAnInvalidCall(t *testing.T) {
 		{name: "resume cursor names no phase", claim: nativeTestClaim("github", "tests"), resume: "{}", want: ErrChunkCheckpointConflict},
 		{name: "resume cursor with a negative index", claim: nativeTestClaim("github", "tests"),
 			resume: `{"phase":"runs","index":-1}`, want: ErrChunkCheckpointConflict},
+		{name: "resume cursor breaks the cut-runs invariant", claim: nativeTestClaim("github", "tests"),
+			resume: `{"phase":"artifacts","next_url":"","index":0,"run_pages":1,"artifact_pages":1,"repo":"acme/api",` +
+				`"archives_seen":0,"archives_unreadable":0,"ro":"2026-07-20T06:30:00Z","ak":"x"}`,
+			reason: "github_tests_cut_runs", want: ErrChunkCheckpointConflict},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -88,7 +93,11 @@ func TestGitHubTestsCollectChunksRefusesAnInvalidCall(t *testing.T) {
 				emit = nil
 			}
 			err := (GitHubTestsRouteHandler{}).CollectChunks(ctx, row.claim, providerfoundation.Credential{}, client, normalizedAt, row.resume, emit)
-			if err != row.want {
+			if row.reason != "" {
+				if want := row.want.Error() + " (" + row.reason + ")"; !errors.Is(err, row.want) || err.Error() != want {
+					t.Errorf("err=%v, want %v with the reason %q", err, row.want, row.reason)
+				}
+			} else if err != row.want {
 				t.Errorf("err=%v, want exactly %v", err, row.want)
 			}
 			if doer.requests() != 0 || emitted != 0 {

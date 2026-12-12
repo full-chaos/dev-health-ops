@@ -190,6 +190,11 @@ func pinProblems(root string, rule astcensus.Rule) []string {
 	}
 	sort.Strings(dirs)
 	var out []string
+	for _, dir := range rule.Dirs {
+		if _, ok := responseReadDirFloors[dir]; !ok {
+			out = append(out, dir+": no floor")
+		}
+	}
 	for _, dir := range dirs {
 		if !slicesContains(rule.Dirs, dir) {
 			out = append(out, dir+": not a dir of the census rule")
@@ -207,6 +212,19 @@ func pinProblems(root string, rule astcensus.Rule) []string {
 		}
 	}
 	return out
+}
+
+func TestResponseReadDirPinFailsOnARuleDirWithoutAFloor(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := responseReadRule
+	rule.Dirs = append(append([]string{}, responseReadDirs...), "internal/unpinned")
+	problems := pinProblems(root, rule)
+	if len(problems) != 1 || !strings.Contains(problems[0], "internal/unpinned") {
+		t.Errorf("problems = %q, want one naming internal/unpinned", problems)
+	}
 }
 
 func TestResponseReadCensusReadsEachListedDir(t *testing.T) {

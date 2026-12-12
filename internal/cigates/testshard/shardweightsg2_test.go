@@ -261,8 +261,8 @@ func TestALegDiesOnAG2FileOfAnotherBundleOrCount(t *testing.T) {
 	}
 }
 
-// A run-guard failure (a stand-in planner whose -walls plan fails) fails the leg; it never falls back to the committed rows on
-// its own while the other legs of the run plan from the shares.
+// A G2 error (a stand-in planner whose -walls plan fails) fails the leg; it never falls back to the committed rows on its own
+// while the other legs of the run plan from the shares.
 const wallsFailingPlanner = `#!/usr/bin/env bash
 for a in "$@"; do [ "$a" != -walls ] || exit 2; done
 exec "${REAL_SHARDPLAN}" "$@"
@@ -290,12 +290,16 @@ func TestALegDiesWhenG2CannotBeComputed(t *testing.T) {
 	if realBin == "" {
 		t.Fatalf("no built planner in %s (%v)", tmp, built)
 	}
-	stand := filepath.Join(t.TempDir(), "shardplan")
-	if err := os.WriteFile(stand, []byte(wallsFailingPlanner), 0o755); err != nil {
+	// check_go.sh builds the planner into TMPDIR under a key of its sources and reuses it: the stand-in takes that name.
+	moved := filepath.Join(t.TempDir(), "shardplan")
+	if err := os.Rename(realBin, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(realBin, []byte(wallsFailingPlanner), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	dir, sha = g2Bundle(t, key, rows, total, true)
-	_, errs, err := checkGo(t, append(bundleEnv(dir, sha), "SHARDPLAN_BIN="+stand, "REAL_SHARDPLAN="+realBin), "test-shard-split-list", "1", g2Count)
+	_, errs, err := checkGo(t, append(bundleEnv(dir, sha), "TMPDIR="+tmp, "REAL_SHARDPLAN="+moved), "test-shard-split-list", "1", g2Count)
 	if err == nil || !strings.Contains(errs, "shard-weights g2: the -walls plan with the shares failed") {
 		t.Errorf("exit err %v, stderr %q; want the leg to fail and name the -walls plan", err, errs)
 	}

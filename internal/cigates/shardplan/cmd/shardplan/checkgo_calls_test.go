@@ -43,7 +43,8 @@ var checkGoPlannerFunctions = []string{
 	"check_race_shard", "check_race_weights_text", "check_race_weights_rows", "check_providersync_race_shard", "auth_leg_args",
 	"auth_leg_split_weights", "auth_leg_plan", "auth_leg_units",
 	"split_target_prefix", "go_test_name_ok", "discover_providersync_tests", "discover_split_tests", "split_plan_read",
-	"plan_providersync_test_shards", "plan_split_test_shards",
+	"plan_providersync_test_shards", "plan_split_test_shards", "integration_package_records", "integration_split_names", "plan_integration_shards",
+	"check_integration_shard_plan",
 }
 
 // checkGoPlannerSettings are the top-level settings of ci/check_go.sh the functions read, each one line.
@@ -57,6 +58,7 @@ var checkGoPlannerSettings = []string{
 	"DEV_HEALTH_GO_DAILY_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_WORKERSERVICE_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_QAPISERVER_TEST_SHARD_MANIFEST",
 	"DEV_HEALTH_GO_REMAINING_TEST_SHARD_MANIFEST", "PROVIDER_INTEGRATION_PACKAGE_KEY", "DAILY_INTEGRATION_PACKAGE_KEY",
 	"WORKERSERVICE_INTEGRATION_PACKAGE_KEY", "QAPISERVER_INTEGRATION_PACKAGE_KEY", "REMAINING_INTEGRATION_PACKAGE_KEY", "SPLIT_TEST_TARGETS",
+	"DEV_HEALTH_GO_INTEGRATION_SHARD_MANIFEST", "INTEGRATION_ISOLATED_PACKAGE_KEYS",
 }
 
 // plannerStubs replace what the families do not test: the planner build (the recording stand-in instead), the security
@@ -92,6 +94,7 @@ var plannerFamilies = []struct {
 	{"providersync", false, "(check_providersync_race_shard 2 3) >/dev/null || true"},
 	{"race-leg", false, "MODULE_DIRS=(.)\n" + `race_shard_packages() { if [ -z "${5:-}" ]; then cat "${CELL_RACE_ITEMS}"; fi; }` + "\ncheck_providersync_race_shard() { :; }\ncheck_race_shard 1 1 >/dev/null"},
 	{"split", false, splitDriver},
+	{"integration", false, integrationDriver},
 }
 
 // splitDriver plans providersync and each split target (CHAOS-15237) with their discovery I/O stubbed: a package's
@@ -116,6 +119,38 @@ for t in "${SPLIT_TEST_TARGETS[@]}"; do
 	(plan_split_test_shards "${t}") >/dev/null 2>&1 || true
 done`
 
+// integrationDriver plans and prints the integration shards (CHAOS-15236) with their discovery stubbed: the packages are the keys
+// of ci/go_integration_shards.d, a split package runs the test rows of its manifest file and twelve more names, the
+// providersync and split-target plans are stubbed to fixed shard counts, and the state reader is a no-op (the recording
+// stand-in keeps a copy of the -state temp file, so the state the plan wrote is not the real file). The matrix call still runs.
+const integrationDriver = `check_integration_coverage() {
+	local f LC_ALL=C
+	declare -ga INTEGRATION_PACKAGE_MODULES=() INTEGRATION_PACKAGES=()
+	for f in "${ROOT}"/ci/go_integration_shards.d/*.tsv; do
+		f="${f##*/}"
+		[ "${f}" != "_shards.tsv" ] || continue
+		f="${f%.tsv}"
+		INTEGRATION_PACKAGE_MODULES+=(.)
+		INTEGRATION_PACKAGES+=("./${f//__//}")
+	done
+}
+discover_integration_tagged_tests() {
+	local pkg key names
+	shift
+	declare -gA INTEGRATION_TAGGED_TESTS=() INTEGRATION_UNTAGGED_TESTS=() INTEGRATION_HOOK=()
+	for pkg in "$@"; do
+		key="${pkg#./}"
+		names="$(awk -F'\t' '$1 ~ /^Test/ {print $1}' "${ROOT}/ci/go_integration_shards.d/${key//\//__}.tsv"; printf 'TestZzCell%02d\n' 1 2 3 4 5 6 7 8 9 10 11 12)"
+		INTEGRATION_TAGGED_TESTS["${pkg}"]="${names}"$'\n'
+	done
+}
+integration_plan_read() { :; }
+plan_providersync_test_shards() { PROVIDER_TEST_SHARD_COUNT=2; }
+plan_all_split_test_shards() { DAILY_TEST_SHARD_COUNT=3; WORKERSERVICE_TEST_SHARD_COUNT=4; QAPISERVER_TEST_SHARD_COUNT=5; REMAINING_TEST_SHARD_COUNT=6; }
+INTEGRATION_AFFECTED_FILE=/cell/selection.txt
+GITHUB_OUTPUT=/cell/github-output
+(check_integration_shard_plan) >/dev/null 2>&1 || true`
+
 // recordingPlanner is the stand-in for the built planner: it keeps each call and answers it with the verb (this test binary).
 const recordingPlanner = `#!/usr/bin/env bash
 set -u
@@ -127,6 +162,7 @@ args=()
 i=0
 for a in "$@"; do
 	i=$((i + 1))
+	printf '%s\0' "${a}" >>"${call}/orig"
 	case "${a}" in
 		/dev/fd/*|"${TMPDIR}"/*) cat -- "${a}" >"${call}/file-${i}"; a="${call}/file-${i}" ;;
 	esac
@@ -171,7 +207,18 @@ type plannerCall struct {
 	family string
 	label  string
 	argv   []string
+	orig   []string
 	stdin  string
+}
+
+// origFlag is the value of a flag as the script passed it, before the stand-in replaced a temp file by its copy.
+func (c plannerCall) origFlag(name string) string {
+	for i := 1; i+1 < len(c.orig); i++ {
+		if c.orig[i] == "-"+name {
+			return c.orig[i+1]
+		}
+	}
+	return ""
 }
 
 // flags splits the call into its flags (name without the dash) and the arguments after them.
@@ -180,10 +227,14 @@ func (c plannerCall) flags() (map[string]string, []string, error) {
 	i := 1
 	for i+1 < len(c.argv) && strings.HasPrefix(c.argv[i], "-") {
 		name := strings.TrimPrefix(c.argv[i], "-")
-		if _, dup := got[name]; dup {
+		if _, dup := got[name]; dup && name != "target" && name != "split" {
 			return nil, nil, fmt.Errorf("flag -%s given twice", name)
 		}
-		got[name] = c.argv[i+1]
+		if _, dup := got[name]; dup {
+			got[name] += "\n" + c.argv[i+1]
+		} else {
+			got[name] = c.argv[i+1]
+		}
 		i += 2
 	}
 	return got, c.argv[i:], nil
@@ -221,6 +272,11 @@ func checkGoPlannerScript(t *testing.T, text string) string {
 		t.Fatal("ci/check_go.sh has no split target declarations from the split_declare_target loop to PROVIDER_TEST_SHARD_COUNT=0")
 	}
 	b.WriteString(declares + "\n")
+	denylist := regexp.MustCompile("(?m)^declare -A INTEGRATION_DENYLIST=\\(\\)$").FindString(text)
+	if denylist == "" {
+		t.Fatal("ci/check_go.sh has no declare -A INTEGRATION_DENYLIST=() line")
+	}
+	b.WriteString(denylist + "\n")
 	b.WriteString(plannerStubs)
 	return b.String()
 }
@@ -428,8 +484,9 @@ func (in recordedInputs) capturePlannerCalls(t *testing.T, text string, lists ma
 		}
 		for _, d := range dirs {
 			argv := strings.Split(strings.TrimSuffix(readFile(t, filepath.Join(r.record, d, "argv")), "\x00"), "\x00")
+			orig := strings.Split(strings.TrimSuffix(readFile(t, filepath.Join(r.record, d, "orig")), "\x00"), "\x00")
 			stdin := readFile(t, filepath.Join(r.record, d, "stdin"))
-			calls[r.family] = append(calls[r.family], plannerCall{family: r.family, label: r.label, argv: argv, stdin: stdin})
+			calls[r.family] = append(calls[r.family], plannerCall{family: r.family, label: r.label, argv: argv, orig: orig, stdin: stdin})
 		}
 	}
 	return calls
@@ -566,7 +623,58 @@ func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]p
 		sort.Strings(records)
 		expected["split"] = append(expected["split"], wantCall{verb: "split-plan", flags: flags, stdin: lineText(records)})
 	}
+	// CHAOS-15236: the integration shard plan is three calls: the check, the plan (the names of the split packages and the
+	// state file it writes) and the matrix (the same state file, the split shard counts, the selection and GITHUB_OUTPUT).
+	packages, names := in.integrationFixture(t)
+	manifest := filepath.Join(in.root, "ci", "go_integration_shards.d")
+	targets := "providersync=internal/providersync\ndaily=internal/jobs/metrics/daily\nworkerservice=internal/workerservice\nqueryapiserver=internal/queryapi/server\nremaining=internal/jobs/metrics/remaining"
+	isolated := " internal/workerservice internal/queryapi/server internal/jobs/metrics/remaining "
+	expected["integration"] = []wantCall{
+		{verb: "integration-check", flags: map[string]string{"manifest": manifest, "isolated": isolated, "deny": "", "target": targets}, stdin: packages},
+		{verb: "integration-plan", flags: map[string]string{"manifest": manifest, "isolated": isolated, "deny": "", "target": targets, "names": "@text:" + names, "state": "@any"}, stdin: packages},
+		{verb: "integration-matrix", flags: map[string]string{"state": "@any", "split": "providersync=2\ndaily=3\nworkerservice=4\nqueryapiserver=5\nremaining=6",
+			"selection": "/cell/selection.txt", "github-output": "/cell/github-output"}},
+	}
 	return expected
+}
+
+// integrationFixture is what the integration driver feeds the plan: the package records (one "module<TAB>./dir" line a file of
+// ci/go_integration_shards.d, in file name order, as the driver's glob lists them) and the names of the split packages (one
+// "key<TAB>name" line each: the test rows of the package file, then the twelve names the stub adds).
+func (in recordedInputs) integrationFixture(t *testing.T) (string, string) {
+	t.Helper()
+	dir := filepath.Join(in.root, "ci", "go_integration_shards.d")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var packages, names []string
+	for _, e := range entries {
+		file, ok := strings.CutSuffix(e.Name(), ".tsv")
+		if !ok || file == "_shards" {
+			continue
+		}
+		key := strings.ReplaceAll(file, "__", "/")
+		packages = append(packages, ".\t./"+key)
+		split := false
+		var rows []string
+		for _, f := range tableRows(t, filepath.Join(dir, e.Name())) {
+			split = split || f[0] == "split-by-test"
+			if strings.HasPrefix(f[0], "Test") {
+				rows = append(rows, f[0])
+			}
+		}
+		if !split {
+			continue
+		}
+		for i := 1; i <= 12; i++ {
+			rows = append(rows, fmt.Sprintf("TestZzCell%02d", i))
+		}
+		for _, n := range rows {
+			names = append(names, key+"\t"+n)
+		}
+	}
+	return lineText(packages), lineText(names)
 }
 
 // splitFixture is the discovered tests of one target the split family plans: its untagged and integration-tagged top-level
@@ -625,7 +733,10 @@ func (in recordedInputs) wiringProblems(t *testing.T, calls map[string][]planner
 		got, wants := calls[family], expected[family]
 		if len(got) == 0 || len(got) != len(wants) {
 			problems = append(problems, fmt.Sprintf("%s: %d call(s) captured, want %d (a family the cell does not see would pass vacuously)", family, len(got), len(wants)))
-			continue
+			if len(got) == 0 {
+				continue
+			}
+			got, wants = got[:min(len(got), len(wants))], wants[:min(len(got), len(wants))]
 		}
 		for i, c := range got {
 			w := wants[i]
@@ -667,12 +778,27 @@ func (in recordedInputs) wiringProblems(t *testing.T, calls map[string][]planner
 				problems = append(problems, fmt.Sprintf("%s: %d argument(s) after the flags, want %d", name, len(rest), want))
 			}
 			if w.stdin != "" && c.stdin != w.stdin {
-				problems = append(problems, fmt.Sprintf("%s: stdin is not the framed module listings (%d bytes, want %d)", name, len(c.stdin), len(w.stdin)))
+				problems = append(problems, fmt.Sprintf("%s: stdin is not the records the site feeds (%d bytes, want %d; first difference %s)", name, len(c.stdin), len(w.stdin), firstDifference(c.stdin, w.stdin)))
+			}
+		}
+		if family == "integration" && len(got) == 3 {
+			if plan, matrix := got[1].origFlag("state"), got[2].origFlag("state"); plan == "" || plan != matrix {
+				problems = append(problems, fmt.Sprintf("integration: -state of the matrix %q is not the state file %q the plan writes", matrix, plan))
 			}
 		}
 	}
 	sort.Strings(problems)
 	return problems
+}
+
+// firstDifference names where two texts first differ: the byte offset and what each holds there.
+func firstDifference(got, want string) string {
+	i := 0
+	for i < len(got) && i < len(want) && got[i] == want[i] {
+		i++
+	}
+	cut := func(s string) string { return strconv.Quote(s[i:min(len(s), i+60)]) }
+	return fmt.Sprintf("at %d: %s, want %s", i, cut(got), cut(want))
 }
 
 func plannerFamilyNames() []string {
@@ -685,7 +811,7 @@ func plannerFamilyNames() []string {
 
 // TestCheckGoPlannerCallsPassTheWiredValues: every planner call ci/check_go.sh makes, captured from the script (the test plan
 // over the framed module listings, the race plan of the root and the nested module, the auth plans, the missing-rows census of
-// the race leg and of race-weights-rows, the test split rows, the test, race and auth split cuts, the providersync slices, both
+// the race leg and of race-weights-rows, the integration check, plan and matrix, the test split rows, the test, race and auth split cuts, the providersync slices, both
 // unweighted-slow guards of the race legs and the test-unweighted-slow guard of the test legs), is the verb its site calls with
 // the values the awk call passed before PR2a (CHAOS-15234: the test-leg verbs with the values the bash used).
 func TestCheckGoPlannerCallsPassTheWiredValues(t *testing.T) {
@@ -728,6 +854,17 @@ func TestCheckGoPlannerCallsSeeAPlantedWiringEdit(t *testing.T) {
 		{"split -prefix", `-prefix "${prefix}"`, "-prefix DAILY", "split", "-prefix"},
 		{"split plan -manifest", `-manifest "${!manifest_var}" -unfiltered`, `-manifest "${DEV_HEALTH_GO_DAILY_TEST_SHARD_MANIFEST}" -unfiltered`, "split", "-manifest"},
 		{"providersync records", `"${PROVIDER_TEST_CLASS[${test_name}]}"`, `"integration"`, "split", "stdin"},
+		{"integration -manifest", `-manifest "${DEV_HEALTH_GO_INTEGRATION_SHARD_MANIFEST}"`, `-manifest "${ROOT}/ci"`, "integration", "-manifest"},
+		{"integration -isolated", `-isolated "${INTEGRATION_ISOLATED_PACKAGE_KEYS}"`, `-isolated ""`, "integration", "-isolated"},
+		{"integration -deny", `-deny "${!INTEGRATION_DENYLIST[*]}"`, `-deny "x"`, "integration", "-deny"},
+		{"integration -target", `-target "daily=${DAILY_INTEGRATION_PACKAGE_KEY}"`, `-target "daily=${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}"`, "integration", "-target"},
+		{"integration -names", `-names "${names}"`, `-names /dev/null`, "integration", "-names"},
+		{"integration records", `printf '%s\t%s\n' "${INTEGRATION_PACKAGE_MODULES[${index}]}"`, `printf '%s %s\n' "${INTEGRATION_PACKAGE_MODULES[${index}]}"`, "integration", "stdin"},
+		{"integration -state hand-off", `-state "${INTEGRATION_PLAN_STATE}"`, `-state "${TMPDIR}/zz-state"`, "integration", "-state"},
+		{"integration plan -state", `-state "${state}"`, `-state "${TMPDIR}/zz-state"`, "integration", "-state"},
+		{"integration -split", `-split "daily=${DAILY_TEST_SHARD_COUNT}"`, `-split "daily=${REMAINING_TEST_SHARD_COUNT}"`, "integration", "-split"},
+		{"integration -selection", `-selection "${INTEGRATION_AFFECTED_FILE}"`, `-selection "${GITHUB_OUTPUT}"`, "integration", "-selection"},
+		{"integration -github-output", `-github-output "${GITHUB_OUTPUT}"`, `-github-output "${INTEGRATION_AFFECTED_FILE}"`, "integration", "-github-output"},
 	} {
 		if strings.Count(text, plant.from) != 1 {
 			t.Fatalf("%s: ci/check_go.sh holds %q %d times, not once: update this plant", plant.name, plant.from, strings.Count(text, plant.from))

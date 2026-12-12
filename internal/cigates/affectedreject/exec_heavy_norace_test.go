@@ -12,15 +12,8 @@ func TestGoAffectedIntegrationPlannerRejectsMalformedSelections(t *testing.T) {
 	t.Parallel()
 	script := scriptPath(t, "ci/check_go.sh")
 	scenarios := affectedPlannerRejectScenarios()
+	// The four rejections (an unplanned package, a count mismatch, a duplicate key, an unknown first line) and their planted
+	// defects are units of the planner: TestIntegrationMatrixRefusals (internal/cigates/shardplan). This cell keeps the real
+	// scenarios through ci/check_go.sh.
 	assertAllPass(t, script, scenarios)
-	assertPlantsCaught(t, script, scenarios, []plant{
-		pc("unplanned package accepted", `|| die "affected selection names '${line}', which is not a planned integration package"`, `|| true`,
-			"planner_rejects_an_unplanned_package", "accepted"),
-		pc("count mismatch accepted", `|| die "affected selection declares ${declared} package(s) but lists ${count}"`, `|| true`,
-			"planner_rejects_a_count_mismatch", "accepted"),
-		pc("duplicate key accepted", `|| die "affected selection lists '${line}' more than once"`, `|| true`,
-			"planner_rejects_a_duplicate_key", "accepted"),
-		pc("unknown first line accepted", `*) die "INTEGRATION_AFFECTED_FILE ${file} has an unknown first line '${first}'" ;;`, `*) return 0 ;;`,
-			"planner_rejects_an_unknown_first_line", "accepted"),
-	})
 }

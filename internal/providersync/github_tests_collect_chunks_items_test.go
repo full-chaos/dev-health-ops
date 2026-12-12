@@ -27,9 +27,7 @@ func TestGitHubTestsCollectChunksRunItemDecodeNamesTheRunsRoute(t *testing.T) {
 		}
 		result := collectChunksRunOf(t, collectChunksSpec{claim: openWindowClaim(), doer: doer})
 		requireItemRouteFailure(t, result.err, githubRunsRoute)
-		if len(result.emissions) != 0 {
-			t.Errorf("emissions=%d, want none", len(result.emissions))
-		}
+		collectChunksWantExit(t, result, doer, 2, nil)
 	})
 	t.Run("artifacts phase", func(t *testing.T) {
 		t.Parallel()
@@ -42,9 +40,7 @@ func TestGitHubTestsCollectChunksRunItemDecodeNamesTheRunsRoute(t *testing.T) {
 		}
 		result := collectChunksRunOf(t, collectChunksSpec{claim: openWindowClaim(), doer: doer})
 		requireItemRouteFailure(t, result.err, githubRunsRoute)
-		if got, want := collectChunksKinds(t, result.emissions), []string{"runs", "runs"}; !slices.Equal(got, want) {
-			t.Errorf("emissions=%q, want %q: the runs only, none from the artifacts phase", got, want)
-		}
+		collectChunksWantExit(t, result, doer, 5, []string{"runs", "runs"})
 	})
 }
 
@@ -62,9 +58,7 @@ func TestGitHubTestsCollectChunksJobItemDecodeStaysBare(t *testing.T) {
 	if result.err != providerfoundation.ErrNormalizationInvalid {
 		t.Errorf("err=%v, want exactly providerfoundation.ErrNormalizationInvalid", result.err)
 	}
-	if len(result.emissions) != 0 {
-		t.Errorf("emissions=%d, want none", len(result.emissions))
-	}
+	collectChunksWantExit(t, result, doer, 3, nil)
 	if lines := collectChunksMetricLines(result.metrics, "dev_health_provider_per_run_truncation_total"); len(lines) != 0 {
 		t.Errorf("truncation metric lines=%q, want none", lines)
 	}
@@ -100,9 +94,7 @@ func TestGitHubTestsCollectChunksRunsPolicyTransportErrorEmitsNoTruncation(t *te
 		if result.err == nil || result.err.Error() != "provider request failed: transient route=/repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks reason=other" {
 			t.Errorf("err=%v, want the transport error of the policy read", result.err)
 		}
-		if len(result.emissions) != 0 {
-			t.Errorf("emissions=%d, want none: the run is not emitted", len(result.emissions))
-		}
+		collectChunksWantExit(t, result, doer, 4, nil)
 		if lines := collectChunksMetricLines(result.metrics, metricName); len(lines) != 0 {
 			t.Errorf("truncation metric lines=%q, want none", lines)
 		}

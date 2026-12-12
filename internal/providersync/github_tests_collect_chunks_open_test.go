@@ -121,9 +121,7 @@ func TestGitHubTestsCollectChunksOpenReaderErrorsFailTheUnit(t *testing.T) {
 		if result.err != backlogFailure || reader.calls != 0 {
 			t.Errorf("err=%v reads=%d, want exactly the backlog error and no row read", result.err, reader.calls)
 		}
-		if slices.Contains(collectChunksKinds(t, result.emissions), "final") {
-			t.Error("a final emission came after the failed cap read")
-		}
+		collectChunksWantExit(t, result, doer, 5, []string{"runs", "artifacts"})
 	})
 	t.Run("rows read fails", func(t *testing.T) {
 		t.Parallel()
@@ -133,9 +131,7 @@ func TestGitHubTestsCollectChunksOpenReaderErrorsFailTheUnit(t *testing.T) {
 		if result.err != runsFailure || reader.backlogs != 1 {
 			t.Errorf("err=%v cap reads=%d, want exactly the rows error after one cap read", result.err, reader.backlogs)
 		}
-		if slices.Contains(collectChunksKinds(t, result.emissions), "final") {
-			t.Error("a final emission came after the failed rows read")
-		}
+		collectChunksWantExit(t, result, doer, 5, []string{"runs", "artifacts"})
 	})
 	t.Run("cursor with a cap does not read it again", func(t *testing.T) {
 		t.Parallel()
@@ -148,6 +144,7 @@ func TestGitHubTestsCollectChunksOpenReaderErrorsFailTheUnit(t *testing.T) {
 		if result.err != runsFailure || reader.backlogs != 0 {
 			t.Errorf("err=%v cap reads=%d, want the rows error and no cap read", result.err, reader.backlogs)
 		}
+		collectChunksWantExit(t, result, doer, 1, nil)
 	})
 }
 
@@ -163,9 +160,10 @@ func TestGitHubTestsCollectChunksOpenCursorWithBadAfterStartedConflicts(t *testi
 	if result.err != ErrChunkCheckpointConflict {
 		t.Errorf("err=%v, want exactly ErrChunkCheckpointConflict", result.err)
 	}
-	if reader.calls != 0 || len(result.emissions) != 0 {
-		t.Errorf("reads=%d emissions=%d, want none of either", reader.calls, len(result.emissions))
+	if reader.calls != 0 {
+		t.Errorf("reads=%d, want none", reader.calls)
 	}
+	collectChunksWantExit(t, result, doer, 1, nil)
 }
 
 // CHAOS-15383: the open phase logs a run that is gone, a stop at the rate floor, and its own end, each with its attributes.
@@ -235,9 +233,7 @@ func TestGitHubTestsCollectChunksCanceledContextEmitsNoPartialRun(t *testing.T) 
 		if want := "provider request failed: transient route=/repos/{owner}/{repo}/actions/runs/{run}/jobs reason=canceled"; result.err == nil || result.err.Error() != want {
 			t.Errorf("err=%v, want %q", result.err, want)
 		}
-		if len(result.emissions) != 0 {
-			t.Errorf("emissions=%d, want none: the run whose jobs read was cut is not emitted", len(result.emissions))
-		}
+		collectChunksWantExit(t, result, doer, 3, nil)
 	})
 	t.Run("by-id read of an open run", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -254,10 +250,6 @@ func TestGitHubTestsCollectChunksCanceledContextEmitsNoPartialRun(t *testing.T) 
 		if want := "provider request failed: transient route=/repos/{owner}/{repo}/actions/runs/{run} reason=canceled"; result.err == nil || result.err.Error() != want {
 			t.Errorf("err=%v, want %q", result.err, want)
 		}
-		for _, kind := range collectChunksKinds(t, result.emissions) {
-			if kind == "open" || kind == "final" {
-				t.Errorf("emission of kind %q after the cancellation, want none", kind)
-			}
-		}
+		collectChunksWantExit(t, result, doer, 6, []string{"runs", "artifacts"})
 	})
 }

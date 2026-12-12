@@ -3,7 +3,6 @@ package providersync
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
@@ -32,9 +31,10 @@ func TestGitHubTestsCollectChunksArtifactListingDecodeFailures(t *testing.T) {
 		return strings.HasPrefix(request.URL.Path, "/repos/acme/api/actions/runs/") && strings.HasSuffix(request.URL.Path, "/artifacts")
 	}
 	rows := []struct {
-		name   string
-		answer func(*http.Request) *http.Response
-		check  func(*testing.T, error)
+		name     string
+		answer   func(*http.Request) *http.Response
+		check    func(*testing.T, error)
+		requests int
 	}{
 		{"listing fails", func(request *http.Request) *http.Response {
 			if !listsArtifacts(request) {
@@ -49,7 +49,7 @@ func TestGitHubTestsCollectChunksArtifactListingDecodeFailures(t *testing.T) {
 			if want := "provider request failed: transient status=500 route=/repos/{owner}/{repo}/actions/runs/{run}/artifacts"; err.Error() != want {
 				t.Errorf("err text=%q, want %q", err.Error(), want)
 			}
-		}},
+		}, 8},
 		{"artifact item does not decode", func(request *http.Request) *http.Response {
 			if !listsArtifacts(request) {
 				return nil
@@ -57,7 +57,7 @@ func TestGitHubTestsCollectChunksArtifactListingDecodeFailures(t *testing.T) {
 			return collectChunksStatus(request, http.StatusOK, `{"artifacts":[[]]}`)
 		}, func(t *testing.T, err error) {
 			requireItemRouteFailure(t, err, githubRunArtifactsRoute)
-		}},
+		}, 8},
 		{"artifact without an id", func(request *http.Request) *http.Response {
 			if !listsArtifacts(request) {
 				return nil
@@ -67,7 +67,7 @@ func TestGitHubTestsCollectChunksArtifactListingDecodeFailures(t *testing.T) {
 			if err != providerfoundation.ErrNormalizationInvalid {
 				t.Errorf("err=%v, want exactly providerfoundation.ErrNormalizationInvalid", err)
 			}
-		}},
+		}, 8},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -78,9 +78,7 @@ func TestGitHubTestsCollectChunksArtifactListingDecodeFailures(t *testing.T) {
 				t.Fatal("err=nil, want the unit to fail")
 			}
 			row.check(t, result.err)
-			if got, want := collectChunksKinds(t, result.emissions), []string{"runs", "runs", "runs", "runs"}; !slices.Equal(got, want) {
-				t.Errorf("emissions=%q, want %q: the runs only", got, want)
-			}
+			collectChunksWantExit(t, result, doer, row.requests, []string{"runs", "runs", "runs", "runs"})
 		})
 	}
 }
@@ -117,7 +115,5 @@ func TestGitHubTestsCollectChunksAdmissionFailureFailsTheUnit(t *testing.T) {
 	if zips != 2 {
 		t.Errorf("zip requests=%d, want the probe and the one failed range read", zips)
 	}
-	if got, want := collectChunksKinds(t, result.emissions), []string{"runs", "runs"}; !slices.Equal(got, want) {
-		t.Errorf("emissions=%q, want %q: the runs only", got, want)
-	}
+	collectChunksWantExit(t, result, doer, 8, []string{"runs", "runs"})
 }

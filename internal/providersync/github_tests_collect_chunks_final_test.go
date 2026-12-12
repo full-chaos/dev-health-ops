@@ -92,9 +92,10 @@ func TestGitHubTestsCollectChunksDoneResumeKeepsTheTotalityGate(t *testing.T) {
 	t.Run("one archive readable", func(t *testing.T) {
 		doer, _ := collectChunksListingDoer(t, nil)
 		result := collectChunksRunOf(t, collectChunksSpec{claim: claim, doer: doer, resume: doneCursor(t, 2, 1)})
-		if result.err != nil || len(result.emissions) != 1 || !result.emissions[0].Final {
-			t.Errorf("err=%v emissions=%d, want the one final emission", result.err, len(result.emissions))
+		if result.err != nil {
+			t.Errorf("err=%v, want none", result.err)
 		}
+		collectChunksWantExit(t, result, doer, 0, []string{"final"})
 	})
 }
 

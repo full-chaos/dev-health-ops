@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -241,6 +242,17 @@ func collectChunksKinds(t *testing.T, emissions []ChunkRouteEmission) []string {
 		kinds = append(kinds, collectChunksKindOf(t, emission))
 	}
 	return kinds
+}
+
+// collectChunksWantExit checks the exact request count of a call and the exact kinds of its emissions, in order.
+func collectChunksWantExit(t *testing.T, result collectChunksResult, doer *collectChunksDoer, wantRequests int, wantKinds []string) {
+	t.Helper()
+	if got := doer.requests(); got != wantRequests {
+		t.Errorf("requests=%d, want %d", got, wantRequests)
+	}
+	if got := collectChunksKinds(t, result.emissions); !slices.Equal(got, wantKinds) {
+		t.Errorf("emissions=%q, want %q", got, wantKinds)
+	}
 }
 
 // collectChunksFullLines renders each record as "LEVEL message key=value ..." with every attribute, in the order it was logged.

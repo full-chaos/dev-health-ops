@@ -7,8 +7,8 @@ import (
 )
 
 // github_team_catalog_guards_test.go pins the semantics (team-lead ruling,
-// 2026-08-28) for GitHub's own wrappers of the two fail-safe guards Linear
-// already has -- teamDriftMembershipViewConflictsWithManualState (CHAOS-4431 codex
+// 2026-08-28) for GitHub's use of the two fail-safe guards Linear already
+// has -- the shared teamDriftMembershipViewConflictsWithManualState (CHAOS-4431 codex
 // review finding #6, ROUND 2 corrected shape: member-scoped, not
 // pair-scoped -- see team_membership_conflict_guard.go's doc comment) and
 // applyGitHubTeamSyncPolicyGuard (finding #3). Plain unit tests: no build

@@ -3,13 +3,11 @@ package providersync
 import (
 	"context"
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
-	"github.com/google/uuid"
 )
 
 const (
@@ -37,38 +35,14 @@ type pagerDutyBusinessServicePayload struct {
 // share the ClickHouse table, so source_entity_type and service_type are both
 // part of the row's typed identity and ordering input.
 type pagerDutyBusinessServiceRow struct {
-	OrgID                  string     `json:"org_id"`
-	Provider               string     `json:"provider"`
-	ProviderInstanceID     string     `json:"provider_instance_id"`
-	SourceEntityType       string     `json:"source_entity_type"`
-	ExternalID             string     `json:"external_id"`
-	SourceVersionAt        time.Time  `json:"source_version_at"`
-	SourceRevision         *big.Int   `json:"source_revision"`
-	SourceConflictKey      string     `json:"source_conflict_key"`
-	IngestRevision         *big.Int   `json:"ingest_revision"`
-	OrderingContract       uint8      `json:"ordering_contract"`
-	ID                     string     `json:"id"`
-	SourceID               *uuid.UUID `json:"source_id"`
-	SourceURL              *string    `json:"source_url"`
-	SourceEventAt          *time.Time `json:"source_event_at"`
-	SourceEventID          *string    `json:"source_event_id"`
-	ObservedAt             time.Time  `json:"observed_at"`
-	LastSynced             time.Time  `json:"last_synced"`
-	RawStatus              *string    `json:"raw_status"`
-	RawSeverity            *string    `json:"raw_severity"`
-	RawPriority            *string    `json:"raw_priority"`
-	NormalizedStatus       *string    `json:"normalized_status"`
-	NormalizedSeverity     *string    `json:"normalized_severity"`
-	NormalizedPriority     *string    `json:"normalized_priority"`
-	RelationshipProvenance *string    `json:"relationship_provenance"`
-	RelationshipConfidence *float64   `json:"relationship_confidence"`
-	Name                   string     `json:"name"`
-	Description            *string    `json:"description"`
-	ServiceType            *string    `json:"service_type"`
-	OwningTeamID           *string    `json:"owning_team_id"`
-	EscalationPolicyID     *string    `json:"escalation_policy_id"`
-	IsDeleted              bool       `json:"is_deleted"`
-	DeletedAt              *time.Time `json:"deleted_at"`
+	operationalRowMeta
+	Name               string     `json:"name"`
+	Description        *string    `json:"description"`
+	ServiceType        *string    `json:"service_type"`
+	OwningTeamID       *string    `json:"owning_team_id"`
+	EscalationPolicyID *string    `json:"escalation_policy_id"`
+	IsDeleted          bool       `json:"is_deleted"`
+	DeletedAt          *time.Time `json:"deleted_at"`
 }
 
 // PagerDutyBusinessServicesRouteHandler owns source collection and canonical
@@ -214,10 +188,13 @@ func normalizePagerDutyBusinessService(
 	}
 	serviceType := "business"
 	row := pagerDutyBusinessServiceRow{
-		OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
-		SourceEntityType: "business_service", ExternalID: externalID,
-		SourceVersionAt: sourceVersionAt, SourceURL: sourceURL,
-		ObservedAt: normalizedAt, LastSynced: normalizedAt, Name: name,
+		operationalRowMeta: operationalRowMeta{
+			OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
+			SourceEntityType: "business_service", ExternalID: externalID,
+			SourceVersionAt: sourceVersionAt, SourceURL: sourceURL,
+			ObservedAt: normalizedAt, LastSynced: normalizedAt,
+		},
+		Name:        name,
 		Description: payload.Description, ServiceType: &serviceType,
 	}
 	if err := fillPagerDutyBusinessServiceOrdering(&row); err != nil {

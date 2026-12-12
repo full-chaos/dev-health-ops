@@ -290,6 +290,12 @@ func TestRunRefusesBadArguments(t *testing.T) {
 		{[]string{"rows", "--root"}, "usage: venueplan"},
 		{[]string{"triggers", "--rot", w}, "usage: venueplan"},
 		{[]string{"registry", "--root", ""}, "usage: venueplan"},
+		{[]string{"skips"}, "usage: venueplan"},
+		{[]string{"skips", "--json", w, "--ledger", w}, "usage: venueplan"},
+		{[]string{"skips", "--log", w, "--ledger", w, "TestA"}, "usage: venueplan"},
+		{[]string{"skips", "--json", w, "--ledgr", w, "TestA"}, "usage: venueplan"},
+		{[]string{"skips", "--json", w, "--ledger", w, "TestA", ""}, "usage: venueplan"},
+		{[]string{"known-summary", "x"}, "usage: venueplan"},
 	} {
 		var out, errb bytes.Buffer
 		code := venueplan.Run(c.args, strings.NewReader("internal/a\tTestA1\n"), &out, &errb)

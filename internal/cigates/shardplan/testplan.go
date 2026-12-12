@@ -101,7 +101,7 @@ func TestPlan(c TestPlanConfig, in string) Result {
 	for _, m := range mods {
 		pc := Config{
 			Mod: m.modpath, Shard: c.Shard, Count: c.Count, Weights: c.Weights, Pin: c.Pin, Splits: c.Splits, Tests: c.Tests,
-			Serial: strings.TrimPrefix(c.Serial, m.modpath+"/"), Chain: "1", Defw: "1", Walls: c.Walls,
+			Serial: strings.TrimPrefix(c.Serial, m.modpath+"/"), Chain: "1", Defw: "1", Walls: c.Walls, DecimalTests: c.DecimalTests,
 		}
 		if m.dir == "." {
 			pc.Tapart = c.Tapart

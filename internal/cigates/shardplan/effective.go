@@ -1,7 +1,9 @@
 package shardplan
 
 import (
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -101,7 +103,7 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 		parsed[s.name] = parsedRows
 	}
 	out := map[string]string{}
-	out[EffectiveTestWeights] = overlay(c.TestWeights, 1, parsed[TestPackagesTable], false, nil)
+	out[EffectiveTestWeights] = overlay(c.TestWeights, 1, parsed[TestPackagesTable], wholeWeight(false), nil)
 	var artTest, artRace strings.Builder
 	sources := map[string]string{}
 	for key := range splitKeys(c.Splits) {
@@ -115,19 +117,19 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 		}
 	}
 	out[EffectiveTestSplitWeights] = c.TestSplitWeights.Text
-	overlayTests := testRows != nil
+	overlayTests, testWeight := testRows != nil, wholeWeight(false)
 	if c.Shares {
-		overlayTests = len(testSplit) > 0
+		overlayTests, testWeight = len(testSplit) > 0, shareWeight
 	}
 	if overlayTests {
-		out[EffectiveTestSplitWeights] = overlay(c.TestSplitWeights, 2, testRows, false, testSplit)
+		out[EffectiveTestSplitWeights] = overlay(c.TestSplitWeights, 2, testRows, testWeight, testSplit)
 	}
 	out[EffectiveRaceSplitWeights] = c.RaceSplitWeights.Text
 	if _, ok := parsed[RaceTestsTable]; ok {
-		out[EffectiveRaceSplitWeights] = overlay(c.RaceSplitWeights, 2, parsed[RaceTestsTable], true, splitKeys(c.Rsplits))
+		out[EffectiveRaceSplitWeights] = overlay(c.RaceSplitWeights, 2, parsed[RaceTestsTable], wholeWeight(true), splitKeys(c.Rsplits))
 	}
-	artifactOnly(&artTest, testRows, false, testSplit, committedKeys(c.TestSplitWeights, 2))
-	artifactOnly(&artRace, parsed[RaceTestsTable], true, splitKeys(c.Rsplits), committedKeys(c.RaceSplitWeights, 2))
+	artifactOnly(&artTest, testRows, testWeight, testSplit, committedKeys(c.TestSplitWeights, 2))
+	artifactOnly(&artRace, parsed[RaceTestsTable], wholeWeight(true), splitKeys(c.Rsplits), committedKeys(c.RaceSplitWeights, 2))
 	out[EffectiveTestArtifactTests] = artTest.String()
 	out[EffectiveRaceArtifactTests] = artRace.String()
 	out[EffectiveSplitSource] = writeSplitSource(sources)
@@ -136,7 +138,7 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 
 // pickShares reads the v2 shares and their validation rows and sets the source of each test split package in sources: the
 // shares plan a package only when its validation row has a streak of ValidationMinStreak and an age of ValidationMaxAge
-// at most, its share weights sum to SharesSumLow .. SharesSumHigh of its package weight (the artifact row, else the
+// at most, its unrounded share values (shareValue) sum to SharesSumLow .. SharesSumHigh of its package weight (the artifact row, else the
 // committed row), and every committed split row of SharesCoverSeconds or more names a test that has a share. The first
 // check that fails is the reason. Every v2 table that is present is read first: a row that does not read is an error
 // (exit 2), also when the other table is missing; then a table that is missing or has no row (WeightsMerge always writes
@@ -169,9 +171,14 @@ func (c EffectiveConfig) pickShares(pkgRows map[string]weightsRow, sources map[s
 		}
 		return nil, picked, Result{}
 	}
-	sum := map[string]int{}
-	for k, r := range shares {
-		sum[strings.SplitN(k, "\t", 2)[0]] += weightOf(r.values, false)
+	sum := map[string]float64{}
+	keys := make([]string, 0, len(shares))
+	for k := range shares {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		sum[strings.SplitN(k, "\t", 2)[0]] += shareValue(shares[k].values)
 	}
 	committedWeight := map[string]float64{}
 	for _, f := range rows(c.TestWeights) {
@@ -193,8 +200,8 @@ func (c EffectiveConfig) pickShares(pkgRows map[string]weightsRow, sources map[s
 		if r, ok := pkgRows[key]; ok {
 			pw = float64(weightOf(r.values, false))
 		}
-		if s := float64(sum[key]); pw <= 0 || s < SharesSumLow*pw || s > SharesSumHigh*pw {
-			sources[key] = "committed\tform shares " + itoa(sum[key]) + " package " + NumString(pw)
+		if s := round2(sum[key]); pw <= 0 || s < SharesSumLow*pw || s > SharesSumHigh*pw {
+			sources[key] = "committed\tform shares " + strconv.FormatFloat(s, 'f', -1, 64) + " package " + NumString(pw)
 			continue
 		}
 		if name, secs := uncoveredRow(c.TestSplitWeights, key, shares); name != "" {
@@ -233,7 +240,32 @@ func writeSplitSource(sources map[string]string) string {
 	return b.String()
 }
 
-func artifactRows(rows map[string]weightsRow, race bool, split map[string]bool) []string {
+// rowWeight writes the weight of an artifact row: a whole number (weightOf) for the v1 tables, the unrounded share for the
+// v2 shares.
+type rowWeight func(values []float64) string
+
+func wholeWeight(race bool) rowWeight {
+	return func(values []float64) string { return itoa(weightOf(values, race)) }
+}
+
+// shareValue is the median of a share row's values, unrounded: two decimals, at least 0.01 s (CHAOS-15209 S3c, pm ruling on
+// the share weight floor: a floor of 1 s per row weighed a package of many sub-second tests far over its wall).
+func shareValue(values []float64) float64 {
+	s := append([]float64(nil), values...)
+	sort.Float64s(s)
+	n := len(s)
+	m := s[n/2]
+	if n%2 == 0 {
+		m = (s[n/2-1] + s[n/2]) / 2
+	}
+	return math.Max(round2(m), 0.01)
+}
+
+func shareWeight(values []float64) string {
+	return strconv.FormatFloat(shareValue(values), 'f', -1, 64)
+}
+
+func artifactRows(rows map[string]weightsRow, weight rowWeight, split map[string]bool) []string {
 	var keys []string
 	for k := range rows {
 		if split != nil && !split[strings.SplitN(k, "\t", 2)[0]] {
@@ -244,7 +276,7 @@ func artifactRows(rows map[string]weightsRow, race bool, split map[string]bool) 
 	sort.Strings(keys)
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, k+"\t"+itoa(weightOf(rows[k].values, race)))
+		out = append(out, k+"\t"+weight(rows[k].values))
 	}
 	return out
 }
@@ -261,8 +293,8 @@ func committedKeys(t Table, keyFields int) map[string]bool {
 }
 
 // artifactOnly writes the artifact rows whose key the committed table lacks: only those may be forgiven by -lax-tests.
-func artifactOnly(b *strings.Builder, rows map[string]weightsRow, race bool, split map[string]bool, committed map[string]bool) {
-	for _, line := range artifactRows(rows, race, split) {
+func artifactOnly(b *strings.Builder, rows map[string]weightsRow, weight rowWeight, split map[string]bool, committed map[string]bool) {
+	for _, line := range artifactRows(rows, weight, split) {
 		if committed[line[:strings.LastIndex(line, "\t")]] {
 			continue
 		}
@@ -272,7 +304,7 @@ func artifactOnly(b *strings.Builder, rows map[string]weightsRow, race bool, spl
 
 // overlay writes the committed rows (an overridden key takes the artifact weight) and then the artifact rows the
 // committed table lacks, in sorted order. keyFields is 1 (package) or 2 (package, test).
-func overlay(committed Table, keyFields int, art map[string]weightsRow, race bool, split map[string]bool) string {
+func overlay(committed Table, keyFields int, art map[string]weightsRow, weight rowWeight, split map[string]bool) string {
 	var b strings.Builder
 	b.WriteString("# effective shard weights (CHAOS-15209, shardplan weights-effective): artifact rows over the committed table\n")
 	seen := map[string]bool{}
@@ -284,12 +316,12 @@ func overlay(committed Table, keyFields int, art map[string]weightsRow, race boo
 		key := strings.Join(f[:keyFields], "\t")
 		if r, ok := art[key]; ok && (split == nil || split[f[0]]) {
 			seen[key] = true
-			b.WriteString(key + "\t" + itoa(weightOf(r.values, race)) + "\n")
+			b.WriteString(key + "\t" + weight(r.values) + "\n")
 			continue
 		}
 		b.WriteString(strings.Join(f, "\t") + "\n")
 	}
-	for _, line := range artifactRows(art, race, split) {
+	for _, line := range artifactRows(art, weight, split) {
 		key := line[:strings.LastIndex(line, "\t")]
 		if !seen[key] {
 			b.WriteString(line + "\n")

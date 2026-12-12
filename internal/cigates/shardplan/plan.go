@@ -277,7 +277,7 @@ func (p *planner) readTables() error {
 	}
 	for _, f := range rows(c.Tests) {
 		named := len(f) == 3 && (strings.HasPrefix(f[1], "Test") || strings.HasPrefix(f[1], "Example") || strings.HasPrefix(f[1], "Fuzz"))
-		if !named || !allDigits(f[2]) || Num(f[2]) < 1 {
+		if !named || !testRowWeight(f[2], c.DecimalTests) {
 			return errors.New("bad test row: " + strings.Join(f, "\t"))
 		}
 		k := nameKey{f[0], f[1]}
@@ -291,6 +291,16 @@ func (p *planner) readTables() error {
 		p.tname[f[0]] = append(p.tname[f[0]], f[1])
 	}
 	return nil
+}
+
+// testRowWeight is the -tests weight rule: a whole number of at least 1, or with decimal (the unrounded v2 shares,
+// CHAOS-15209 S3c) also digits with one or two decimals, at least 0.01.
+func testRowWeight(s string, decimal bool) bool {
+	if allDigits(s) && Num(s) >= 1 {
+		return true
+	}
+	whole, frac, ok := strings.Cut(s, ".")
+	return decimal && ok && allDigits(whole) && allDigits(frac) && len(frac) <= 2 && Num(s) >= 0.01
 }
 
 // readPlacementTables reads the solo and apart tables (after names mode in the script).

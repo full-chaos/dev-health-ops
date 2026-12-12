@@ -25,6 +25,14 @@ func TestTheJobTimeoutVerbPrintsTheTimeoutOrTheRefusalLine(t *testing.T) {
 	}
 }
 
+func TestJobTimeoutWithNoNowRefuses(t *testing.T) {
+	t.Parallel()
+	out, errs, code := runVerb(t, "", "job-timeout", "-min", "22", "-cap", "25", "-start", "1700000000", "-ci", "0")
+	if want := "shardplan job-timeout: -now is required\n"; out != "" || errs != want || code != 2 {
+		t.Errorf("stdout %q, stderr %q, exit %d; want the usage line %q and exit 2", out, errs, code, want)
+	}
+}
+
 func TestTheAuthRaceTimeoutVerbPrintsMinutesOrTheDieLine(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

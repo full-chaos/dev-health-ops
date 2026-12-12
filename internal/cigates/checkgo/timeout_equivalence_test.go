@@ -53,6 +53,11 @@ func TestJobTimeoutEqualsTheShellFunction(t *testing.T) {
 		{"a negative remaining refuses", "22", "25", t0, 1500, false, "", exhausted + "1500" + kept},
 		{"0 minutes under a cap", "0", "25", t0, 0, false, "0s", ""},
 		{"a 0 min cap refuses at once", "1", "0", t0, 0, false, "", "check_go.sh: job time budget exhausted before this go test call (its limit is 1m): cap 0m, elapsed 0" + kept},
+		{"minutes with a leading zero", "010", "", "", 0, false, "", noMinutes},
+		{"minutes 08", "08", "", "", 0, false, "", noMinutes},
+		{"minutes over int64", "9223372036854775808", "", "", 0, false, "", noMinutes},
+		{"a cap with a leading zero", "22", "025", t0, 0, false, "", "check_go.sh: CHECK_GO_JOB_CAP_MIN must be a whole number of minutes, got '025'"},
+		{"a cap over int64", "22", "9223372036854775808", t0, 0, false, "", "check_go.sh: CHECK_GO_JOB_CAP_MIN must be a whole number of minutes, got '9223372036854775808'"},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()

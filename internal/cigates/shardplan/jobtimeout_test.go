@@ -28,6 +28,11 @@ func TestJobTimeoutKeepsTheConstantUnderTheBudgetAndRefusesWithTheShellLines(t *
 		{"one second left is one second", "22", "25", "1700000000", t0 + 1319, false, "1s", ""},
 		{"no second left refuses", "22", "25", "1700000000", t0 + 1320, false, "", "check_go.sh: job time budget exhausted before this go test call (its limit is 22m): cap 25m, elapsed 1320s, 3 min kept back; the call is not started"},
 		{"a negative budget names the elapsed seconds", "5", "25", "1700000000", t0 + 2000, false, "", "check_go.sh: job time budget exhausted before this go test call (its limit is 5m): cap 25m, elapsed 2000s, 3 min kept back; the call is not started"},
+		{"minutes 010 refuses", "010", "", "", t0, false, "", "check_go.sh: job_go_test_timeout needs a whole number of minutes"},
+		{"minutes 08 refuses", "08", "", "", t0, false, "", "check_go.sh: job_go_test_timeout needs a whole number of minutes"},
+		{"minutes over int64 refuses", "9223372036854775808", "", "", t0, false, "", "check_go.sh: job_go_test_timeout needs a whole number of minutes"},
+		{"cap 025 refuses", "22", "025", "1700000000", t0, false, "", "check_go.sh: CHECK_GO_JOB_CAP_MIN must be a whole number of minutes, got '025'"},
+		{"cap over int64 refuses", "22", "9223372036854775808", "1700000000", t0, false, "", "check_go.sh: CHECK_GO_JOB_CAP_MIN must be a whole number of minutes, got '9223372036854775808'"},
 	} {
 		got, err := shardplan.JobTimeout(tc.min, tc.cap, tc.start, tc.now, tc.ci)
 		gotErr := ""

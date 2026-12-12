@@ -1,7 +1,6 @@
 # Every file under internal/cigates/shardplan/cmd/shardplan/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
 # python-recorded set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
 # header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-ed534b9256306757bdacc4e2486e99b231118009ca3fc919a302a6e28948496b	hand-written	integration-manifest.txt
 e1113d05a8f41d717c008337750e0c6b97f6c8faa8e4ecd2d5492adadf800bfa	hand-written	main-35339eb789e5.txt
 35e0a4f81832557e86ce4911103822d6a8a21ff8d82698d58e6a419e98c6417b	hand-written	main-94118805db96.txt
 b25b090252c8b8e8a748083c2a5d1023f859f7d827099ee46d7e926d7a8a86dd	hand-written	main-b5b4b8b0836e.txt

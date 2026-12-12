@@ -1947,12 +1947,11 @@ func TestIntegrationManifestDriftAndDuplicatePackagesFailLoudly(t *testing.T) {
 	}
 }
 
-func TestAnIsolatedPackageKeyMatchingNothingFailsLoudlyAndWorkerserviceIsASingleton(t *testing.T) {
+// The isolated packages (internal/workerservice, internal/queryapi/server, internal/jobs/metrics/remaining) each hold a shard row of
+// their own in the real plan. An isolated key that matches no package is refused by the planner: TestIntegrationCheckRefusals
+// (internal/cigates/shardplan).
+func TestTheIsolatedPackagesEachHoldAShardOfTheirOwn(t *testing.T) {
 	t.Parallel()
-	r := runCheckGoSharding(t, shardEnv{extra: []string{"DEV_HEALTH_GO_INTEGRATION_ISOLATED_KEYS=internal/workerservice internal/queryapi/server internal/nosuchpackage"}}, "integration-shard-plan")
-	if r.code == 0 || !strings.Contains(r.stderr, "isolated integration package 'internal/nosuchpackage' matches no discovered package") {
-		t.Fatalf("an unmatched isolated key: exit %d: %s", r.code, r.stderr)
-	}
 	stdout, _ := realPlan(t)
 	byShard := map[string][]string{}
 	for _, l := range strings.Split(stdout, "\n") {
@@ -1975,7 +1974,8 @@ func TestAnIsolatedPackageKeyMatchingNothingFailsLoudlyAndWorkerserviceIsASingle
 
 // A shard takes at most one part of a package (CHAOS-14453): two parts of one package run in one go test and add up, so a
 // stack of two parts of 360 s made a shard of 554 s of one package. Every split package sits in exactly N shards, and a
-// manifest with fewer open packages shards than parts of a package fails the plan instead of stacking them.
+// manifest with fewer open packages shards than parts of a package fails the plan instead of stacking them
+// (TestIntegrationPartSkipsAShardThatHoldsAPartOfTheSamePackage, internal/cigates/shardplan).
 func TestAShardTakesAtMostOnePartOfASplitPackage(t *testing.T) {
 	t.Parallel()
 	root := rootOf(t)
@@ -2011,24 +2011,6 @@ func TestAShardTakesAtMostOnePartOfASplitPackage(t *testing.T) {
 			t.Errorf("%s has %d part(s) and sits in %d shard(s): a shard holds two parts of it", key, n, len(shardsOf[key]))
 		}
 	}
-	// Three open shards (six in all: three isolated shards) cannot hold the four parts of a package.
-	planted := regexp.MustCompile(`(?m)^shards\t[0-9]+$`).ReplaceAllString(original, "shards\t6")
-	if planted == original {
-		t.Fatal("the manifest has no shards row to plant")
-	}
-	r := runCheckGoSharding(t, shardEnv{manifest: writeTemp(t, "stacked.tsv", planted)}, "integration-shard-plan")
-	if r.code == 0 || !strings.Contains(r.stderr, "integration shard plan has no shard left for") {
-		t.Errorf("more parts than open shards: exit %d: %s", r.code, r.stderr)
-	}
-}
-
-func writeTemp(t *testing.T, name, body string) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return p
 }
 
 func declaredImage(t *testing.T, constant string) string {

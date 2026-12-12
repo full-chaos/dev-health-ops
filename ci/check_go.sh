@@ -1321,7 +1321,7 @@ GO_TEST_SHARD_WALL_WARN_SECONDS="${GO_TEST_SHARD_WALL_WARN_SECONDS:-600}"
 GO_TEST_SHARD_WALL_FAIL_SECONDS="${GO_TEST_SHARD_WALL_FAIL_SECONDS:-900}"
 
 # shardplan_bin prints the path of internal/cigates/shardplan/cmd/shardplan (the shard planners: plan, cut, providersync, missing-rows,
-# unweighted-slow, test-plan, test-split-rows, test-unweighted-slow, split-manifest, split-plan) built from this tree, building it once per source and Go version, as
+# unweighted-slow, test-plan, test-split-rows, test-unweighted-slow, split-manifest, split-plan, integration-check, integration-plan, integration-matrix) built from this tree, building it once per source and Go version, as
 # gotestfuncs_bin builds its tool. The program imports the standard library and internal/cigates/shardplan only
 # (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
 SHARDPLAN_BIN=""
@@ -3115,14 +3115,12 @@ declare -A INTEGRATION_SHARD_WEIGHTS=()
 declare -A INTEGRATION_SHARD_BY_KEY=()
 # Split-by-test packages of the packages target (CHAOS-13520): a package file in ci/go_integration_shards.d with a
 # `split-by-test N` row runs as N parts (sets of its top-level tests) that the same longest-first plan places like packages.
-# SPLIT_KEYS: key -> N. SPLIT_PART: "key|name" -> part. SPLIT_TEST_SECONDS: "key|name" -> measured seconds (the file's test rows). SPLIT_NAMES: key -> the
-# newline list of names its shards run. SPLIT_UNIT_SHARD: "key|name" -> shard. SPLIT_SHARDS: key -> " s1 s2 ... ".
-# SPLIT_SHARD_WEIGHT: "key|shard" -> the summed unit weight of the key in that shard.
+# integration_plan_read fills them from the state of shardplan integration-plan. SPLIT_KEYS: key -> N. SPLIT_NAMES: key -> the newline list
+# of names its shards run. SPLIT_UNIT_SHARD: "key|name" -> shard. SPLIT_SHARDS: key -> " s1 s2 ... ". SPLIT_SHARD_WEIGHT: "key|shard" -> the
+# summed unit weight of the key in that shard.
 declare -A INTEGRATION_SPLIT_KEYS=()
-declare -A INTEGRATION_SPLIT_TEST_SECONDS=()
 declare -A INTEGRATION_SPLIT_NAMES=()
 declare -A INTEGRATION_SPLIT_UNIT_SHARD=()
-declare -A INTEGRATION_SPLIT_PART=()
 declare -A INTEGRATION_SPLIT_SHARDS=()
 declare -A INTEGRATION_SPLIT_SHARD_WEIGHT=()
 # is_assoc NAME: true when NAME is an associative array here. A harness that loads only some functions of this script has no
@@ -3145,10 +3143,6 @@ declare -A INTEGRATION_DISCOVERY_HOOK=()
 # failure above FAIL.
 INTEGRATION_SHARD_WALL_WARN_SECONDS="${DEV_HEALTH_GO_INTEGRATION_SHARD_WALL_WARN_SECONDS:-600}"
 INTEGRATION_SHARD_WALL_FAIL_SECONDS="${DEV_HEALTH_GO_INTEGRATION_SHARD_WALL_FAIL_SECONDS:-900}"
-declare -A AFFECTED_KEYS=()
-AFFECTED_FILTER_ACTIVE=0
-declare -a INTEGRATION_SHARD_TOTALS=()
-declare -a INTEGRATION_SHARD_PACKAGE_COUNTS=()
 declare -a INTEGRATION_SHARD_NON_PROVIDER_COUNTS=()
 INTEGRATION_SHARD_COUNT=0
 PROVIDER_INTEGRATION_PACKAGE_KEY="internal/providersync"
@@ -3764,421 +3758,123 @@ check_integration_coverage() {
     "${total}" "${#denylist_seen[@]}" "$((total - ${#denylist_seen[@]}))"
 }
 
-# load_integration_shard_manifest validates the manifest's syntax only. The
-# package-set equality check happens in plan_integration_shards after live
-# discovery, so neither the manifest nor the source scan can silently stand in
-# for the other.
-#
-# The manifest is a DIRECTORY of row files (CHAOS-6926): one file per package,
-# named for its key with "/" written "__", holding exactly one package row, plus
-# `_shards.tsv` with the one `shards` row. Two PRs that touch different packages
-# therefore touch different files and never conflict, where every PR used to edit
-# neighbouring lines of one sorted file. A single file is still accepted as a
-# manifest (the tests build small ones); it is then read as one file with any
-# number of rows.
-load_integration_shard_manifest() {
-  local manifest="${DEV_HEALTH_GO_INTEGRATION_SHARD_MANIFEST}"
-  local -a files=()
-  local file base as_dir=0
+# The integration shard plan (CHAOS-15236) runs through cmd/shardplan (internal/cigates/shardplan): integration-check reads the
+# manifest, a DIRECTORY of row files (CHAOS-6926: one file per package, named for its key with "/" written "__", holding exactly one
+# package row, plus _shards.tsv with the one shards row; a single file is still accepted) and checks it against the discovered
+# packages, integration-plan cuts the split-by-test packages into parts, places parts and packages longest first and prints the plan,
+# and integration-matrix prints the matrix. Discovery stays here: the packages (discover_integration_packages) and the names a
+# split-by-test package runs (discover_integration_tagged_tests).
 
-  INTEGRATION_SHARD_WEIGHTS=()
-  INTEGRATION_SPLIT_KEYS=()
-  INTEGRATION_SPLIT_TEST_SECONDS=()
+# integration_package_records prints the discovered packages, one "module<TAB>./dir" line each, in discovery order.
+integration_package_records() {
+  local index
+  for index in "${!INTEGRATION_PACKAGES[@]}"; do
+    printf '%s\t%s\n' "${INTEGRATION_PACKAGE_MODULES[${index}]}" "${INTEGRATION_PACKAGES[${index}]}"
+  done
+}
+
+# integration_split_names FILE MODULE PKG...: appends to FILE one "key<TAB>name" line for each name the split-by-test packages PKG
+# of MODULE run: the integration-tagged names, and the untagged ones too when a tag-only hook makes the package run whole.
+integration_split_names() {
+  local file="$1" module_dir="$2" pkg key name names
+  shift 2
+  discover_integration_tagged_tests "${module_dir}" "$@"
+  for pkg in "$@"; do
+    key="${module_dir}/${pkg#./}"
+    key="${key#./}"
+    names="${INTEGRATION_TAGGED_TESTS[${pkg}]-}"
+    [ -z "${INTEGRATION_HOOK[${pkg}]+set}" ] || names+="${INTEGRATION_UNTAGGED_TESTS[${pkg}]-}"
+    while IFS= read -r name; do
+      [ -z "${name}" ] || printf '%s\t%s\n' "${key}" "${name}"
+    done <<<"${names}" >>"${file}"
+  done
+}
+
+# integration_plan_read FILE: the state the runners and the matrix read (INTEGRATION_SHARD_COUNT, _WEIGHTS, _BY_KEY,
+# _NON_PROVIDER_COUNTS, INTEGRATION_SPLIT_KEYS, _NAMES, _UNIT_SHARD, _SHARDS and _SHARD_WEIGHT) from the state shardplan
+# integration-plan wrote: a frame line, then one tab-separated row per fact.
+integration_plan_read() {
+  local file="$1" kind first second third shard
   INTEGRATION_SHARD_COUNT=0
-  SHARDS_SEEN=0
-  if [ -d "${manifest}" ]; then
-    as_dir=1
-    # C-locale glob order (function-local, restored on return), so the order of the
-    # files and of the diagnostics does not depend on the host locale.
-    local LC_ALL=C
-    files=("${manifest}"/*.tsv)
-    [ -e "${files[0]:-}" ] || die "integration shard manifest directory has no *.tsv files: ${manifest}"
-  elif [ -f "${manifest}" ]; then
-    files=("${manifest}")
-  else
-    die "integration shard manifest not found: ${manifest}"
-  fi
-
-  for file in "${files[@]}"; do
-    base="${file##*/}"
-    load_integration_shard_manifest_file "${file}" "${as_dir}" "${base}"
-  done
-
-  [ "${SHARDS_SEEN}" -eq 1 ] \
-    || die "integration shard manifest must declare one 'shards' row"
-  [ "${INTEGRATION_SHARD_COUNT}" -ge 2 ] \
-    || die "integration shard manifest must declare at least two shards"
-}
-
-# load_integration_shard_manifest_file FILE AS_DIR BASENAME reads one manifest file.
-# In directory mode a file holds exactly one package row and is named for its key
-# ('_shards.tsv' holds the shards row instead), so a key cannot hide in a
-# misnamed file and two PRs adding the same package collide on the file name.
-#
-# Below its package row, a package may have a `split-by-test<TAB>N` row (CHAOS-13520, N >= 2): the package then runs as N
-# parts, each a set of the top-level test names its shards select, that the same plan places like packages; and below that,
-# `<TestName><TAB><seconds>` rows, the measured seconds of its slow tests (unlisted tests share what is left of the package
-# weight). Such a row belongs to the package row above it (in a single manifest file as in a package file); one with no
-# package row above it, or a test row with no split row above it, fails.
-load_integration_shard_manifest_file() {
-  local file="$1" as_dir="$2" base="$3"
-  local line_number=0 key value extra package_rows=0 file_key=""
-
-  while IFS=$'\t ' read -r key value extra; do
-    line_number=$((line_number + 1))
-    case "${key}" in
-      ""|\#*) continue ;;
-    esac
-    if [ -n "${extra}" ]; then
-      die "integration shard manifest ${file}:${line_number} must contain exactly two fields"
-    fi
-    case "${value}" in
-      ""|*[!0-9]*)
-        die "integration shard manifest ${file}:${line_number} has non-numeric value '${value}'"
-        ;;
-    esac
-    if [ "${value}" -le 0 ]; then
-      die "integration shard manifest ${file}:${line_number} values must be positive"
-    fi
-
-    if [ "${key}" = "shards" ]; then
-      if [ "${as_dir}" -eq 1 ] && [ "${base}" != "_shards.tsv" ]; then
-        die "integration shard manifest ${file}:${line_number}: the 'shards' row belongs in _shards.tsv"
-      fi
-      [ "${SHARDS_SEEN}" -eq 0 ] \
-        || die "integration shard manifest declares 'shards' more than once"
-      SHARDS_SEEN=1
-      INTEGRATION_SHARD_COUNT="${value}"
-      continue
-    fi
-    if [ "${key}" = "split-by-test" ] || [[ "${key}" =~ ^(Test|Fuzz|Example)[A-Za-z0-9_]*$ ]]; then
-      { [ "${as_dir}" -eq 0 ] || [ "${base}" != "_shards.tsv" ]; } \
-        || die "integration shard manifest ${file}:${line_number}: _shards.tsv holds only the 'shards' row"
-      [ -n "${file_key}" ] \
-        || die "integration shard manifest ${file}:${line_number}: a '${key}' row belongs below its package row"
-      if [ "${key}" = "split-by-test" ]; then
-        [ "${value}" -ge 2 ] || die "integration shard manifest ${file}:${line_number}: split-by-test needs at least 2 parts, got '${value}'"
-        [ -z "${INTEGRATION_SPLIT_KEYS[${file_key}]+set}" ] || die "integration shard manifest ${file}:${line_number}: split-by-test more than once for '${file_key}'"
-        INTEGRATION_SPLIT_KEYS["${file_key}"]="${value}"
-      else
-        [ -n "${INTEGRATION_SPLIT_KEYS[${file_key}]+set}" ] \
-          || die "integration shard manifest ${file}:${line_number}: test rows need a split-by-test row above them"
-        [ -z "${INTEGRATION_SPLIT_TEST_SECONDS[${file_key}|${key}]+set}" ] \
-          || die "integration shard manifest ${file}:${line_number}: test '${key}' more than once for '${file_key}'"
-        INTEGRATION_SPLIT_TEST_SECONDS["${file_key}|${key}"]="${value}"
-      fi
-      continue
-    fi
-    if [ "${as_dir}" -eq 1 ]; then
-      [ "${base}" != "_shards.tsv" ] \
-        || die "integration shard manifest ${file}:${line_number}: _shards.tsv holds only the 'shards' row"
-      [ "${base}" = "${key//\//__}.tsv" ] \
-        || die "integration shard manifest ${file}:${line_number}: the row for '${key}' must live in ${key//\//__}.tsv"
-      package_rows=$((package_rows + 1))
-      [ "${package_rows}" -eq 1 ] \
-        || die "integration shard manifest ${file}:${line_number}: one package row per file"
-    fi
-    if [ -n "${INTEGRATION_SHARD_WEIGHTS[${key}]+set}" ]; then
-      die "integration shard manifest lists '${key}' more than once"
-    fi
-    INTEGRATION_SHARD_WEIGHTS["${key}"]="${value}"
-    file_key="${key}"
-  done < "${file}"
-
-  if [ "${as_dir}" -eq 1 ] && [ "${base}" != "_shards.tsv" ] && [ "${package_rows}" -eq 0 ]; then
-    die "integration shard manifest ${file} holds no package row"
-  fi
-}
-
-# plan_integration_split_units (CHAOS-13520): for every split-by-test package, the names its shards run (what
-# run_integration_packages selects: the integration-only names, every name when a tag-only hook makes it run whole) in
-# INTEGRATION_SPLIT_NAMES, cut into the package's N parts by longest-first (ties by name; the lightest part, the lowest
-# number on a tie, takes the next name) in INTEGRATION_SPLIT_PART, and one "weight<TAB>key<TAB>#part" row per part in
-# INTEGRATION_SPLIT_UNIT_ROWS. A name's weight is its measured row, else an even share of what the measured rows leave of
-# the package weight (at least 1), so a new test joins the lightest part with no manifest edit. A measured row that names
-# no such test fails, as do more parts than names and a split of a package that already has its own test shards or an
-# isolated one.
-plan_integration_split_units() {
-  local index module_dir pkg key name names weight measured unmeasured left share row parts part best
-  local -a pkgs=() keys=() part_total=()
-  local -A key_found=() by_module=() here=()
-  INTEGRATION_SPLIT_NAMES=()
-  INTEGRATION_SPLIT_PART=()
-  INTEGRATION_SPLIT_UNIT_ROWS=""
-  [ "${#INTEGRATION_SPLIT_KEYS[@]}" -gt 0 ] || return 0
-  for index in "${!INTEGRATION_PACKAGES[@]}"; do
-    module_dir="${INTEGRATION_PACKAGE_MODULES[${index}]}"
-    pkg="${INTEGRATION_PACKAGES[${index}]}"
-    key="${module_dir}/${pkg#./}"
-    key="${key#./}"
-    [ -n "${INTEGRATION_SPLIT_KEYS[${key}]+set}" ] || continue
-    key_found["${key}"]=1
-    by_module["${module_dir}"]+="${pkg}"$'\n'
-  done
-  mapfile -t keys < <(printf '%s\n' "${!INTEGRATION_SPLIT_KEYS[@]}" | LC_ALL=C sort)
-  for key in "${keys[@]}"; do
-    [ -n "${key_found[${key}]+set}" ] || die "split-by-test package '${key}' matches no discovered integration package"
-    case " ${PROVIDER_INTEGRATION_PACKAGE_KEY} ${DAILY_INTEGRATION_PACKAGE_KEY} ${WORKERSERVICE_INTEGRATION_PACKAGE_KEY} ${QAPISERVER_INTEGRATION_PACKAGE_KEY} ${REMAINING_INTEGRATION_PACKAGE_KEY} " in
-      *" ${key} "*) die "split-by-test package '${key}' already runs as its own test shards" ;;
-    esac
-    case "${INTEGRATION_ISOLATED_PACKAGE_KEYS}" in
-      *" ${key} "*) die "split-by-test package '${key}' is an isolated package" ;;
-    esac
-  done
-  for module_dir in $(printf '%s\n' "${!by_module[@]}" | LC_ALL=C sort); do
-    mapfile -t pkgs < <(printf '%s' "${by_module[${module_dir}]}")
-    discover_integration_tagged_tests "${module_dir}" "${pkgs[@]}"
-    for pkg in "${pkgs[@]}"; do
-      key="${module_dir}/${pkg#./}"
-      key="${key#./}"
-      names="${INTEGRATION_TAGGED_TESTS[${pkg}]-}"
-      [ -z "${INTEGRATION_HOOK[${pkg}]+set}" ] || names+="${INTEGRATION_UNTAGGED_TESTS[${pkg}]-}"
-      names="$(printf '%s' "${names}" | grep -v '^$' | LC_ALL=C sort -u || true)"
-      [ -n "${names}" ] || die "split-by-test package '${key}' selects no test"
-      INTEGRATION_SPLIT_NAMES["${key}"]="${names}"
-    done
-  done
-  for key in "${keys[@]}"; do
-    here=()
-    measured=0
-    unmeasured=0
-    while IFS= read -r name; do
-      here["${name}"]=1
-      if [ -n "${INTEGRATION_SPLIT_TEST_SECONDS[${key}|${name}]+set}" ]; then
-        row="${INTEGRATION_SPLIT_TEST_SECONDS[${key}|${name}]}"
-        measured=$((measured + row))
-      else
-        unmeasured=$((unmeasured + 1))
-      fi
-    done <<<"${INTEGRATION_SPLIT_NAMES[${key}]}"
-    for row in "${!INTEGRATION_SPLIT_TEST_SECONDS[@]}"; do
-      [ "${row%%|*}" = "${key}" ] || continue
-      [ -n "${here[${row#*|}]+set}" ] \
-        || die "integration shard manifest: '${key}' has a test row for '${row#*|}', which its shards do not run"
-    done
-    parts="${INTEGRATION_SPLIT_KEYS[${key}]}"
-    [ "${parts}" -le "${#here[@]}" ] \
-      || die "split-by-test package '${key}' declares ${parts} parts but its shards run ${#here[@]} test(s)"
-    weight="${INTEGRATION_SHARD_WEIGHTS[${key}]}"
-    left=$((weight - measured))
-    share=1
-    if [ "${unmeasured}" -gt 0 ] && [ "${left}" -gt "${unmeasured}" ]; then
-      share=$(((left + unmeasured - 1) / unmeasured))
-    fi
-    part_total=()
-    for ((part = 1; part <= parts; part++)); do part_total[part]=0; done
-    while IFS=$'\t' read -r weight name; do
-      best=1
-      for ((part = 2; part <= parts; part++)); do
-        if [ "${part_total[${part}]}" -lt "${part_total[${best}]}" ]; then best="${part}"; fi
-      done
-      INTEGRATION_SPLIT_PART["${key}|${name}"]="${best}"
-      part_total[best]=$((part_total[best] + weight))
-    done < <(
-      while IFS= read -r name; do
-        printf '%s\t%s\n' "${INTEGRATION_SPLIT_TEST_SECONDS[${key}|${name}]:-${share}}" "${name}"
-      done <<<"${INTEGRATION_SPLIT_NAMES[${key}]}" | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2
-    )
-    printf 'integration split package %s: %d test(s) in %d part(s), %d measured, weight %ss, unmeasured test weight %ss\n' \
-      "${key}" "${#here[@]}" "${parts}" "$((${#here[@]} - unmeasured))" "${INTEGRATION_SHARD_WEIGHTS[${key}]}" "${share}"
-    for ((part = 1; part <= parts; part++)); do
-      INTEGRATION_SPLIT_UNIT_ROWS+="${part_total[${part}]}"$'\t'"${key}"$'\t'"#${part}"$'\n'
-    done
-  done
-  INTEGRATION_SPLIT_UNIT_ROWS="${INTEGRATION_SPLIT_UNIT_ROWS%$'\n'}"
-}
-
-# plan_integration_place_split_unit WEIGHT KEY #PART: puts one part of a split-by-test package on the lightest open shard
-# (lowest number on a tie), the rule a whole package follows, and every name of that part with it. A shard that already
-# holds a part of the same package is skipped (CHAOS-14453): two parts of one package run in one go test and add up, so the
-# shard's wall follows their sum. Reads closed_shards of plan_integration_shards.
-plan_integration_place_split_unit() {
-  local weight="$1" key="$2" part="${3#\#}" shard selected_shard=0 selected_total=0 name
-  for ((shard = 1; shard <= INTEGRATION_SHARD_COUNT; shard++)); do
-    case "${closed_shards}" in *" ${shard} "*) continue ;; esac
-    case "${INTEGRATION_SPLIT_SHARDS[${key}]- }" in *" ${shard} "*) continue ;; esac
-    if [ "${selected_shard}" -eq 0 ] || [ "${INTEGRATION_SHARD_TOTALS[${shard}]}" -lt "${selected_total}" ]; then
-      selected_shard="${shard}"
-      selected_total="${INTEGRATION_SHARD_TOTALS[${shard}]}"
-    fi
-  done
-  [ "${selected_shard}" -ne 0 ] || die "integration shard plan has no shard left for '${key}' part ${part}"
-  while IFS= read -r name; do
-    [ "${INTEGRATION_SPLIT_PART[${key}|${name}]}" = "${part}" ] || continue
-    INTEGRATION_SPLIT_UNIT_SHARD["${key}|${name}"]="${selected_shard}"
-  done <<<"${INTEGRATION_SPLIT_NAMES[${key}]}"
-  INTEGRATION_SHARD_TOTALS[selected_shard]=$((INTEGRATION_SHARD_TOTALS[selected_shard] + weight))
-  case "${INTEGRATION_SPLIT_SHARDS[${key}]- }" in
-    *" ${selected_shard} "*) ;;
-    *)
-      INTEGRATION_SPLIT_SHARDS["${key}"]="${INTEGRATION_SPLIT_SHARDS[${key}]- }${selected_shard} "
-      INTEGRATION_SHARD_PACKAGE_COUNTS[selected_shard]=$((INTEGRATION_SHARD_PACKAGE_COUNTS[selected_shard] + 1))
-      INTEGRATION_SHARD_NON_PROVIDER_COUNTS[selected_shard]=$((INTEGRATION_SHARD_NON_PROVIDER_COUNTS[selected_shard] + 1))
-      ;;
-  esac
-  INTEGRATION_SPLIT_SHARD_WEIGHT["${key}|${selected_shard}"]=$((${INTEGRATION_SPLIT_SHARD_WEIGHT[${key}|${selected_shard}]:-0} + weight))
-}
-
-# check_integration_split_partition: every name of every split-by-test package sits in exactly one shard of 1..COUNT.
-check_integration_split_partition() {
-  local key name shard placed
-  for key in "${!INTEGRATION_SPLIT_KEYS[@]}"; do
-    placed=0
-    while IFS= read -r name; do
-      shard="${INTEGRATION_SPLIT_UNIT_SHARD[${key}|${name}]:-0}"
-      { [ "${shard}" -ge 1 ] && [ "${shard}" -le "${INTEGRATION_SHARD_COUNT}" ]; } \
-        || die "integration shard plan placed no shard for '${key}' test '${name}'"
-      case "${INTEGRATION_SPLIT_SHARDS[${key}]-}" in *" ${shard} "*) ;; *) die "integration shard plan lost shard ${shard} of '${key}'" ;; esac
-      placed=$((placed + 1))
-    done <<<"${INTEGRATION_SPLIT_NAMES[${key}]}"
-    [ "${placed}" -gt 0 ] || die "integration shard plan placed no test of split-by-test package '${key}'"
-  done
-}
-
-# plan_integration_shards performs deterministic longest-processing-time-first
-# assignment from the checked-in weights. Package paths break equal-weight
-# ties; the lowest-numbered shard breaks equal-load ties. A single dominant
-# package therefore stays isolated while the remaining packages balance across
-# the other jobs. Every call starts with fresh source discovery and exact
-# manifest equality, preserving the 25/25, zero-denylist contract independently
-# in every matrix runner.
-plan_integration_shards() {
-  check_integration_coverage
-  load_integration_shard_manifest
-
-  local index module_dir pkg key reason manifest_key
-  local runnable_count=0
-  local shard selected_shard selected_total weight
-  declare -A discovered_run_packages=()
-
-  for index in "${!INTEGRATION_PACKAGES[@]}"; do
-    module_dir="${INTEGRATION_PACKAGE_MODULES[${index}]}"
-    pkg="${INTEGRATION_PACKAGES[${index}]}"
-    key="${module_dir}/${pkg#./}"
-    key="${key#./}"
-    if reason="$(integration_denylist_reason "${key}")"; then
-      continue
-    fi
-    discovered_run_packages["${key}"]=1
-    runnable_count=$((runnable_count + 1))
-    if [ -z "${INTEGRATION_SHARD_WEIGHTS[${key}]+set}" ]; then
-      die "integration shard manifest is missing discovered package '${key}'"
-    fi
-  done
-
-  for manifest_key in "${!INTEGRATION_SHARD_WEIGHTS[@]}"; do
-    if [ -z "${discovered_run_packages[${manifest_key}]+set}" ]; then
-      die "integration shard manifest names undiscovered or denylisted package '${manifest_key}'"
-    fi
-  done
-  local isolated_key
-  for isolated_key in ${INTEGRATION_ISOLATED_PACKAGE_KEYS}; do
-    if [ -z "${discovered_run_packages[${isolated_key}]+set}" ]; then
-      die "isolated integration package '${isolated_key}' matches no discovered package"
-    fi
-  done
-  if [ "${#INTEGRATION_SHARD_WEIGHTS[@]}" -ne "${runnable_count}" ]; then
-    die "integration shard manifest/package count mismatch after equality validation"
-  fi
-  if [ "${INTEGRATION_SHARD_COUNT}" -gt "${runnable_count}" ]; then
-    die "integration shard manifest declares more shards than runnable packages"
-  fi
-
+  INTEGRATION_SHARD_WEIGHTS=()
   INTEGRATION_SHARD_BY_KEY=()
-  INTEGRATION_SHARD_TOTALS=()
-  INTEGRATION_SHARD_PACKAGE_COUNTS=()
   INTEGRATION_SHARD_NON_PROVIDER_COUNTS=()
+  INTEGRATION_SPLIT_KEYS=()
+  INTEGRATION_SPLIT_NAMES=()
   INTEGRATION_SPLIT_UNIT_SHARD=()
   INTEGRATION_SPLIT_SHARDS=()
   INTEGRATION_SPLIT_SHARD_WEIGHT=()
+  IFS=$'\t' read -r kind first <"${file}" || true
+  [ "${kind}" = "integration-plan-state" ] || die "shardplan integration-plan wrote no state in ${file}"
+  while IFS=$'\t' read -r kind first second third; do
+    case "${kind}" in
+      shards) INTEGRATION_SHARD_COUNT="${first}" ;;
+      weight) INTEGRATION_SHARD_WEIGHTS["${first}"]="${second}" ;;
+      by) INTEGRATION_SHARD_BY_KEY["${first}"]="${second}" ;;
+      nonprovider) INTEGRATION_SHARD_NON_PROVIDER_COUNTS["${first}"]="${second}" ;;
+      split) INTEGRATION_SPLIT_KEYS["${first}"]="${second}" ;;
+      name)
+        if [ -n "${INTEGRATION_SPLIT_NAMES[${first}]+set}" ]; then
+          INTEGRATION_SPLIT_NAMES["${first}"]+=$'\n'"${second}"
+        else
+          INTEGRATION_SPLIT_NAMES["${first}"]="${second}"
+        fi
+        INTEGRATION_SPLIT_UNIT_SHARD["${first}|${second}"]="${third}"
+        ;;
+      shardsof) INTEGRATION_SPLIT_SHARDS["${first}"]=" ${second} " ;;
+      splitweight) INTEGRATION_SPLIT_SHARD_WEIGHT["${first}|${second}"]="${third}" ;;
+      integration-plan-state|target) ;;
+      *) die "shardplan integration-plan wrote an unknown state row '${kind}' in ${file}" ;;
+    esac
+  done <"${file}"
   for ((shard = 1; shard <= INTEGRATION_SHARD_COUNT; shard++)); do
-    INTEGRATION_SHARD_TOTALS[shard]=0
-    INTEGRATION_SHARD_PACKAGE_COUNTS[shard]=0
-    INTEGRATION_SHARD_NON_PROVIDER_COUNTS[shard]=0
+    [ -n "${INTEGRATION_SHARD_NON_PROVIDER_COUNTS[${shard}]+set}" ] || INTEGRATION_SHARD_NON_PROVIDER_COUNTS[shard]=0
   done
+}
 
-  plan_integration_split_units
-  local units="${INTEGRATION_SPLIT_UNIT_ROWS}"
-  local isolated closed_shards=" " name
-  while IFS=$'\t' read -r weight key name; do
-    if [ -n "${name}" ]; then
-      plan_integration_place_split_unit "${weight}" "${key}" "${name}"
-      continue
-    fi
-    isolated=0
-    case "${INTEGRATION_ISOLATED_PACKAGE_KEYS}" in *" ${key} "*) isolated=1 ;; esac
-    selected_shard=0
-    selected_total=0
-    for ((shard = 1; shard <= INTEGRATION_SHARD_COUNT; shard++)); do
-      case "${closed_shards}" in *" ${shard} "*) continue ;; esac
-      if [ "${isolated}" -eq 1 ] && [ "${INTEGRATION_SHARD_PACKAGE_COUNTS[${shard}]}" -ne 0 ]; then
-        continue
-      fi
-      if [ "${selected_shard}" -eq 0 ] || [ "${INTEGRATION_SHARD_TOTALS[${shard}]}" -lt "${selected_total}" ]; then
-        selected_shard="${shard}"
-        selected_total="${INTEGRATION_SHARD_TOTALS[${shard}]}"
-      fi
-    done
-    [ "${selected_shard}" -ne 0 ] \
-      || die "integration shard plan has no shard left for '${key}'"
-    if [ "${isolated}" -eq 1 ]; then
-      closed_shards+="${selected_shard} "
-    fi
-    INTEGRATION_SHARD_BY_KEY["${key}"]="${selected_shard}"
-    INTEGRATION_SHARD_TOTALS[selected_shard]=$((
-      INTEGRATION_SHARD_TOTALS[selected_shard] + weight
-    ))
-    INTEGRATION_SHARD_PACKAGE_COUNTS[selected_shard]=$((
-      INTEGRATION_SHARD_PACKAGE_COUNTS[selected_shard] + 1
-    ))
-    if [ "${key}" != "${PROVIDER_INTEGRATION_PACKAGE_KEY}" ] \
-      && [ "${key}" != "${DAILY_INTEGRATION_PACKAGE_KEY}" ] \
-      && [ "${key}" != "${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}" ] \
-      && [ "${key}" != "${QAPISERVER_INTEGRATION_PACKAGE_KEY}" ] \
-      && [ "${key}" != "${REMAINING_INTEGRATION_PACKAGE_KEY}" ]; then
-      INTEGRATION_SHARD_NON_PROVIDER_COUNTS[selected_shard]=$((
-        INTEGRATION_SHARD_NON_PROVIDER_COUNTS[selected_shard] + 1
-      ))
-    fi
-  done < <(
-    {
-      for key in "${!INTEGRATION_SHARD_WEIGHTS[@]}"; do
-        [ -z "${INTEGRATION_SPLIT_KEYS[${key}]+set}" ] || continue
-        printf '%s\t%s\n' "${INTEGRATION_SHARD_WEIGHTS[${key}]}" "${key}"
-      done
-      [ -z "${units}" ] || printf '%s\n' "${units}"
-    } | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2 -k3,3
+# plan_integration_shards: the discovered packages and the manifest must be the same set (shardplan integration-check), then the
+# split-by-test packages are discovered and shardplan integration-plan plans and prints (longest-processing-time-first; package
+# paths break equal-weight ties, the lowest-numbered shard equal-load ties; a single dominant package stays isolated while the
+# others balance across the other jobs). Every call starts with fresh source discovery and exact manifest equality, preserving the
+# 25/25, zero-denylist contract independently in every matrix runner. A caller that declares INTEGRATION_PLAN_STATE local gets the
+# path of the state file back (check_integration_shard_plan); otherwise the file is removed.
+plan_integration_shards() {
+  local planner keys state names module_dir pkg last_module="" rc=0
+  local -a pkgs=()
+  check_integration_coverage
+  shardplan_bin >/dev/null
+  planner="${SHARDPLAN_BIN}"
+  local -a flags=(
+    -manifest "${DEV_HEALTH_GO_INTEGRATION_SHARD_MANIFEST}" -isolated "${INTEGRATION_ISOLATED_PACKAGE_KEYS}" -deny "${!INTEGRATION_DENYLIST[*]}"
+    -target "providersync=${PROVIDER_INTEGRATION_PACKAGE_KEY}" -target "daily=${DAILY_INTEGRATION_PACKAGE_KEY}"
+    -target "workerservice=${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}" -target "queryapiserver=${QAPISERVER_INTEGRATION_PACKAGE_KEY}"
+    -target "remaining=${REMAINING_INTEGRATION_PACKAGE_KEY}"
   )
-  check_integration_split_partition
-
-  printf 'integration shard plan: %d shard(s), %d package(s)\n' \
-    "${INTEGRATION_SHARD_COUNT}" "${runnable_count}"
-  for ((shard = 1; shard <= INTEGRATION_SHARD_COUNT; shard++)); do
-    printf 'integration shard %d: estimated %ds, %d package(s)\n' \
-      "${shard}" \
-      "${INTEGRATION_SHARD_TOTALS[${shard}]}" \
-      "${INTEGRATION_SHARD_PACKAGE_COUNTS[${shard}]}"
-    for index in "${!INTEGRATION_PACKAGES[@]}"; do
-      module_dir="${INTEGRATION_PACKAGE_MODULES[${index}]}"
-      pkg="${INTEGRATION_PACKAGES[${index}]}"
-      key="${module_dir}/${pkg#./}"
-      key="${key#./}"
-      if [ "${INTEGRATION_SHARD_BY_KEY[${key}]:-0}" -eq "${shard}" ]; then
-        printf '  SHARD %d %s weight=%ss\n' \
-          "${shard}" "${key}" "${INTEGRATION_SHARD_WEIGHTS[${key}]}"
-      fi
-      case "${INTEGRATION_SPLIT_SHARDS[${key}]-}" in
-        *" ${shard} "*)
-          printf '  SHARD-SPLIT-PACKAGE %d %s weight=%ss\n' "${shard}" "${key}" "${INTEGRATION_SPLIT_SHARD_WEIGHT[${key}|${shard}]}"
-          while IFS= read -r name; do
-            [ -n "${name}" ] || continue
-            [ "${INTEGRATION_SPLIT_UNIT_SHARD[${key}|${name}]}" -eq "${shard}" ] || continue
-            printf '  SHARD-SPLIT-UNIT %d %s %s\n' "${shard}" "${key}" "${name}"
-          done <<<"${INTEGRATION_SPLIT_NAMES[${key}]}"
-          ;;
-      esac
-    done
-  done
+  keys="$(integration_package_records | "${planner}" integration-check "${flags[@]}")" || exit 2
+  names="$(mktemp "${TMPDIR:-/tmp}/dev-health-integration-names.XXXXXX")" || die "no temp file for the integration split names"
+  state="$(mktemp "${TMPDIR:-/tmp}/dev-health-integration-state.XXXXXX")" || die "no temp file for the integration plan state"
+  while IFS=$'\t' read -r module_dir pkg _; do
+    [ -n "${module_dir}" ] || continue
+    if [ "${module_dir}" != "${last_module}" ] && [ "${#pkgs[@]}" -gt 0 ]; then
+      integration_split_names "${names}" "${last_module}" "${pkgs[@]}"
+      pkgs=()
+    fi
+    last_module="${module_dir}"
+    pkgs+=("${pkg}")
+  done <<<"${keys}"
+  [ "${#pkgs[@]}" -eq 0 ] || integration_split_names "${names}" "${last_module}" "${pkgs[@]}"
+  integration_package_records | "${planner}" integration-plan "${flags[@]}" -names "${names}" -state "${state}" || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    rm -f -- "${names}" "${state}"
+    exit 2
+  fi
+  integration_plan_read "${state}"
+  rm -f -- "${names}"
+  if [ -n "${INTEGRATION_PLAN_STATE+set}" ]; then
+    INTEGRATION_PLAN_STATE="${state}"
+  else
+    rm -f -- "${state}"
+  fi
 }
 
 # `go list` is the active-file authority for this runner's integration build.
@@ -4427,114 +4123,28 @@ check_split_test_shard() {
   )
 }
 
-# load_affected_selection reads INTEGRATION_AFFECTED_FILE, the output of
-# cmd/cigate plan-verdict (CHAOS-9947). Unset or empty, or a FULL first line, means the
-# whole suite; NONE means no package; any other first line than "AFFECTED <n>" fails. An AFFECTED key that is not a
-# planned package is a failure, never an ignored line.
-load_affected_selection() {
-  AFFECTED_FILTER_ACTIVE=0
-  AFFECTED_KEYS=()
-  local file="${INTEGRATION_AFFECTED_FILE:-}" first line count=0 declared
-  if [ -z "${file}" ]; then
-    return 0
-  fi
-  [ -f "${file}" ] || die "INTEGRATION_AFFECTED_FILE not found: ${file}"
-  first="$(head -n 1 "${file}")"
-  case "${first}" in
-    "AFFECTED "*) ;;
-    "NONE")
-      [ "$(wc -l < "${file}")" -le 1 ] || die "INTEGRATION_AFFECTED_FILE ${file}: a NONE selection lists no package"
-      AFFECTED_FILTER_ACTIVE=1
-      printf 'integration affected selection: NONE -- no integration package runs\n'
-      return 0
-      ;;
-    "FULL "*)
-      printf 'integration affected selection: %s -- running the full suite\n' "${first}"
-      return 0
-      ;;
-    *) die "INTEGRATION_AFFECTED_FILE ${file} has an unknown first line '${first}'" ;;
-  esac
-  declared="${first#AFFECTED }"
-  case "${declared}" in ""|*[!0-9]*) die "INTEGRATION_AFFECTED_FILE count is not numeric: '${declared}'" ;; esac
-  while IFS= read -r line; do
-    [ -n "${line}" ] || continue
-    [ -n "${INTEGRATION_SHARD_WEIGHTS[${line}]+set}" ] \
-      || die "affected selection names '${line}', which is not a planned integration package"
-    [ -z "${AFFECTED_KEYS[${line}]+set}" ] \
-      || die "affected selection lists '${line}' more than once"
-    AFFECTED_KEYS["${line}"]=1
-    count=$((count + 1))
-  done < <(tail -n +2 "${file}")
-  [ "${count}" -eq "${declared}" ] \
-    || die "affected selection declares ${declared} package(s) but lists ${count}"
-  AFFECTED_FILTER_ACTIVE=1
-  printf 'integration affected selection: %d package(s)\n' "${count}"
-  for line in "${!AFFECTED_KEYS[@]}"; do
-    printf '  AFFECTED %s\n' "${line}"
-  done | LC_ALL=C sort
-}
-
-# affected_includes KEY: true when the whole suite runs or KEY is selected.
-affected_includes() {
-  [ "${AFFECTED_FILTER_ACTIVE}" -eq 0 ] || [ -n "${AFFECTED_KEYS[$1]+set}" ]
-}
-
-emit_integration_shard_matrix() {
-  load_affected_selection
-  local matrix='{"include":[' separator="" shard key count=0
-  local -a split_keys=(
-    "${PROVIDER_INTEGRATION_PACKAGE_KEY}" "${DAILY_INTEGRATION_PACKAGE_KEY}"
-    "${WORKERSERVICE_INTEGRATION_PACKAGE_KEY}" "${QAPISERVER_INTEGRATION_PACKAGE_KEY}"
-    "${REMAINING_INTEGRATION_PACKAGE_KEY}"
-  )
-  local -a split_targets=(providersync daily workerservice queryapiserver remaining)
-  local -a split_counts=(
-    "${PROVIDER_TEST_SHARD_COUNT}" "${DAILY_TEST_SHARD_COUNT}"
-    "${WORKERSERVICE_TEST_SHARD_COUNT}" "${QAPISERVER_TEST_SHARD_COUNT}"
-    "${REMAINING_TEST_SHARD_COUNT}"
-  )
-  local i
-  for i in "${!split_targets[@]}"; do
-    affected_includes "${split_keys[${i}]}" || continue
-    for ((shard = 1; shard <= split_counts[i]; shard++)); do
-      matrix+="${separator}{\"target\":\"${split_targets[${i}]}\",\"shard\":${shard}}"
-      separator=","
-      count=$((count + 1))
-    done
-  done
-  for ((shard = 1; shard <= INTEGRATION_SHARD_COUNT; shard++)); do
-    [ "${INTEGRATION_SHARD_NON_PROVIDER_COUNTS[${shard}]}" -gt 0 ] || continue
-    if [ "${AFFECTED_FILTER_ACTIVE}" -eq 1 ]; then
-      local hit=0
-      for key in "${!INTEGRATION_SHARD_BY_KEY[@]}"; do
-        [ "${INTEGRATION_SHARD_BY_KEY[${key}]}" -eq "${shard}" ] || continue
-        for i in "${!split_keys[@]}"; do [ "${key}" != "${split_keys[${i}]}" ] || continue 2; done
-        [ -z "${AFFECTED_KEYS[${key}]+set}" ] || hit=1
-      done
-      for key in "${!INTEGRATION_SPLIT_SHARDS[@]}"; do
-        case "${INTEGRATION_SPLIT_SHARDS[${key}]}" in *" ${shard} "*) ;; *) continue ;; esac
-        [ -z "${AFFECTED_KEYS[${key}]+set}" ] || hit=1
-      done
-      [ "${hit}" -eq 1 ] || continue
-    fi
-    matrix+="${separator}{\"target\":\"packages\",\"shard\":${shard}}"
-    separator=","
-    count=$((count + 1))
-  done
-  matrix+=']}'
-  printf 'integration shard matrix: %s\n' "${matrix}"
-  printf 'integration shard legs: %d\n' "${count}"
-  if [ -n "${GITHUB_OUTPUT:-}" ]; then
-    printf 'matrix=%s\n' "${matrix}" >> "${GITHUB_OUTPUT}"
-    printf 'legs=%d\n' "${count}" >> "${GITHUB_OUTPUT}"
-  fi
-}
-
+# check_integration_shard_plan: the integration plan, the providersync and split-target plans, then the matrix (shardplan
+# integration-matrix). INTEGRATION_AFFECTED_FILE is the output of cmd/cigate plan-verdict (CHAOS-9947): unset or empty, or a FULL
+# first line, means the whole suite; NONE means no package; any other first line than "AFFECTED <n>" fails, and so does an AFFECTED
+# key that is not a planned package.
 check_integration_shard_plan() {
+  local planner rc=0
+  local INTEGRATION_PLAN_STATE=""
+  local -a args=()
   plan_integration_shards
   plan_providersync_test_shards
   plan_all_split_test_shards
-  emit_integration_shard_matrix
+  planner="${SHARDPLAN_BIN}"
+  args=(
+    integration-matrix -state "${INTEGRATION_PLAN_STATE}" -split "providersync=${PROVIDER_TEST_SHARD_COUNT}"
+    -split "daily=${DAILY_TEST_SHARD_COUNT}" -split "workerservice=${WORKERSERVICE_TEST_SHARD_COUNT}"
+    -split "queryapiserver=${QAPISERVER_TEST_SHARD_COUNT}" -split "remaining=${REMAINING_TEST_SHARD_COUNT}"
+  )
+  [ -z "${INTEGRATION_AFFECTED_FILE:-}" ] || args+=(-selection "${INTEGRATION_AFFECTED_FILE}")
+  [ -z "${GITHUB_OUTPUT:-}" ] || args+=(-github-output "${GITHUB_OUTPUT}")
+  "${planner}" "${args[@]}" || rc=$?
+  rm -f -- "${INTEGRATION_PLAN_STATE}"
+  [ "${rc}" -eq 0 ] || exit 2
 }
 
 # Read the test dependencies from the production Go harness instead of copying

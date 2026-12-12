@@ -57,14 +57,32 @@ func matchSuperuserRead(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	if assign, ok := stack[len(stack)-2].(*ast.AssignStmt); ok && slices.Contains(assign.Lhs, ast.Expr(sel)) {
+	top, parent := parentThroughParens(stack)
+	if assign, ok := parent.(*ast.AssignStmt); ok && slices.Contains(assign.Lhs, top) {
 		return nil
 	}
-	x, _ := sel.X.(*ast.Ident)
+	x, _ := ast.Unparen(sel.X).(*ast.Ident)
 	if sel.Sel.Name == "IsSuperuser" || (x != nil && x.Name == "policy" && sel.Sel.Name == "Superuser") {
 		return []string{readsSuperuser}
 	}
 	return nil
+}
+
+// parentThroughParens is the node on top of stack lifted through the parentheses around it, and the node above those.
+func parentThroughParens(stack []ast.Node) (top ast.Expr, parent ast.Node) {
+	i := len(stack) - 1
+	top, _ = stack[i].(ast.Expr)
+	for i > 0 {
+		paren, ok := stack[i-1].(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		top, i = paren, i-1
+	}
+	if i == 0 {
+		return top, nil
+	}
+	return top, stack[i-1]
 }
 
 func TestSuperuserSiteCensusNamesAPlantedRead(t *testing.T) {

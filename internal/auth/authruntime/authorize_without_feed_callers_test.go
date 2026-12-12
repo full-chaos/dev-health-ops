@@ -52,7 +52,7 @@ func matchWithoutFeed(f *ast.File, stack []ast.Node) []string {
 		}
 		return []string{namesWithoutFeed}
 	case *ast.CallExpr:
-		id, ok := n.Fun.(*ast.Ident)
+		id, ok := ast.Unparen(n.Fun).(*ast.Ident)
 		if !ok || id.Name != "authorizeRoutes" || len(n.Args) <= 6 || f.Name.Name != "authruntime" {
 			return nil
 		}

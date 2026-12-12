@@ -46,7 +46,7 @@ func matchNewReference(f *ast.File, stack []ast.Node) []string {
 			return []string{referencesNew}
 		}
 	case *ast.SelectorExpr:
-		x, ok := n.X.(*ast.Ident)
+		x, ok := ast.Unparen(n.X).(*ast.Ident)
 		if ok && n.Sel.Name == "New" && slices.Contains(acrmintNames(f), x.Name) {
 			return []string{referencesNew}
 		}

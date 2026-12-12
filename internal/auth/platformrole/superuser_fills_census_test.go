@@ -63,15 +63,16 @@ func matchSuperuserFill(_ *ast.File, stack []ast.Node) []string {
 	if !ok || unary.Op != token.AND {
 		return nil
 	}
-	call, ok := stack[len(stack)-2].(*ast.CallExpr)
-	if !ok || !slices.Contains(call.Args, ast.Expr(unary)) {
+	top, parent := parentThroughParens(stack)
+	call, ok := parent.(*ast.CallExpr)
+	if !ok || !slices.Contains(call.Args, top) {
 		return nil
 	}
 	if !slices.ContainsFunc(stack, func(n ast.Node) bool { _, ok := n.(*ast.FuncDecl); return ok }) {
 		return nil
 	}
 	name := ""
-	switch x := unary.X.(type) {
+	switch x := ast.Unparen(unary.X).(type) {
 	case *ast.SelectorExpr:
 		name = x.Sel.Name
 	case *ast.Ident:

@@ -43,12 +43,20 @@ func matchHS256Verify(_ *ast.File, stack []ast.Node) []string {
 	return nil
 }
 
-// calleeOf is the call whose callee is the node on top of stack, nil when the node is held as a value.
+// calleeOf is the call whose callee is the node on top of stack, through the parentheses around it; nil when the node is
+// held as a value.
 func calleeOf(stack []ast.Node) *ast.CallExpr {
-	if len(stack) < 2 {
+	top := len(stack) - 1
+	for top > 0 {
+		if _, ok := stack[top-1].(*ast.ParenExpr); !ok {
+			break
+		}
+		top--
+	}
+	if top == 0 {
 		return nil
 	}
-	if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok && call.Fun == stack[len(stack)-1] {
+	if call, ok := stack[top-1].(*ast.CallExpr); ok && call.Fun == stack[top] {
 		return call
 	}
 	return nil

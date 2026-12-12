@@ -37,12 +37,12 @@ func matchKeyStateSource(_ *ast.File, stack []ast.Node) []string {
 		}
 	case *ast.AssignStmt:
 		for _, lhs := range n.Lhs {
-			if ident, ok := lhs.(*ast.Ident); ok && ident.Name == "keyStateSource" {
+			if ident, ok := ast.Unparen(lhs).(*ast.Ident); ok && ident.Name == "keyStateSource" {
 				kinds = append(kinds, assignsKeyStateSource)
 			}
 		}
 	case *ast.UnaryExpr:
-		if ident, ok := n.X.(*ast.Ident); ok && n.Op == token.AND && ident.Name == "keyStateSource" {
+		if ident, ok := ast.Unparen(n.X).(*ast.Ident); ok && n.Op == token.AND && ident.Name == "keyStateSource" {
 			kinds = append(kinds, addressesKeyStateSource)
 		}
 	}

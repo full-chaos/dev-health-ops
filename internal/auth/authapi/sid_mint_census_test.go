@@ -63,7 +63,7 @@ func matchGrantLiteral(_ *ast.File, stack []ast.Node) []string {
 func grantLiteralType(stack []ast.Node) ast.Expr {
 	lit := stack[len(stack)-1].(*ast.CompositeLit)
 	if lit.Type != nil {
-		return lit.Type
+		return unwrapType(lit.Type, false)
 	}
 	parent, isKey := len(stack)-2, false
 	if kv, ok := stack[parent].(*ast.KeyValueExpr); ok {
@@ -82,10 +82,25 @@ func grantLiteralType(stack []ast.Node) ast.Expr {
 			elem = t.Key
 		}
 	}
-	if star, ok := elem.(*ast.StarExpr); ok {
-		return star.X
+	return unwrapType(elem, true)
+}
+
+// unwrapType is t without the parentheses around it and, for an element type (stars), the pointer: an elided literal of
+// a *Grant element is a Grant.
+func unwrapType(t ast.Expr, stars bool) ast.Expr {
+	for {
+		switch n := t.(type) {
+		case *ast.ParenExpr:
+			t = n.X
+		case *ast.StarExpr:
+			if !stars {
+				return t
+			}
+			t = n.X
+		default:
+			return t
+		}
 	}
-	return elem
 }
 
 var grantSites = map[string]astcensus.Row{

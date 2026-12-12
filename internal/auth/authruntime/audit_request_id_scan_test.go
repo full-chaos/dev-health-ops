@@ -35,7 +35,7 @@ func matchAuditEventLiteral(f *ast.File, stack []ast.Node) []string {
 	if !ok || selector.Sel.Name != "AuditEvent" {
 		return nil
 	}
-	if pkg, ok := selector.X.(*ast.Ident); !ok || !slices.Contains(auditImportNames(f), pkg.Name) {
+	if pkg, ok := ast.Unparen(selector.X).(*ast.Ident); !ok || !slices.Contains(auditImportNames(f), pkg.Name) {
 		return nil
 	}
 	for _, element := range literal.Elts {

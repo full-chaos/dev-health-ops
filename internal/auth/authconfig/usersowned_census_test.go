@@ -88,7 +88,7 @@ func matchNotOwnedName(f *ast.File, stack []ast.Node) []string {
 		return nil
 	}
 	if sel, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && sel.Sel == ident {
-		if x, ok := sel.X.(*ast.Ident); ok && x.Name == "session" && ident.Name == "ErrNotOwned" {
+		if x, ok := ast.Unparen(sel.X).(*ast.Ident); ok && x.Name == "session" && ident.Name == "ErrNotOwned" {
 			return nil
 		}
 		return []string{notOwnedName + ident.Name}
@@ -170,13 +170,13 @@ func warnInvalidKind(call *ast.CallExpr) string {
 	}
 	count := "?"
 	if len(call.Args) > 2 {
-		if id, ok := call.Args[2].(*ast.Ident); ok {
+		if id, ok := ast.Unparen(call.Args[2]).(*ast.Ident); ok {
 			count = id.Name
 		}
 	}
 	var names []string
 	for _, arg := range call.Args[min(3, len(call.Args)):] {
-		sel, ok := arg.(*ast.SelectorExpr)
+		sel, ok := ast.Unparen(arg).(*ast.SelectorExpr)
 		if !ok {
 			names = append(names, "?")
 			continue
@@ -186,12 +186,20 @@ func warnInvalidKind(call *ast.CallExpr) string {
 	return callsWarnInvalid + "count=" + count + " names=" + strings.Join(names, ",")
 }
 
-// calleeOf is the call whose callee is the node on top of stack, nil when the node is held as a value.
+// calleeOf is the call whose callee is the node on top of stack, through the parentheses around it; nil when the node is
+// held as a value.
 func calleeOf(stack []ast.Node) *ast.CallExpr {
-	if len(stack) < 2 {
+	top := len(stack) - 1
+	for top > 0 {
+		if _, ok := stack[top-1].(*ast.ParenExpr); !ok {
+			break
+		}
+		top--
+	}
+	if top == 0 {
 		return nil
 	}
-	if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok && call.Fun == stack[len(stack)-1] {
+	if call, ok := stack[top-1].(*ast.CallExpr); ok && call.Fun == stack[top] {
 		return call
 	}
 	return nil

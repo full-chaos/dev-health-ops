@@ -23,7 +23,7 @@ func matchNewAccessIssuerCall(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "newAccessIssuer" {
+	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); !ok || id.Name != "newAccessIssuer" {
 		return nil
 	}
 	return []string{callsNewAccessIssuer}

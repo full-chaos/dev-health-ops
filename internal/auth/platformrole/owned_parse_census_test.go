@@ -118,19 +118,19 @@ func matchOwnedSwitch(f *ast.File, stack []ast.Node) []string {
 			return []string{spellsOwnedName}
 		}
 	case *ast.CallExpr:
-		sel, ok := n.Fun.(*ast.SelectorExpr)
+		sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr)
 		if !ok {
 			return nil
 		}
-		x, _ := sel.X.(*ast.Ident)
+		x, _ := ast.Unparen(sel.X).(*ast.Ident)
 		inFunc := slices.ContainsFunc(stack, func(n ast.Node) bool { _, ok := n.(*ast.FuncDecl); return ok })
 		switch {
 		case sel.Sel.Name == "OwnedFromLookup" && x != nil && importNames(f, ownedParsePackages...)[x.Name]:
 			return []string{callsOwnedParse}
 		case sel.Sel.Name == "Warn" && len(n.Args) == 5 && inFunc && x != nil && importNames(f, ownedSwitchPackage)[x.Name]:
-			return []string{"Warn count=" + types.ExprString(n.Args[2]) + " name=" + types.ExprString(n.Args[3])}
+			return []string{"Warn count=" + types.ExprString(ast.Unparen(n.Args[2])) + " name=" + types.ExprString(ast.Unparen(n.Args[3]))}
 		case sel.Sel.Name == "WarnInvalidPlatformRolesSwitch" && len(n.Args) == 3 && inFunc:
-			return []string{"WarnInvalidPlatformRolesSwitch count=" + types.ExprString(n.Args[2])}
+			return []string{"WarnInvalidPlatformRolesSwitch count=" + types.ExprString(ast.Unparen(n.Args[2]))}
 		}
 	}
 	return nil

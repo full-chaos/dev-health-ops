@@ -161,6 +161,7 @@ func TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem(t *te
 	}
 }
 
+// With no plan digest (the plan job found no artifact) a leg that finds no bundle plans from the committed tables, with a warning.
 func TestAMissingShardWeightsBundleLeavesTheCommittedTablesInChargeWithAWarning(t *testing.T) {
 	t.Parallel()
 	want := firstPackageOfShardOne(t, nil)
@@ -169,15 +170,29 @@ func TestAMissingShardWeightsBundleLeavesTheCommittedTablesInChargeWithAWarning(
 		if err := os.WriteFile(noPins, []byte("# no pin\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, errs, err := checkGo(t, append(bundleEnv(dir, strings.Repeat("a", 64)), "GO_TEST_PINS="+noPins), "test-shard-plan", "1", "2")
+		_, errs, err := checkGo(t, append(bundleEnv(dir, ""), "GO_TEST_PINS="+noPins), "test-shard-plan", "1", "2")
 		if err != nil {
 			t.Fatalf("%s: the leg failed: %v\n%s", name, err, errs)
 		}
 		if !strings.Contains(errs, "::warning") || !strings.Contains(errs, "committed") {
 			t.Errorf("%s: no ::warning:: that names the committed tables: %q", name, errs)
 		}
-		if got := firstPackageOfShardOne(t, bundleEnv(dir, strings.Repeat("a", 64))); got != want {
+		if got := firstPackageOfShardOne(t, bundleEnv(dir, "")); got != want {
 			t.Errorf("%s: shard 1/2 starts with %s, want %s (the committed plan)", name, got, want)
+		}
+	}
+}
+
+// CHAOS-15209 S3b part B (r2 P2-1): the plan job reported a digest, so the other legs of the run plan from the artifact; a leg that
+// finds no bundle (a re-run after the retention, a failed download) must fail, not plan a partition of its own from the committed
+// tables: two tables give two partitions and a package can be tested by no leg.
+func TestALegWithADigestButNoBundleFailsInsteadOfPlanningFromTheCommittedTables(t *testing.T) {
+	t.Parallel()
+	sha := strings.Repeat("a", 64)
+	for name, dir := range map[string]string{"an empty bundle directory": t.TempDir(), "no bundle directory": filepath.Join(t.TempDir(), "absent")} {
+		_, errs, err := checkGo(t, bundleEnv(dir, sha), "test-shard-plan", "1", "2")
+		if err == nil || !strings.Contains(errs, "shard-weights bundle missing for digest aaaaaaaaaaaa: re-run the whole workflow, not failed jobs") {
+			t.Errorf("%s: exit err %v, stderr %q: a digest with no bundle must fail the leg and name the digest", name, err, errs)
 		}
 	}
 }

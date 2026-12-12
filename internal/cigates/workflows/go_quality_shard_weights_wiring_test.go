@@ -7,7 +7,7 @@ import (
 )
 
 // CHAOS-15209 S3b part B: the go-quality plan job fetches the shard-weights artifact once per run, packs the package table the
-// planners read into one bundle file and uploads it as the run artifact shard-weights-handoff (retention 1 day). Each test and race
+// planners read into one bundle file and uploads it as the run artifact shard-weights-handoff (retention 7 days). Each test and race
 // leg downloads it in one step, with continue-on-error, and passes its directory and the plan job's digest to the leg step by env;
 // ci/check_go.sh shard_weights_init then checks the digest (a mismatch fails the leg) or, with no bundle, plans from the committed
 // tables with a warning. A miss or an error never fails the plan job.
@@ -119,8 +119,8 @@ func shardWeightsPlanViolations(t *testing.T, root string) []string {
 	if with["overwrite"] != true {
 		add("the upload has no overwrite: true: a re-run of the plan job would be refused (CHAOS-14497) and the legs would read an older bundle")
 	}
-	if fmt.Sprint(with["retention-days"]) != "1" {
-		add("the upload retention-days is %q, want 1: the bundle only lives for its run", fmt.Sprint(with["retention-days"]))
+	if fmt.Sprint(with["retention-days"]) != "7" {
+		add("the upload retention-days is %q, want 7: a re-run of failed jobs within a week must find the bundle of the plan digest", fmt.Sprint(with["retention-days"]))
 	}
 	if asString(with["if-no-files-found"]) != "ignore" {
 		add("the upload if-no-files-found is %q, want ignore", asString(with["if-no-files-found"]))
@@ -157,7 +157,9 @@ func TestThePlanJobShardWeightsPlantedDefectsAreCaught(t *testing.T) {
 		{"an inline expression in run", mutation{gq, shardWeightsPack, `bash ci/shard_weights_handoff.sh pack "${{ github.sha }}" "${RUNNER_TEMP}/shard-weights-handoff"`}, "holds a ${{ }} expression"},
 		{"an upload that can fail the job", mutation{gq, uploadHead, "        id: shard-weights-upload\n        if: steps.shard-weights.outputs.sha256 != ''\n"}, "upload step must be continue-on-error"},
 		{"an upload on a miss", mutation{gq, uploadHead, "        id: shard-weights-upload\n        continue-on-error: true\n"}, "nothing to upload on a miss"},
-		{"a retention longer than the run", mutation{gq, "          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 1\n", "          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 14\n"}, "retention-days is"},
+		{"a retention longer than a re-run window", mutation{gq, "          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 7\n", "          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 14\n"}, "retention-days is"},
+		{"a retention of one day", mutation{gq, "          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 7\n", "          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 1\n"}, "retention-days is"},
+		{"no retention", mutation{gq, "          path: ${{ runner.temp }}/shard-weights-handoff\n          retention-days: 7\n", "          path: ${{ runner.temp }}/shard-weights-handoff\n"}, "retention-days is"},
 		{"an upload name without the digest", mutation{gq, "          name: " + shardWeightsUploadName + "\n", "          name: shard-weights-handoff\n"}, "the upload name"},
 		{"an upload name with another digest", mutation{gq, "          name: " + shardWeightsUploadName + "\n", "          name: shard-weights-handoff-${{ steps.shard-weights.outputs.receipt }}\n"}, "the upload name"},
 		{"an upload that a re-run refuses", mutation{gq, "          if-no-files-found: ignore\n          overwrite: true\n", "          if-no-files-found: ignore\n"}, "no overwrite: true"},

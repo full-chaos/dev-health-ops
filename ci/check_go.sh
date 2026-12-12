@@ -1317,6 +1317,9 @@ GO_RACE_LAX=""
 SHARD_WEIGHTS_SHARES_DIR=""
 SHARD_WEIGHTS_G2_FILE=""
 SHARD_WEIGHTS_DIGEST=""
+# CHAOS-15424: with DEV_HEALTH_SHARD_WEIGHTS_G2_RECEIPT set (the go-quality test legs), the leg writes its G2 decision to that file
+# (shard_weights_g2_receipt), and the go-quality fan-in compares the receipts of all test legs (shardplan g2-compare).
+SHARD_WEIGHTS_G2_RECEIPT=""
 # CHAOS-13664: the test-leg split is chain-aware (shardplan plan -chain 1). check_test_shard runs the split-package jobs one
 # after another beside one go test of the shard's other packages, then the serial package alone, so a leg's wall is about
 # max(chain, rest / 2) + serial (+6..+34 s over the 50 legs of 5 main runs); the split places the chain and the serial package
@@ -1391,6 +1394,8 @@ check_test_shard_plan() {
       tests="${SHARD_WEIGHTS_SHARES_DIR}/test-split-weights.tsv"
       decimal=1
     fi
+  elif [ -n "${SHARD_WEIGHTS_G2_RECEIPT:-}" ]; then
+    shard_weights_g2_receipt "g2 off" || exit 2
   fi
   printf '%s' "${frame}" | "${planner}" test-plan -shard "${shard}" -count "${count}" "${plan_args[@]}" -tests "${tests}" \
     ${decimal:+-decimal-tests 1} || exit 2
@@ -1404,7 +1409,7 @@ check_test_shard_plan() {
 # another digest or count, a file without a decision line, a -walls plan that fails or a run-guard that exits 2 fails the leg:
 # a leg never falls back to the committed rows on its own while the other legs of its bundle plan from the shares.
 shard_weights_g2() {
-  local count="$1" frame="${2:-}" file="${SHARD_WEIGHTS_G2_FILE:-}" key head="" line="" walls_shares walls_committed tmp rc=0 table
+  local count="$1" frame="${2:-}" file="${SHARD_WEIGHTS_G2_FILE:-}" key head="" line="" walls_shares walls_committed tmp rc=0 table split
   shift
   [ "$#" -eq 0 ] || shift
   key="digest ${SHARD_WEIGHTS_DIGEST:-} count ${count}"
@@ -1436,9 +1441,23 @@ shard_weights_g2() {
   tmp="$(mktemp "${file}.XXXXXX")" || die "shard-weights g2: no temp file beside ${file}"
   printf '%s\n%s\n' "${key}" "${line}" >"${tmp}" || die "shard-weights g2: ${tmp} could not be written"
   mv -f "${tmp}" "${file}" || die "shard-weights g2: ${file} could not be written"
-  printf 'shard-weights g2 %s split %s\n' "${line}" "$(sha256sum <"${table}" | cut -c1-12)" >&2
+  split="$(sha256sum <"${table}" | cut -c1-12)"
+  printf 'shard-weights g2 %s split %s\n' "${line}" "${split}" >&2
   [ "${rc}" -eq 0 ] || printf '::warning title=ARTIFACT TEST ROWS NOT USED::%s; the committed split rows plan every test leg\n' "${line}" >&2
+  shard_weights_g2_receipt "g2 ${line} split ${split}"
   printf '%s\n' "${line}"
+}
+
+# shard_weights_g2_receipt LINE (CHAOS-15424): writes LINE, the G2 receipt of this test leg, to SHARD_WEIGHTS_G2_RECEIPT (a temp file in
+# the same directory, then mv). The line is `g2 <decision> split <sha12>`, the line shard_weights_g2 printed, or `g2 off` when the leg
+# plans from the committed rows with no G2 decision. With no receipt file named it does nothing.
+shard_weights_g2_receipt() {
+  local file="${SHARD_WEIGHTS_G2_RECEIPT:-}" tmp
+  [ -n "${file}" ] || return 0
+  mkdir -p -- "${file%/*}" || die "shard-weights g2: no directory for the receipt ${file}"
+  tmp="$(mktemp "${file}.XXXXXX")" || die "shard-weights g2: no temp file beside the receipt ${file}"
+  printf '%s\n' "$1" >"${tmp}" || die "shard-weights g2: ${tmp} could not be written"
+  mv -f "${tmp}" "${file}" || die "shard-weights g2: the receipt ${file} could not be written"
 }
 
 # check_test_shard_wall_guard SHARD COUNT WALL_SECONDS LOGFILE: logs the shard's wall time, warns above
@@ -5381,10 +5400,11 @@ check_auth() {
 shard_weights_init() {
   local dir="${DEV_HEALTH_SHARD_WEIGHTS_DIR:-}" bundle="${DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR:-}" sha="${DEV_HEALTH_SHARD_WEIGHTS_SHA256:-}" receipt="${DEV_HEALTH_SHARD_WEIGHTS_RECEIPT:-}" eff rc=0
   local g2file="${DEV_HEALTH_SHARD_WEIGHTS_G2_FILE:-}" shares=0
+  SHARD_WEIGHTS_G2_RECEIPT="${DEV_HEALTH_SHARD_WEIGHTS_G2_RECEIPT:-}"
   # The hand-off is read once, here: no go command of the leg (go test runs cells that call this script) may inherit it.
   # DEV_HEALTH_SHARD_WEIGHTS_G2_FILE (tests only) names the G2 decision file instead of one in the effective directory.
   unset DEV_HEALTH_SHARD_WEIGHTS_DIR DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR DEV_HEALTH_SHARD_WEIGHTS_SHA256 DEV_HEALTH_SHARD_WEIGHTS_RECEIPT \
-    DEV_HEALTH_SHARD_WEIGHTS_G2_FILE
+    DEV_HEALTH_SHARD_WEIGHTS_G2_FILE DEV_HEALTH_SHARD_WEIGHTS_G2_RECEIPT
   SHARD_WEIGHTS_DIGEST="${sha:-dir}"
   if [ -z "${dir}" ] && [ -n "${bundle}" ]; then
     dir="$(mktemp -d "${TMPDIR:-/tmp}/dev-health-shard-weights.XXXXXX")" || die "no temp directory for the shard weights"

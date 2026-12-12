@@ -8,6 +8,7 @@
 //	shardplan unweighted-slow [flags] JSON         ci/go_race_unweighted_slow.awk
 //	shardplan weights-merge [flags]                the shard-weights artifact of a push to main (CHAOS-15209)
 //	shardplan run-guard -shares F -committed F     the run guard G2 of the share hand-off (CHAOS-15209 S3c)
+//	shardplan g2-compare -want LEG,... FILE...     the go-quality fan-in compares the <leg>.g2 receipts of the test legs (CHAOS-15424)
 //	shardplan test-plan [flags] < framed packages  check_test_shard_plan of ci/check_go.sh
 //	shardplan test-split-rows -module D [flags] < test plan
 //	shardplan test-unweighted-slow [flags] PLAN LOG ci/go_test_unweighted_slow.awk
@@ -37,7 +38,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|weights-effective|test-plan|test-split-rows|test-unweighted-slow|split-manifest|split-plan|run-guard|integration-check|integration-plan|integration-matrix [flags]"
+const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|weights-effective|test-plan|test-split-rows|test-unweighted-slow|split-manifest|split-plan|run-guard|g2-compare|integration-check|integration-plan|integration-matrix [flags]"
 
 // readTable is the table a flag names: its text, or empty when the file cannot be read.
 func readTable(path string) shardplan.Table {
@@ -87,6 +88,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runTestSplitRows(fs, args[1:], stdin, stdout, stderr)
 	case "test-unweighted-slow":
 		return runTestUnweightedSlow(fs, args[1:], stdout, stderr)
+	case "g2-compare":
+		return runG2Compare(fs, args[1:], stdout, stderr)
 	case "run-guard":
 		return runRunGuard(fs, args[1:], stdout, stderr)
 	case "weights-effective":
@@ -388,6 +391,34 @@ func zeroOrOne(verb, flagName, value string, stderr io.Writer) bool {
 	}
 	fmt.Fprintf(stderr, "%s: %s must be 0 or 1, got %q\n", verb, flagName, value)
 	return false
+}
+
+// runG2Compare (CHAOS-15424) reads one <leg>.g2 receipt file per test leg and prints G2Compare's verdict: exit 0 all equal, exit 1 a
+// leg missing, extra or different, exit 2 a call that does not read.
+func runG2Compare(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
+	want := fs.String("want", "", "the expected test legs, comma separated")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	var legs []string
+	if *want != "" {
+		legs = strings.Split(*want, ",")
+	}
+	var receipts []shardplan.G2Receipt
+	for _, path := range fs.Args() {
+		leg, ok := strings.CutSuffix(filepath.Base(path), ".g2")
+		if !ok {
+			fmt.Fprintln(stderr, "shardplan g2-compare:", path, "is not a <leg>.g2 file")
+			return 2
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			fmt.Fprintln(stderr, "shardplan g2-compare:", err)
+			return 2
+		}
+		receipts = append(receipts, shardplan.G2Receipt{Leg: leg, Text: string(b)})
+	}
+	return emit(shardplan.G2Compare(legs, receipts), stdout, stderr)
 }
 
 // runRunGuard (CHAOS-15209 S3c) reads two test-plan -walls outputs and prints RunGuard's decision: exit 0 keeps the shares,

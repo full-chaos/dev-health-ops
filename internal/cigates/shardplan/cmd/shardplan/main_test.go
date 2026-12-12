@@ -387,3 +387,36 @@ func TestTheDecimalTestsFlagReachesCutAndTestPlan(t *testing.T) {
 		}
 	}
 }
+
+// CHAOS-15424: g2-compare reads one <leg>.g2 receipt file per test leg (exit 0 all equal, 1 a leg missing, extra or different,
+// 2 a call that does not read).
+func TestTheG2CompareVerbReadsReceiptFiles(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	shares := "g2 shares 589 578 split 397d40c834fe\n"
+	one := writeFile(t, dir, "test-1-of-2.g2", shares)
+	two := writeFile(t, dir, "test-2-of-2.g2", shares)
+	if err := os.MkdirAll(filepath.Join(dir, "other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	off := writeFile(t, filepath.Join(dir, "other"), "test-2-of-2.g2", "g2 off\n")
+	if stdout, errs, code := runVerb(t, "", "g2-compare", "-want", "test-1-of-2,test-2-of-2", one, two); code != 0 || stdout != "g2 shares 589 578 split 397d40c834fe x2\n" || errs != "" {
+		t.Errorf("equal receipts: exit %d, stdout %q, stderr %q; want exit 0 and the line x2", code, stdout, errs)
+	}
+	if stdout, errs, code := runVerb(t, "", "g2-compare", "-want", "test-1-of-2,test-2-of-2", one, off); code != 1 || stdout != "" || !strings.Contains(errs, "leg test-1-of-2 holds") || !strings.Contains(errs, "leg test-2-of-2 holds") {
+		t.Errorf("one leg off: exit %d, stdout %q, stderr %q; want exit 1 naming both legs", code, stdout, errs)
+	}
+	if _, errs, code := runVerb(t, "", "g2-compare", "-want", "test-1-of-2,test-2-of-2", one); code != 1 || !strings.Contains(errs, "leg test-2-of-2 has no receipt") {
+		t.Errorf("one file: exit %d, stderr %q; want exit 1 naming test-2-of-2", code, errs)
+	}
+	for _, args := range [][]string{
+		{"g2-compare", one},
+		{"g2-compare", "-want", "test-1-of-2,race-1-of-16", one},
+		{"g2-compare", "-want", "test-1-of-2", writeFile(t, dir, "test-1-of-2.txt", shares)},
+		{"g2-compare", "-want", "test-1-of-2", filepath.Join(dir, "none", "test-1-of-2.g2")},
+	} {
+		if stdout, errs, code := runVerb(t, "", args...); code != 2 || stdout != "" || errs == "" {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q; want exit 2", args, code, stdout, errs)
+		}
+	}
+}

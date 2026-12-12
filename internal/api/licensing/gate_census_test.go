@@ -562,6 +562,33 @@ func TestGateCensusPlantsAreSeen(t *testing.T) {
 		got := plantProblems(t, map[string]string{rel: src}, rows)
 		wantProblems(t, got, astcensus.Key(rel, "MethodQuery", "order:OrgHasFeature")+": found 1, no row")
 	})
+	t.Run("a keyed gate after a store call between two gates is a finding and a twin with both gates first is not", func(t *testing.T) {
+		rel := adminDir + "/x.go"
+		src := plantHeader +
+			"func Between(ctx Ctx, w W, db DB, h H, org string) {\n\tlicensing.ProcessHasFeature(plantFeature)\n\tdb.Query(ctx, \"select\")\n\th.requireFeature(ctx, w, plantFeature, org)\n}\n\n" +
+			"func BothFirst(ctx Ctx, w W, db DB, h H, org string) {\n\tlicensing.ProcessHasFeature(plantFeature)\n\th.requireFeature(ctx, w, plantFeature, org)\n\tdb.Query(ctx, \"select\")\n}\n"
+		gateRow := astcensus.Row{Count: 1, Why: "the gate call"}
+		rows := map[string]astcensus.Row{}
+		for _, fn := range []string{"Between", "BothFirst"} {
+			rows[astcensus.Key(rel, fn, "gate:ProcessHasFeature:plant_alpha")] = gateRow
+			rows[astcensus.Key(rel, fn, "gate:admin requireFeature:plant_alpha")] = gateRow
+		}
+		got := plantProblems(t, map[string]string{rel: src}, rows)
+		wantProblems(t, got, astcensus.Key(rel, "Between", "order:admin requireFeature:plant_alpha")+": found 1, no row")
+	})
+	t.Run("a local named like an import is a store receiver and the imported package is not", func(t *testing.T) {
+		rel := "internal/x/x.go"
+		src := "package x\n\nimport (\n\t\"example.test/db\"\n\t\"" + licensingImport + "\"\n)\n\nconst plantFeature = \"plant_alpha\"\n\n" +
+			"func LocalDB(ctx Ctx, pool DB, org string) {\n\tdb := pool\n\tdb.Query(ctx, \"select\")\n\tlicensing.OrgHasFeature(ctx, pool, org, plantFeature)\n}\n\n" +
+			"func PkgDB(ctx Ctx, pool DB, org string, r R) {\n\tdb.Query(r)\n\tlicensing.OrgHasFeature(ctx, pool, org, plantFeature)\n}\n"
+		gateRow := astcensus.Row{Count: 1, Why: "the gate call"}
+		rows := map[string]astcensus.Row{
+			astcensus.Key(rel, "LocalDB", "gate:OrgHasFeature:plant_alpha"): gateRow,
+			astcensus.Key(rel, "PkgDB", "gate:OrgHasFeature:plant_alpha"):   gateRow,
+		}
+		got := plantProblems(t, map[string]string{rel: src}, rows)
+		wantProblems(t, got, astcensus.Key(rel, "LocalDB", "order:OrgHasFeature:plant_alpha")+": found 1, no row")
+	})
 	t.Run("a walk under its floors is a finding", func(t *testing.T) {
 		root := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {

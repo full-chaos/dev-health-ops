@@ -4,13 +4,16 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
@@ -102,6 +105,18 @@ func positions(function *ast.FuncDecl, via string) (lock, write token.Pos) {
 	return lock, write
 }
 
+// lockCensusNames is the "<dir>.<function>" name of each row of the writer
+// census: the key of datasetWriterLockOwners and datasetWriterLockExempt.
+func lockCensusNames(rows map[string]astcensus.Row) (map[string]bool, error) {
+	names := map[string]bool{}
+	for key := range rows {
+		rel, _, _ := strings.Cut(key, " ")
+		function := functionOfKey(key)
+		names[path.Dir(rel)+"."+function[strings.LastIndex(function, ".")+1:]] = true
+	}
+	return names, nil
+}
+
 // TestEveryDatasetWriterTakesTheSelectionLockFirst: each writer in the census
 // is either exempt with a proof, or reached through an owner that takes the
 // selection lock before the write. A function or call that is not found
@@ -131,11 +146,9 @@ func TestEveryDatasetWriterTakesTheSelectionLockFirst(t *testing.T) {
 			t.Errorf("exempt writer %s has no proof", writer)
 		}
 	}
-	namedSet := map[string]bool{}
-	for key := range datasetStateWriters {
-		rel, _, _ := strings.Cut(key, " ")
-		function := functionOfKey(key)
-		namedSet[path.Dir(rel)+"."+function[strings.LastIndex(function, ".")+1:]] = true
+	namedSet, err := lockCensusNames(datasetStateWriters)
+	if err != nil {
+		t.Fatal(err)
 	}
 	var named []string
 	joined := 0
@@ -158,5 +171,70 @@ func TestEveryDatasetWriterTakesTheSelectionLockFirst(t *testing.T) {
 	function := findFunction(t, repoRoot, "internal/api/syncadmin.lockConfigSelections")
 	if lock, _ := positions(function, ""); lock == 0 {
 		t.Error("lockConfigSelections does not take the shared selection lock")
+	}
+}
+
+// plantTree writes files (repo-relative path -> source) in a temp tree and
+// returns its root.
+func plantTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, source := range files {
+		target := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// TestLockCensusNamesKeepTheReceiver: two methods of one name in one package
+// and a function of that name are three writers, each joined by its own name.
+func TestLockCensusNamesKeepTheReceiver(t *testing.T) {
+	rows := map[string]astcensus.Row{
+		astcensus.Key("internal/x/a.go", "A.apply", datasetSetKind): {Count: 1, Why: "planted"},
+		astcensus.Key("internal/x/b.go", "B.apply", datasetSetKind): {Count: 1, Why: "planted"},
+		astcensus.Key("internal/x/c.go", "apply", datasetSetKind):   {Count: 1, Why: "planted"},
+	}
+	names, err := lockCensusNames(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for name := range names {
+		got = append(got, name)
+	}
+	sort.Strings(got)
+	want := []string{"internal/x.A.apply", "internal/x.B.apply", "internal/x.apply"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("names:\n got  %v\n want %v", got, want)
+	}
+}
+
+// TestLockCensusNamesRefuseACollapse: two rows that reduce to one name would
+// leave one writer unchecked, so the join refuses them.
+func TestLockCensusNamesRefuseACollapse(t *testing.T) {
+	rows := map[string]astcensus.Row{
+		astcensus.Key("internal/x/a.go", "apply", datasetSetKind): {Count: 1, Why: "planted"},
+		astcensus.Key("internal/x/b.go", "apply", datasetSetKind): {Count: 1, Why: "planted"},
+	}
+	if names, err := lockCensusNames(rows); err == nil {
+		t.Fatalf("want an error for %d rows that reduce to %d name, got nil", len(rows), len(names))
+	}
+}
+
+// TestFindFunctionMatchesTheReceiver: a key with a receiver finds that method,
+// and a key with none finds the function, not a method of the same name.
+func TestFindFunctionMatchesTheReceiver(t *testing.T) {
+	root := plantTree(t, map[string]string{
+		"internal/x/x.go": "package x\n\ntype A struct{}\n\nfunc (A) apply() {}\n\ntype B struct{}\n\nfunc (*B) apply() {}\n\nfunc apply() {}\n",
+	})
+	for _, key := range []string{"internal/x.apply", "internal/x.A.apply", "internal/x.B.apply"} {
+		if got := astcensus.FuncName(findFunction(t, root, key)); "internal/x."+got != key {
+			t.Errorf("findFunction(%q) returned %s", key, got)
+		}
 	}
 }

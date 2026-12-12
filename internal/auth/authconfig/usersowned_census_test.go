@@ -263,3 +263,40 @@ func plantUsersOwnedTree(t *testing.T, files map[string]string) string {
 	}
 	return root
 }
+
+func TestOwnedSwitchCounterCensusNamesEveryReferenceForm(t *testing.T) {
+	const notCalled = callsWarnInvalid + "count=? names=? (not called)"
+	const called = callsWarnInvalid + "count=true names=EnvA"
+	for _, tc := range []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"selector method value", "func planted() { f := authconfig.WarnInvalidOwnedSwitches; f(l) }", []string{notCalled + ": found 1, no row"}},
+		{"selector passed value", "func planted() { use(authconfig.WarnInvalidOwnedSwitches) }", []string{notCalled + ": found 1, no row"}},
+		{"unqualified method value", "func planted() { f := WarnInvalidOwnedSwitches; f(l) }", []string{notCalled + ": found 1, no row"}},
+		{"unqualified passed value", "func planted() { use(WarnInvalidOwnedSwitches) }", []string{notCalled + ": found 1, no row"}},
+		{"two values", "func planted() { use(WarnInvalidOwnedSwitches); use(authconfig.WarnInvalidOwnedSwitches) }", []string{notCalled + ": found 2, no row"}},
+		{"call and value", "func planted() {\n\tauthconfig.WarnInvalidOwnedSwitches(l, logger, true, authconfig.EnvA)\n\tuse(authconfig.WarnInvalidOwnedSwitches)\n}",
+			[]string{notCalled + ": found 1, no row", called + ": found 1, no row"}},
+		{"call control", "func planted() { authconfig.WarnInvalidOwnedSwitches(l, logger, true, authconfig.EnvA) }", []string{called + ": found 1, no row"}},
+		{"declaration control", "func WarnInvalidOwnedSwitches() {}", nil},
+		{"method declaration control", "func (s svc) WarnInvalidOwnedSwitches() {}", nil},
+		{"keyed field control", "var _ = T{WarnInvalidOwnedSwitches: nil}", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantUsersOwnedTree(t, map[string]string{"internal/auth/x/x.go": "package x\n\n" + tc.src + "\n"})
+			problems, err := usersOwnedProblems(root, plantedUsersOwnedRules(nil)[:1], matchOwnedSwitchCounter, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, w := range tc.want {
+				tc.want[i] = astcensus.Key("internal/auth/x/x.go", "planted", w[:strings.LastIndex(w, ": found")]) + w[strings.LastIndex(w, ": found"):]
+			}
+			slices.Sort(tc.want)
+			if !slices.Equal(problems, tc.want) && !(len(problems) == 0 && len(tc.want) == 0) {
+				t.Fatalf("problems = %q, want exactly %q", problems, tc.want)
+			}
+		})
+	}
+}

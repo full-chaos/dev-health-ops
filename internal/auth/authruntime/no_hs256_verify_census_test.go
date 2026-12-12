@@ -108,3 +108,45 @@ func namesHS256(call *ast.CallExpr) bool {
 	})
 	return found
 }
+
+func TestHS256VerifyCensusNamesEveryReferenceForm(t *testing.T) {
+	const hs = "[]string{\"HS256\"}"
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"CheckClaims method value", "f := v.CheckClaims\n\tf()", callsCheckClaims, 1},
+		{"CheckClaims passed value", "use(v.CheckClaims)", callsCheckClaims, 1},
+		{"CheckClaims call and value", "v.CheckClaims()\n\tuse(v.CheckClaims)", callsCheckClaims, 2},
+		{"WithValidMethods method value", "opt := jwt.WithValidMethods\n\topt(" + hs + ")", acceptsHS256, 1},
+		{"WithValidMethods passed value", "use(jwt.WithValidMethods)", acceptsHS256, 1},
+		{"WithValidMethods HS256 call and value", "jwt.WithValidMethods(" + hs + ")\n\tuse(jwt.WithValidMethods)", acceptsHS256, 2},
+		{"WithValidMethods EdDSA call and value", "jwt.WithValidMethods([]string{\"EdDSA\"})\n\tuse(jwt.WithValidMethods)", acceptsHS256, 1},
+		{"WithValidMethods EdDSA call control", "jwt.WithValidMethods([]string{\"EdDSA\"})", "", 0},
+		{"unqualified CheckClaims control", "CheckClaims()\n\tuse(CheckClaims)", "", 0},
+		{"other method value control", "use(v.Check)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantCensusTree(t, map[string]string{
+				"internal/a/a.go": "package a\n\nfunc planted(v verifier) {\n\t" + tc.body + "\n}\n",
+			})
+			rule := hs256VerifyRule
+			rule.Dirs = []string{"internal"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.found == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/a/a.go", "planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}

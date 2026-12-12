@@ -44,10 +44,10 @@ func sameSecondBoard(t *testing.T, scope, item string, normalizedAt time.Time) g
 func sameSecondBoardHalf(t *testing.T, scope, status string, normalizedAt time.Time) githubWorkItemRows {
 	t.Helper()
 	if status != "" {
-		return sameSecondBoard(t, scope, chaos14184Item("OPEN", "", status, sameSecondAt), normalizedAt)
+		return sameSecondBoard(t, scope, statusEventItem("OPEN", "", status, sameSecondAt), normalizedAt)
 	}
 	var payload gitHubProjectV2ItemPayload
-	if err := json.Unmarshal([]byte(chaos14184Item("OPEN", "", "", "")), &payload); err != nil {
+	if err := json.Unmarshal([]byte(statusEventItem("OPEN", "", "", "")), &payload); err != nil {
 		t.Fatal(err)
 	}
 	row, kept, err := normalizeGitHubProjectV2Item(nativeTestClaim("github", "work-items"), payload, scope, nil, normalizedAt)
@@ -58,7 +58,7 @@ func sameSecondBoardHalf(t *testing.T, scope, status string, normalizedAt time.T
 }
 
 func sameSecondBoards(halves ...githubWorkItemRows) githubWorkItemRows {
-	out := chaos14184EmptyRows()
+	out := statusEventEmptyRows()
 	for _, half := range halves {
 		out.WorkItems = append(out.WorkItems, half.WorkItems...)
 		out.StatusTransitions = append(out.StatusTransitions, half.StatusTransitions...)
@@ -165,7 +165,7 @@ func sameSecondCheck(t *testing.T, merged githubWorkItemRows, table []workItemTr
 	if len(merged.WorkItems) != 1 {
 		t.Fatalf("work items=%d, want 1", len(merged.WorkItems))
 	}
-	last := chaos14184Last(t, sameSecondHistory(table))
+	last := statusEventLast(t, sameSecondHistory(table))
 	if got := merged.WorkItems[0].Status; got != last.ToStatus {
 		t.Fatalf("merged row status=%q, last stored event %s->%s; table=%s", got, last.FromStatus, last.ToStatus, sameSecondRender(table))
 	}
@@ -187,7 +187,7 @@ func sameSecondCheckRaw(t *testing.T, merged githubWorkItemRows, table []workIte
 	t.Helper()
 	sameSecondCheck(t, merged, table)
 	history := sameSecondHistory(table)
-	last := chaos14184Last(t, history)
+	last := statusEventLast(t, history)
 	var want *string
 	found := false
 	for _, event := range history {
@@ -228,16 +228,16 @@ func sameSecondCount(table []workItemTransitionStoredRow, at string) int {
 func TestProjectsV2BoardCanceledAndCloseInOneSecondKeepBothEvents(t *testing.T) {
 	for _, value := range []string{"wontfix", "duplicate"} {
 		t.Run(value, func(t *testing.T) {
-			repository := chaos14184Repository(t, chaos14184ClosedIssue, chaos14184CloseEvent)
-			item := chaos14184Item("CLOSED", sameSecondAt, value, sameSecondAt)
-			merged, table := sameSecondRun(t, nil, repository, sameSecondBoard(t, "ghprojv2:acme/1", item, chaos14184Now()))
+			repository := statusEventRepository(t, statusEventClosedIssue, statusEventCloseEvent)
+			item := statusEventItem("CLOSED", sameSecondAt, value, sameSecondAt)
+			merged, table := sameSecondRun(t, nil, repository, sameSecondBoard(t, "ghprojv2:acme/1", item, statusEventNow()))
 			sameSecondCheck(t, merged, table)
 			if got := sameSecondCount(table, sameSecondAt); got != 2 {
 				t.Fatalf("stored events in the second=%d, want 2 (close and board): %s", got, sameSecondRender(table))
 			}
 			again, table := sameSecondRun(t, table,
-				chaos14184RepositoryAt(t, chaos14184Now().Add(time.Hour), chaos14184ClosedIssue, chaos14184CloseEvent),
-				sameSecondBoard(t, "ghprojv2:acme/1", item, chaos14184Now().Add(time.Hour)))
+				statusEventRepositoryAt(t, statusEventNow().Add(time.Hour), statusEventClosedIssue, statusEventCloseEvent),
+				sameSecondBoard(t, "ghprojv2:acme/1", item, statusEventNow().Add(time.Hour)))
 			sameSecondCheck(t, again, table)
 		})
 	}
@@ -253,10 +253,10 @@ func TestProjectsV2LabelAndTwoBoardValuesInOneSecondKeepEveryEvent(t *testing.T)
 	}
 	for _, c := range cases {
 		t.Run(c.label+"/"+c.first+"/"+c.second, func(t *testing.T) {
-			repository := chaos14184Repository(t, chaos14301LabelIssue("open", "", c.label), chaos14301LabeledEvent(c.label, sameSecondAt))
+			repository := statusEventRepository(t, statusEventLabelIssue("open", "", c.label), statusEventLabeledEvent(c.label, sameSecondAt))
 			board := sameSecondBoards(
-				sameSecondBoard(t, "ghprojv2:acme/1", chaos14184Item("OPEN", "", c.first, sameSecondAt), chaos14184Now()),
-				sameSecondBoard(t, "ghprojv2:acme/2", chaos14184Item("OPEN", "", c.second, sameSecondAt), chaos14184Now()),
+				sameSecondBoard(t, "ghprojv2:acme/1", statusEventItem("OPEN", "", c.first, sameSecondAt), statusEventNow()),
+				sameSecondBoard(t, "ghprojv2:acme/2", statusEventItem("OPEN", "", c.second, sameSecondAt), statusEventNow()),
 			)
 			merged, table := sameSecondRun(t, nil, repository, board)
 			sameSecondCheck(t, merged, table)
@@ -283,10 +283,10 @@ func TestProjectsV2BoardReMoveInOneSecondSettlesToTheNewValue(t *testing.T) {
 		for _, order := range [][2]string{{pair[0], pair[1]}, {pair[1], pair[0]}} {
 			stored, batch := order[0], order[1]
 			t.Run("stored "+stored+" batch "+batch, func(t *testing.T) {
-				_, table := sameSecondRun(t, nil, chaos14184EmptyRows(),
-					sameSecondBoard(t, "ghprojv2:acme/1", chaos14184Item("OPEN", "", raw[stored], sameSecondAt), chaos14184Now()))
-				merged, table := sameSecondRun(t, table, chaos14184EmptyRows(),
-					sameSecondBoard(t, "ghprojv2:acme/1", chaos14184Item("OPEN", "", raw[batch], sameSecondAt), chaos14184Now().Add(time.Hour)))
+				_, table := sameSecondRun(t, nil, statusEventEmptyRows(),
+					sameSecondBoard(t, "ghprojv2:acme/1", statusEventItem("OPEN", "", raw[stored], sameSecondAt), statusEventNow()))
+				merged, table := sameSecondRun(t, table, statusEventEmptyRows(),
+					sameSecondBoard(t, "ghprojv2:acme/1", statusEventItem("OPEN", "", raw[batch], sameSecondAt), statusEventNow().Add(time.Hour)))
 				if got := sameSecondCount(table, sameSecondAt); got != 1 || table[0].ToStatus != batch {
 					t.Fatalf("table=%s, want the one batch event to %s", sameSecondRender(table), batch)
 				}
@@ -328,16 +328,16 @@ func TestProjectsV2TwoBoardsHoldingOneEventSettleToTheStoredHistory(t *testing.T
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			first, table := sameSecondRun(t, nil, chaos14184EmptyRows(), sameSecondBoards(
-				sameSecondBoardHalf(t, lower, c.stored, chaos14184Now()),
-				sameSecondBoardHalf(t, higher, c.stored, chaos14184Now()),
+			first, table := sameSecondRun(t, nil, statusEventEmptyRows(), sameSecondBoards(
+				sameSecondBoardHalf(t, lower, c.stored, statusEventNow()),
+				sameSecondBoardHalf(t, higher, c.stored, statusEventNow()),
 			))
 			if read := sameSecondRead(table); len(read) != 1 || len(read[0].keys) != 2 {
 				t.Fatalf("stored read=%+v, want one event at two keys", read)
 			}
 			sameSecondCheck(t, first, table)
-			at := chaos14184Now().Add(time.Hour)
-			merged, table := sameSecondRun(t, table, chaos14184EmptyRows(), sameSecondBoards(
+			at := statusEventNow().Add(time.Hour)
+			merged, table := sameSecondRun(t, table, statusEventEmptyRows(), sameSecondBoards(
 				sameSecondBoardHalf(t, lower, c.lower, at),
 				sameSecondBoardHalf(t, higher, c.higher, at),
 			))
@@ -352,7 +352,7 @@ func TestProjectsV2TwoBoardsHoldingOneEventSettleToTheStoredHistory(t *testing.T
 // rows) and the board at value next in the same second.
 func sameSecondOneEventTwoKeys(t *testing.T, repository githubWorkItemRows, item, next string) (githubWorkItemRows, []workItemTransitionStoredRow) {
 	t.Helper()
-	first, table := sameSecondRun(t, nil, repository, sameSecondBoard(t, "ghprojv2:acme/1", item, chaos14184Now()))
+	first, table := sameSecondRun(t, nil, repository, sameSecondBoard(t, "ghprojv2:acme/1", item, statusEventNow()))
 	sameSecondCheck(t, first, table)
 	twoKeys := false
 	for _, read := range sameSecondRead(table) {
@@ -361,23 +361,23 @@ func sameSecondOneEventTwoKeys(t *testing.T, repository githubWorkItemRows, item
 	if !twoKeys {
 		t.Fatalf("no event stored at a timeline key and a board slot: %s", sameSecondRender(table))
 	}
-	return sameSecondRun(t, table, chaos14184EmptyRows(),
-		sameSecondBoard(t, "ghprojv2:acme/1", next, chaos14184Now().Add(time.Hour)))
+	return sameSecondRun(t, table, statusEventEmptyRows(),
+		sameSecondBoard(t, "ghprojv2:acme/1", next, statusEventNow().Add(time.Hour)))
 }
 
 // g: a first status label and a board column of the same name in one second.
 func TestProjectsV2FirstLabelAndBoardValueOfOneEventSettleToTheStoredHistory(t *testing.T) {
-	repository := chaos14184Repository(t, chaos14301LabelIssue("open", "", "todo"), chaos14301LabeledEvent("todo", sameSecondAt))
+	repository := statusEventRepository(t, statusEventLabelIssue("open", "", "todo"), statusEventLabeledEvent("todo", sameSecondAt))
 	merged, table := sameSecondOneEventTwoKeys(t, repository,
-		chaos14184Item("OPEN", "", "todo", sameSecondAt), chaos14184Item("OPEN", "", "in review", sameSecondAt))
+		statusEventItem("OPEN", "", "todo", sameSecondAt), statusEventItem("OPEN", "", "in review", sameSecondAt))
 	sameSecondCheckRaw(t, merged, table, "todo")
 }
 
 // h: a first close and a board column "closed" in one second.
 func TestProjectsV2FirstCloseAndBoardValueOfOneEventSettleToTheStoredHistory(t *testing.T) {
-	repository := chaos14184Repository(t, chaos14184ClosedIssue, chaos14184CloseEvent)
+	repository := statusEventRepository(t, statusEventClosedIssue, statusEventCloseEvent)
 	merged, table := sameSecondOneEventTwoKeys(t, repository,
-		chaos14184Item("CLOSED", sameSecondAt, "closed", sameSecondAt), chaos14184Item("CLOSED", sameSecondAt, "wontfix", sameSecondAt))
+		statusEventItem("CLOSED", sameSecondAt, "closed", sameSecondAt), statusEventItem("CLOSED", sameSecondAt, "wontfix", sameSecondAt))
 	sameSecondCheckRaw(t, merged, table, "done")
 }
 
@@ -385,9 +385,9 @@ func TestProjectsV2FirstCloseAndBoardValueOfOneEventSettleToTheStoredHistory(t *
 // progress, board column todo): the history holds the event once, so the chain
 // ends at in_progress in the batch run and after a board-only re-sync.
 func TestProjectsV2OneEventAtTwoKeysCountsOnceInTheChainOfItsSecond(t *testing.T) {
-	repository := chaos14184Repository(t, chaos14301LabelIssue("open", "", "in progress"),
-		chaos14301LabeledEvent("todo", sameSecondAt), chaos14301LabeledEvent("in progress", sameSecondAt))
-	item := chaos14184Item("OPEN", "", "todo", sameSecondAt)
+	repository := statusEventRepository(t, statusEventLabelIssue("open", "", "in progress"),
+		statusEventLabeledEvent("todo", sameSecondAt), statusEventLabeledEvent("in progress", sameSecondAt))
+	item := statusEventItem("OPEN", "", "todo", sameSecondAt)
 	merged, table := sameSecondOneEventTwoKeys(t, repository, item, item)
 	sameSecondCheckRaw(t, merged, table, "in_progress")
 }

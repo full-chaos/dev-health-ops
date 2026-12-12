@@ -29,15 +29,15 @@ func TestProjectsV2BoardReMoveInOneSecondStoresTheNewValueAsTheStatus(t *testing
 			first := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 			for index, status := range []string{stored, batch} {
 				at := first.Add(time.Duration(index) * time.Hour)
-				board := sameSecondBoard(t, "ghprojv2:acme/1", chaos14184Item("OPEN", "", raw[status], sameSecondAt), at)
-				rows, err := mergeGitHubProjectV2RowsWithStored(ctx, reader, orgID, chaos14184EmptyRows(), board)
+				board := sameSecondBoard(t, "ghprojv2:acme/1", statusEventItem("OPEN", "", raw[status], sameSecondAt), at)
+				rows, err := mergeGitHubProjectV2RowsWithStored(ctx, reader, orgID, statusEventEmptyRows(), board)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if got := rows.WorkItems[0].Status; got != status {
 					t.Fatalf("run %d: settled status=%q, want %q", index+1, got, status)
 				}
-				chaos14184Write(t, conn, rows)
+				statusEventWrite(t, conn, rows)
 			}
 			for _, table := range []string{"work_items", "work_item_transitions"} {
 				if err := conn.Exec(ctx, "OPTIMIZE TABLE "+table+" FINAL"); err != nil {
@@ -78,11 +78,11 @@ func TestProjectsV2TwoBoardsHoldingOneEventStoreTheLastTransitionAsTheStatus(t *
 			sameSecondBoardHalf(t, lower, values[0], at),
 			sameSecondBoardHalf(t, higher, values[1], at),
 		)
-		rows, err := mergeGitHubProjectV2RowsWithStored(ctx, reader, orgID, chaos14184EmptyRows(), board)
+		rows, err := mergeGitHubProjectV2RowsWithStored(ctx, reader, orgID, statusEventEmptyRows(), board)
 		if err != nil {
 			t.Fatal(err)
 		}
-		chaos14184Write(t, conn, rows)
+		statusEventWrite(t, conn, rows)
 	}
 	for _, table := range []string{"work_items", "work_item_transitions"} {
 		if err := conn.Exec(ctx, "OPTIMIZE TABLE "+table+" FINAL"); err != nil {

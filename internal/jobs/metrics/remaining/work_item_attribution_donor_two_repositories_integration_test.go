@@ -16,7 +16,7 @@ import (
 // A GitHub donor issue stored under two repositories (an issue on a Projects
 // v2 board is written under the zero repository by the board and under its
 // repository by the repository sync; providersync
-// TestChaos14793ABoardAndARepositoryCopyOfOneIssueGiveNoDonorTeam writes the
+// TestABoardAndARepositoryCopyOfOneIssueGiveNoDonorTeam writes the
 // two copies through the real paths). The daily family writes each copy's own
 // row from that copy's facts. When the copies' newest primary rows name two
 // teams, the donor gives no team: the pull request that copies it falls

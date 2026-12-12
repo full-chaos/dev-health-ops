@@ -69,7 +69,7 @@ func matchRESTScopeOrgID(_ *ast.File, stack []ast.Node) []string {
 	if !ok || sel.Sel.Name != "OrgID" {
 		return nil
 	}
-	if x, ok := sel.X.(*ast.Ident); !ok || x.Name != "claims" {
+	if x, ok := ast.Unparen(sel.X).(*ast.Ident); !ok || x.Name != "claims" {
 		return nil
 	}
 	if target := restScopeTarget(stack); target != "" {
@@ -145,6 +145,7 @@ func restScopeTarget(stack []ast.Node) string {
 }
 
 func restScopeCallee(fun ast.Expr) string {
+	fun = ast.Unparen(fun)
 	switch f := fun.(type) {
 	case *ast.Ident:
 		return f.Name
@@ -158,4 +159,49 @@ func restScopeCallee(fun ast.Expr) string {
 		return "func"
 	}
 	return fmt.Sprintf("%T", fun)
+}
+
+func TestRESTScopeCensusSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"plain control", "_, _ = h.store.Read(ctx, claims.OrgID)", "claims.OrgID feeds h.store.Read"},
+		{"parenthesized base", "_, _ = h.store.Read(ctx, (claims).OrgID)", "claims.OrgID feeds h.store.Read"},
+		{"parenthesized callee", "_, _ = (h.store.Read)(ctx, claims.OrgID)", "claims.OrgID feeds h.store.Read"},
+		{"parenthesized callee receiver", "_, _ = (h.store).Read(ctx, claims.OrgID)", "claims.OrgID feeds h.store.Read"},
+		{"plain type assertion callee control", "_ = h.(func(string) string)(claims.OrgID)", "claims.OrgID feeds *ast.TypeAssertExpr"},
+		{"parenthesized type assertion callee", "_ = (h.(func(string) string))(claims.OrgID)", "claims.OrgID feeds *ast.TypeAssertExpr"},
+		{"parenthesized sink callee", "(writeJSON)(w, claims.OrgID)", ""},
+		{"other base control", "_, _ = h.store.Read(ctx, (other).OrgID)", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, filepath.FromSlash(restScopeDir))
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			src := "package server\n\nfunc Planted(h *handler, claims auth.Claims) {\n\t" + tc.body + "\n}\n"
+			if err := os.WriteFile(filepath.Join(dir, "quadrant_route.go"), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rule := restScopeRule(map[string]bool{})
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, map[string]astcensus.Row{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			key := astcensus.Key(restScopeDir+"/quadrant_route.go", "Planted", tc.want)
+			if len(problems) != 1 || !strings.Contains(problems[0], key) {
+				t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
+			}
+		})
+	}
 }

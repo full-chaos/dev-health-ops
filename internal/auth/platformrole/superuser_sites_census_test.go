@@ -108,23 +108,6 @@ func TestSuperuserSiteCensusNamesAPlantedRead(t *testing.T) {
 	}
 }
 
-func funcName(decl *ast.FuncDecl) string {
-	if decl.Recv == nil || len(decl.Recv.List) == 0 {
-		return decl.Name.Name
-	}
-	recv := decl.Recv.List[0].Type
-	if star, ok := recv.(*ast.StarExpr); ok {
-		recv = star.X
-	}
-	if index, ok := recv.(*ast.IndexExpr); ok {
-		recv = index.X
-	}
-	if ident, ok := recv.(*ast.Ident); ok {
-		return ident.Name + "." + decl.Name.Name
-	}
-	return decl.Name.Name
-}
-
 // readCensusRows reads testdata/name, rows of file, function (<decl> for a
 // package-level declaration), count and reason, as census rows of kind.
 func readCensusRows(t *testing.T, name, kind string) map[string]astcensus.Row {
@@ -165,12 +148,24 @@ func readCensusRows(t *testing.T, name, kind string) map[string]astcensus.Row {
 // file and function.
 func readSuperuserSites(t *testing.T) map[string]bool {
 	t.Helper()
+	return siteSet(readCensusRows(t, "superuser_sites.tsv", readsSuperuser))
+}
+
+// siteSet is the set of the file and function of census keys, as file\tfunction.
+func siteSet[V any](keyed map[string]V) map[string]bool {
 	sites := map[string]bool{}
-	for key := range readCensusRows(t, "superuser_sites.tsv", readsSuperuser) {
-		file, function, _ := strings.Cut(strings.TrimSuffix(key, "|"+readsSuperuser), " ")
+	for key := range keyed {
+		file, function, _ := splitCensusKey(key)
 		sites[file+"\t"+function] = true
 	}
 	return sites
+}
+
+// splitCensusKey is the file, function and kind of an astcensus.Key.
+func splitCensusKey(key string) (file, function, kind string) {
+	file, rest, _ := strings.Cut(key, " ")
+	function, kind, _ = strings.Cut(rest, "|")
+	return file, function, kind
 }
 
 func plantSuperuserTree(t *testing.T, files map[string]string) string {

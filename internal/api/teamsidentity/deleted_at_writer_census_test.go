@@ -5,8 +5,10 @@ import (
 	"go/ast"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -164,16 +166,56 @@ func matchDeletedAt(f *ast.File, stack []ast.Node) []string {
 	case *ast.CompositeLit:
 		return teamsColumnListKinds(node)
 	case *ast.SelectorExpr:
-		if node.Sel.Name != "DeletedKept" && node.Sel.Name != "DeletedSource" {
+		if !isDeletedCopyName(node.Sel.Name) {
 			return nil
 		}
 		pkg, ok := node.X.(*ast.Ident)
-		if !ok || pkg.Name != astcensus.ImportName(f, teamProviderImport) {
+		if !ok {
+			return nil
+		}
+		names, _ := teamProviderLocalNames(f)
+		if !slices.Contains(names, pkg.Name) {
+			return nil
+		}
+		return []string{kindDeletedAtCopy}
+	case *ast.Ident:
+		if !isDeletedCopyName(node.Name) {
+			return nil
+		}
+		if len(stack) > 1 {
+			if parent, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && parent.Sel == node {
+				return nil
+			}
+		}
+		if _, dot := teamProviderLocalNames(f); !dot {
 			return nil
 		}
 		return []string{kindDeletedAtCopy}
 	}
 	return nil
+}
+
+func isDeletedCopyName(name string) bool {
+	return name == "DeletedKept" || name == "DeletedSource"
+}
+
+// teamProviderLocalNames is every name f calls teamprovider by (one per import spec of the path), and whether a dot import brings its names in bare.
+func teamProviderLocalNames(f *ast.File) (names []string, dot bool) {
+	for _, spec := range f.Imports {
+		got, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || got != teamProviderImport {
+			continue
+		}
+		switch {
+		case spec.Name == nil:
+			names = append(names, path.Base(got))
+		case spec.Name.Name == ".":
+			dot = true
+		case spec.Name.Name != "_":
+			names = append(names, spec.Name.Name)
+		}
+	}
+	return names, dot
 }
 
 func teamsColumnListKinds(list *ast.CompositeLit) []string {

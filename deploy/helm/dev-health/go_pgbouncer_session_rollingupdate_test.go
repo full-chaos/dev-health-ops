@@ -778,6 +778,16 @@ func TestDigestOverlayRequiresExactlyOneDocument(t *testing.T) {
 	}
 }
 
+func TestDigestCheckMatchesTheFirstDocumentOfARenderThatStartsWithABoundary(t *testing.T) {
+	t.Parallel()
+
+	ok := syntheticWorker("a-go-x", "        checksum/config: "+strings.Repeat("a", 64)+"\n")
+	digest, _, problems := checkWorkerConfigDigest("lead", "---\n"+syntheticDigestRender(1, ok))
+	if digest != strings.Repeat("a", 64) || len(problems) != 0 {
+		t.Errorf("a render with a leading boundary line: digest %q problems %v", digest, problems)
+	}
+}
+
 func TestWorkerChecksumIsReadFromTheDeploymentAnnotation(t *testing.T) {
 	t.Parallel()
 

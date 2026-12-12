@@ -194,7 +194,7 @@ func matchTeamRepoOwnershipRemoval(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	if teamRepoOwnershipRemoveStatic.MatchString(text) || (teamRepoOwnershipRemoveDynamic.MatchString(text) && teamRepoOwnershipRemoveVerb.MatchString(text)) {
+	if teamRepoOwnershipRemoveStatic.MatchString(text) || (teamRepoOwnershipRemoveDynamic.MatchString(text) && teamRepoOwnershipChainRemoves(stack)) {
 		return []string{teamRepoOwnershipRemoveKind}
 	}
 	if strings.HasPrefix(lit.Value, `"`) && teamRepoOwnershipRemoveHead.MatchString(text) && teamRepoOwnershipEndsLeftOperand(stack) &&
@@ -204,18 +204,19 @@ func matchTeamRepoOwnershipRemoval(_ *ast.File, stack []ast.Node) []string {
 	return nil
 }
 
-// An ALTER TABLE head removes rows only when a literal of its + chain holds the DELETE.
+// An ALTER TABLE head or "%s" form removes rows only when a literal of the expression it is built in holds the
+// verb: its + chain, its parentheses and the calls it is an argument of, up to the statement. A function literal
+// is not read, nor the body of an if.
 func teamRepoOwnershipChainRemoves(stack []ast.Node) bool {
 	top := len(stack) - 1
-	for top > 0 {
-		sum, ok := stack[top-1].(*ast.BinaryExpr)
-		if !ok || sum.Op != token.ADD {
-			break
-		}
+	for top > 0 && teamRepoOwnershipBuildsOperand(stack[top-1], stack[top]) {
 		top--
 	}
 	removes := false
 	ast.Inspect(stack[top], func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
 		if lit, ok := n.(*ast.BasicLit); ok {
 			if text, ok := teamRepoOwnershipString(lit); ok && teamRepoOwnershipRemoveVerb.MatchString(text) {
 				removes = true
@@ -224,6 +225,19 @@ func teamRepoOwnershipChainRemoves(stack []ast.Node) bool {
 		return !removes
 	})
 	return removes
+}
+
+// The parent builds one statement text with child: a + of it, parentheses round it, or a call it is an argument of.
+func teamRepoOwnershipBuildsOperand(parent, child ast.Node) bool {
+	switch p := parent.(type) {
+	case *ast.BinaryExpr:
+		return p.Op == token.ADD
+	case *ast.ParenExpr:
+		return true
+	case *ast.CallExpr:
+		return p.Fun != child
+	}
+	return false
 }
 
 func teamRepoOwnershipWriterFiles(found map[string]int) []string {
@@ -409,6 +423,61 @@ func plantedLower() string {
 		astcensus.Key("internal/providersync/planted_remover.go", "plantedAlterJoined", teamRepoOwnershipDynamicRemoval),
 		astcensus.Key("internal/providersync/planted_remover.go", "plantedMidChain", teamRepoOwnershipDynamicRemoval),
 		astcensus.Key("internal/providersync/planted_remover.go", "plantedLower", teamRepoOwnershipRemoveKind),
+	})
+}
+
+// A remover whose verb sits in another literal of the same call, a parenthesized + chain or a format argument
+// is found, upper or lower case; an ALTER TABLE that adds a column is no remover, even when a DELETE word sits
+// in the body of its if (the read stops at the statement).
+func TestTeamRepoOwnershipRemoverCensusReadsTheEnclosingCall(t *testing.T) {
+	root := writeTeamRepoOwnershipPlant(t, map[string]string{
+		"planted_remover_call.go": `package providersync
+
+import "fmt"
+
+func plantedFormatJoined(table string) string {
+	return fmt.Sprintf("ALTER TABLE %s "+"DELETE WHERE x", table)
+}
+
+func plantedHeadArgument(table string) string {
+	return fmt.Sprintf("%s DELETE WHERE x", "ALTER TABLE "+table)
+}
+
+func plantedParenHead(table string) string {
+	return ("ALTER TABLE " + table) + " DELETE WHERE x"
+}
+
+func plantedFormatArgument(table string) string {
+	return fmt.Sprintf("ALTER TABLE %s %s", table, "DELETE WHERE x")
+}
+
+func plantedLowerFormat(table string) string {
+	return fmt.Sprintf("alter table %s %s", table, "delete where x")
+}
+
+func plantedAddThenDeleteWord(exec func(string) error, table string) error {
+	if err := exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN x UInt8", table)); err != nil {
+		return fmt.Errorf("delete: %v", err)
+	}
+	if err := exec("ALTER TABLE " + table + " ADD COLUMN y UInt8"); err != nil {
+		return fmt.Errorf("delete: %v", err)
+	}
+	return nil
+}
+`,
+	})
+	rule := teamRepoOwnershipRemoverRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireTeamRepoOwnershipProblems(t, problems, []string{
+		astcensus.Key("internal/providersync/planted_remover_call.go", "plantedFormatJoined", teamRepoOwnershipRemoveKind),
+		astcensus.Key("internal/providersync/planted_remover_call.go", "plantedHeadArgument", teamRepoOwnershipDynamicRemoval),
+		astcensus.Key("internal/providersync/planted_remover_call.go", "plantedParenHead", teamRepoOwnershipDynamicRemoval),
+		astcensus.Key("internal/providersync/planted_remover_call.go", "plantedFormatArgument", teamRepoOwnershipRemoveKind),
+		astcensus.Key("internal/providersync/planted_remover_call.go", "plantedLowerFormat", teamRepoOwnershipRemoveKind),
 	})
 }
 

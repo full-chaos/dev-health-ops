@@ -166,6 +166,9 @@ func analyze(toks []tok, names map[string]bool) (class, string) {
 		}
 	}
 	if term[0].isPunct("(") {
+		if len(term) < len(toks) {
+			return analyze(term, names)
+		}
 		return classUnmeasured, ""
 	}
 	if len(term) == 1 {

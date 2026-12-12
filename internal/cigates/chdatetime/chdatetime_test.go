@@ -362,3 +362,10 @@ func TestAnalyzeTreatsAPartlyWrappedOperandAsOpaque(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyzeStillRecursesWhenTheStrippedTermGotShorter(t *testing.T) {
+	names := map[string]bool{"sort_ts": true}
+	if cls, col := analyze(lex("((sort_ts) + 1) * 2"), names); cls != classSafe || col != "sort_ts" {
+		t.Errorf("analyze = %q, %q; want safe, sort_ts", cls, col)
+	}
+}

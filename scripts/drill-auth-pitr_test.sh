@@ -430,6 +430,22 @@ control_case "a dotted identifier (Deployment.spec.template)" "Deployment.spec.t
 control_case "a.b.c" "a.b.c"
 control_case "a JWT header start inside a word (framework.config.yaml)" "framework.config.yaml"
 control_case "a JWT header start inside a token (aCns.abc.def)" "aCns.abc.def"
+control_case "an upper-case word that starts like a header (IAM.role.name.)" "IAM.role.name."
+control_case "an upper-case word that starts like a header (ICANN.org.example)" "ICANN.org.example"
+control_case "a word that starts like a header (Cnf.abc.def)" "Cnf.abc.def"
+# CHAOS-15357: JWT header starts derived from the encoding of whitespace + { + whitespace + "
+hdr_case() { # name, JSON header text; the claims segment is the fixed synthetic one
+  local h
+  h="$(printf '%s' "$2" | base64 | tr '+/' '-_' | tr -d '=\n')"
+  plant_case "$1" "token $h.ey""JzdWIiOiJ4In0.c2ln"
+}
+hdr_case "a JWT whose header is { then CR LF" $'{\r\n"alg":"none"}'
+hdr_case "a JWT whose header is { then a tab" $'{\t"alg":"none"}'
+hdr_case "a JWT whose header is { then two spaces" '{  "alg":"none"}'
+hdr_case "a JWT whose header is { then a space and a LF" $'{ \n"alg":"none"}'
+hdr_case "a JWT whose header is a space, { then a LF" $' {\n"alg":"none"}'
+hdr_case "a JWT whose header is a tab, a space, then {" $'\t {"alg":"none"}'
+hdr_case "a JWT whose header is a CR, a space, then {" $'\r {"alg":"none"}'
 plant_case "a JWT after Bearer" "Authorization: Bearer $jwt"
 plant_case "a JWT after a double quote" "{\"t\":\"$jwt\"}"
 plant_case "a keyword value that starts with ;" "DB_PASSWORD=;$dsn_pw"

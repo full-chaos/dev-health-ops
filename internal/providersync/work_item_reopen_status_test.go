@@ -226,7 +226,7 @@ func TestReopenGitHubBoardStatusOpenAfterRepositoryClose(t *testing.T) {
 		"repository":{"nameWithOwner":"acme/api"},"labels":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"assignees":{"nodes":[]}},
 		"fieldValues":{"nodes":[{"__typename":"ProjectV2ItemFieldSingleSelectValue","name":"In Progress","updatedAt":"2026-10-02T00:00:00Z","field":{"name":"Status"}}],
 		"pageInfo":{"hasNextPage":false,"endCursor":null}}}`)
-	merged := chaos14170RouteBoardMerge(t, repository, board, nil)
+	merged := statusEventRouteBoardMerge(t, repository, board, nil)
 	if len(merged.WorkItems) != 1 {
 		t.Fatalf("work items=%d", len(merged.WorkItems))
 	}
@@ -300,9 +300,9 @@ func TestReopenGitHubBoardDoneThenInProgress(t *testing.T) {
 		"pageInfo":{"hasNextPage":false,"endCursor":null}}}`
 	}
 	empty := githubWorkItemRows{WorkItems: []githubWorkItemRow{}, StatusTransitions: []githubWorkItemTransitionRow{}}
-	first := chaos14170RouteBoardMerge(t, empty, reopenBoardFetch(t, draft("Done", "2026-10-02T00:00:00Z")), nil)
+	first := statusEventRouteBoardMerge(t, empty, reopenBoardFetch(t, draft("Done", "2026-10-02T00:00:00Z")), nil)
 	stored := first.StatusTransitions
-	second := chaos14170RouteBoardMerge(t, empty, reopenBoardFetch(t, draft("In Progress", "2026-10-03T00:00:00Z")), stored)
+	second := statusEventRouteBoardMerge(t, empty, reopenBoardFetch(t, draft("In Progress", "2026-10-03T00:00:00Z")), stored)
 	steps := []reopenStep{}
 	for _, tr := range append(append([]githubWorkItemTransitionRow{}, stored...), second.StatusTransitions...) {
 		steps = append(steps, reopenStep{tr.OccurredAt, tr.ToStatus})

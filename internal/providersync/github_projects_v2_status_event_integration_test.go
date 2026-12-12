@@ -21,14 +21,14 @@ import (
 // updated in its window) and carries the board row alone. In both run orders
 // the stored status, read the way the daily state family reads it, is the last
 // stored transition in the shared order.
-func TestChaos14184StoredStatusMatchesLastStoredTransitionInEitherRunOrder(t *testing.T) {
-	item := chaos14184Item("CLOSED", "2026-10-03T00:00:00Z", "In Progress", "2026-10-02T00:00:00Z")
+func TestStatusEventStoredStatusMatchesLastStoredTransitionInEitherRunOrder(t *testing.T) {
+	item := statusEventItem("CLOSED", "2026-10-03T00:00:00Z", "In Progress", "2026-10-02T00:00:00Z")
 	type run func(at time.Time) (githubWorkItemRows, githubWorkItemRows)
 	runA := func(at time.Time) (githubWorkItemRows, githubWorkItemRows) {
-		return chaos14184RepositoryAt(t, at, chaos14184ClosedIssue, chaos14184CloseEvent), chaos14184Board(t, item, at)
+		return statusEventRepositoryAt(t, at, statusEventClosedIssue, statusEventCloseEvent), statusEventBoard(t, item, at)
 	}
 	runB := func(at time.Time) (githubWorkItemRows, githubWorkItemRows) {
-		return chaos14184EmptyRows(), chaos14184Board(t, item, at)
+		return statusEventEmptyRows(), statusEventBoard(t, item, at)
 	}
 	first := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 	second := first.Add(time.Hour)
@@ -50,7 +50,7 @@ func TestChaos14184StoredStatusMatchesLastStoredTransitionInEitherRunOrder(t *te
 				if err != nil {
 					t.Fatal(err)
 				}
-				chaos14184Write(t, conn, rows)
+				statusEventWrite(t, conn, rows)
 			}
 			start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 			end := time.Date(2026, 10, 16, 0, 0, 0, 0, time.UTC)
@@ -86,7 +86,7 @@ func TestChaos14184StoredStatusMatchesLastStoredTransitionInEitherRunOrder(t *te
 // The stored read on a real ClickHouse: one row per distinct event of the
 // asked items in the asked org. Re-synced copies collapse; other items and
 // other orgs are not read.
-func TestChaos14184StoredTransitionsReadsDistinctEventsOfTheAskedItems(t *testing.T) {
+func TestStatusEventStoredTransitionsReadsDistinctEventsOfTheAskedItems(t *testing.T) {
 	ctx, conn := newWorkItemEffectsConn(t)
 	orgID := workItemTestOrgID(t)
 	at := time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC)
@@ -108,9 +108,9 @@ func TestChaos14184StoredTransitionsReadsDistinctEventsOfTheAskedItems(t *testin
 		{event(orgID, "gh:acme/api#10", at, "unknown", "done", &done, synced)},
 	}
 	for _, rows := range writes {
-		chaos14184Write(t, conn, githubWorkItemRows{StatusTransitions: rows})
+		statusEventWrite(t, conn, githubWorkItemRows{StatusTransitions: rows})
 	}
-	chaos14184WriteOtherOrg(t, conn, event("org-other", "gh:acme/api#9", at, "unknown", "canceled", nil, synced))
+	statusEventWriteOtherOrg(t, conn, event("org-other", "gh:acme/api#9", at, "unknown", "canceled", nil, synced))
 
 	got, err := GitHubProjectV2StoredTransitionsClickHouseReader{Conn: conn}.StoredTransitions(ctx, orgID, []string{"gh:acme/api#9"})
 	if err != nil {
@@ -129,7 +129,7 @@ func TestChaos14184StoredTransitionsReadsDistinctEventsOfTheAskedItems(t *testin
 	}
 }
 
-func chaos14184WriteOtherOrg(t *testing.T, conn driver.Conn, row githubWorkItemTransitionRow) {
+func statusEventWriteOtherOrg(t *testing.T, conn driver.Conn, row githubWorkItemTransitionRow) {
 	t.Helper()
 	identity, effect := workItemEffect(t, "work_item_transitions", row)
 	identity.OrgID = row.OrgID
@@ -138,7 +138,7 @@ func chaos14184WriteOtherOrg(t *testing.T, conn driver.Conn, row githubWorkItemT
 	}
 }
 
-func chaos14184Write(t *testing.T, conn driver.Conn, rows githubWorkItemRows) {
+func statusEventWrite(t *testing.T, conn driver.Conn, rows githubWorkItemRows) {
 	t.Helper()
 	ctx := t.Context()
 	items := make([]any, 0, len(rows.WorkItems))

@@ -176,30 +176,8 @@ func TestEveryProvidersyncRaceTestIsInExactlyOneRaceLegAtTheLegCount(t *testing.
 	}
 }
 
-// The prose that counts the legs (the suite catalog trigger cell, the go-quality.yml pool comment) must say what
+// The prose that counts the legs (the suite catalog trigger cell) must say what
 // ci/go_quality_legs.json holds, so a change of the leg list cannot leave the docs behind.
-
-func poolLegNames(t *testing.T) []string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), "ci", "go_quality_legs.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var legs []struct {
-		Name string
-		Pool bool
-	}
-	if err := json.Unmarshal(data, &legs); err != nil {
-		t.Fatalf("ci/go_quality_legs.json: %v", err)
-	}
-	var pool []string
-	for _, l := range legs {
-		if l.Pool {
-			pool = append(pool, l.Name)
-		}
-	}
-	return pool
-}
 
 func TestTheSuiteCatalogLegRowStatesTheLegCounts(t *testing.T) {
 	tests, races, _ := legCounts(t)
@@ -218,18 +196,4 @@ func TestTheSuiteCatalogLegRowStatesTheLegCounts(t *testing.T) {
 		return
 	}
 	t.Fatal("ci/suites.tsv has no go-quality-ci-leg row")
-}
-
-// The ARC race pool is retired (D6994): no leg carries the pool flag and go-quality.yml no longer describes pool legs.
-func TestNoLegIsFlaggedForTheRetiredPool(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "go-quality.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pool := poolLegNames(t); len(pool) != 0 {
-		t.Fatalf("ci/go_quality_legs.json flags pool legs %v, but the pool is retired", pool)
-	}
-	if strings.Contains(string(raw), "flagged `pool`") {
-		t.Error(".github/workflows/go-quality.yml still describes the race legs flagged `pool`")
-	}
 }

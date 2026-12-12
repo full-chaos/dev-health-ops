@@ -13,17 +13,18 @@ import (
 // (QUALITY_FILTER_ACTIVE=1). Tapart and Defw (TEST_DEFW, the weight of a package with no row; "" is 1) are given to the root
 // module (".") only: a nested module's package with no row weighs 1.
 type TestPlanConfig struct {
-	Shard    string
-	Count    string
-	Weights  Table
-	Pin      Table
-	Splits   Table
-	Tests    Table
-	Tapart   Table
-	Serial   string
-	Defw     string
-	Filtered bool
-	Walls    bool
+	Shard        string
+	Count        string
+	Weights      Table
+	Pin          Table
+	Splits       Table
+	Tests        Table
+	Tapart       Table
+	Serial       string
+	Defw         string
+	Filtered     bool
+	Walls        bool
+	DecimalTests bool
 }
 
 // ModuleFrame starts the packages of one module in the input of TestPlan: "#module<TAB>dir<TAB>module path". An import
@@ -100,7 +101,7 @@ func TestPlan(c TestPlanConfig, in string) Result {
 	for _, m := range mods {
 		pc := Config{
 			Mod: m.modpath, Shard: c.Shard, Count: c.Count, Weights: c.Weights, Pin: c.Pin, Splits: c.Splits, Tests: c.Tests,
-			Serial: strings.TrimPrefix(c.Serial, m.modpath+"/"), Chain: "1", Defw: "1", Walls: c.Walls,
+			Serial: strings.TrimPrefix(c.Serial, m.modpath+"/"), Chain: "1", Defw: "1", Walls: c.Walls, DecimalTests: c.DecimalTests,
 		}
 		if m.dir == "." {
 			pc.Tapart = c.Tapart

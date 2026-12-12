@@ -466,3 +466,23 @@ func TestTestPlanWallsRefusesTheRaceForm(t *testing.T) {
 		t.Errorf("exit %d, stdout %q, stderr %q; want exit 2 and a message that names the walls", r.Code, r.Stdout, r.Stderr)
 	}
 }
+
+// CHAOS-15209 S3c PR3a: a -tests row of decimal seconds (the unrounded v2 shares) is read only with DecimalTests; without
+// it, and for a value of 0 or of three decimals, the row is refused as before.
+func TestPlanCutsByDecimalTestRowsOnlyWithTheFlag(t *testing.T) {
+	t.Parallel()
+	c := shardplan.Config{Cutkey: "s", Cutparts: "2", Tests: tbl("t.tsv", "s\tTestA\t2.35\ns\tTestB\t3\n")}
+	if r := shardplan.Cut(c, "TestA\nTestB\n"); r.Code != 2 || !strings.Contains(r.Stderr, "bad test row") {
+		t.Errorf("no flag: exit %d, stderr %q; want the bad test row", r.Code, r.Stderr)
+	}
+	c.DecimalTests = true
+	if r := shardplan.Cut(c, "TestA\nTestB\n"); r.Code != 0 || r.Stdout != "TestA\t2\nTestB\t1\n" {
+		t.Errorf("with the flag: exit %d, stdout %q, stderr %q; want TestB (3 s) on part 1 and TestA (2.35 s) on part 2", r.Code, r.Stdout, r.Stderr)
+	}
+	for _, v := range []string{"0", "0.00", "2.345", "2.", ".5", "-1"} {
+		c.Tests = tbl("t.tsv", "s\tTestA\t"+v+"\ns\tTestB\t3\n")
+		if r := shardplan.Cut(c, "TestA\nTestB\n"); r.Code != 2 {
+			t.Errorf("row value %q with the flag: exit %d, stdout %q; want the bad test row", v, r.Code, r.Stdout)
+		}
+	}
+}

@@ -343,3 +343,47 @@ func TestTheTestPlanVerbPrintsWallsWithTheFlag(t *testing.T) {
 		t.Errorf("-walls 2: exit %d, stderr %q; want exit 2", code, errs)
 	}
 }
+
+// CHAOS-15209 S3c PR3a: run-guard reads two -walls files (exit 0 shares, 1 committed, 2 unreadable), and -decimal-tests
+// reaches cut and test-plan.
+func TestTheRunGuardVerbReadsTwoWallsFiles(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	keep := writeFile(t, dir, "keep.tsv", "1\t500\n2\t600\n")
+	high := writeFile(t, dir, "high.tsv", "1\t500\n2\t721\n")
+	base := writeFile(t, dir, "base.tsv", "1\t560\n2\t580\n")
+	for _, tc := range []struct {
+		shares string
+		code   int
+		out    string
+	}{{keep, 0, "shares 600 580\n"}, {high, 1, "committed 721 580 a leg over 720 s\n"}} {
+		if stdout, errs, code := runVerb(t, "", "run-guard", "-shares", tc.shares, "-committed", base); code != tc.code || stdout != tc.out {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit %d and %q", tc.shares, code, stdout, errs, tc.code, tc.out)
+		}
+	}
+	for _, args := range [][]string{{"run-guard", "-shares", keep}, {"run-guard", "-shares", keep, "-committed", filepath.Join(dir, "none")}} {
+		if _, errs, code := runVerb(t, "", args...); code != 2 || errs == "" {
+			t.Errorf("%q: exit %d, stderr %q; want exit 2", args, code, errs)
+		}
+	}
+}
+
+func TestTheDecimalTestsFlagReachesCutAndTestPlan(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ts := writeFile(t, dir, "ts.tsv", "s\tTestA\t2.35\ns\tTestB\t3\n")
+	if stdout, errs, code := runVerb(t, "TestA\nTestB\n", "cut", "-cutkey", "s", "-cutparts", "2", "-tests", ts, "-decimal-tests", "1"); code != 0 || stdout != "TestA\t2\nTestB\t1\n" {
+		t.Errorf("cut -decimal-tests 1: exit %d, stdout %q, stderr %q", code, stdout, errs)
+	}
+	w := writeFile(t, dir, "w.tsv", "s\t6\n")
+	sp := writeFile(t, dir, "sp.tsv", "s\t2\n")
+	in := shardplan.ModuleFrame + ".\tm\nm/s\n"
+	if stdout, errs, code := runVerb(t, in, "test-plan", "-shard", "1", "-count", "2", "-weights", w, "-splits", sp, "-tests", ts, "-decimal-tests", "1"); code != 0 || stdout == "" {
+		t.Errorf("test-plan -decimal-tests 1: exit %d, stdout %q, stderr %q", code, stdout, errs)
+	}
+	for _, verb := range [][]string{{"cut", "-cutkey", "s", "-cutparts", "2", "-tests", ts}, {"test-plan", "-shard", "1", "-count", "2", "-weights", w, "-splits", sp, "-tests", ts}} {
+		if _, errs, code := runVerb(t, in, append(verb, "-decimal-tests", "2")...); code != 2 || errs == "" {
+			t.Errorf("%s -decimal-tests 2: exit %d, stderr %q; want exit 2", verb[0], code, errs)
+		}
+	}
+}

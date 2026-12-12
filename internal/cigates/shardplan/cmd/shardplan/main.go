@@ -7,6 +7,7 @@
 //	shardplan missing-rows -mod M -weights F < packages
 //	shardplan unweighted-slow [flags] JSON         ci/go_race_unweighted_slow.awk
 //	shardplan weights-merge [flags]                the shard-weights artifact of a push to main (CHAOS-15209)
+//	shardplan run-guard -shares F -committed F     the run guard G2 of the share hand-off (CHAOS-15209 S3c)
 //	shardplan test-plan [flags] < framed packages  check_test_shard_plan of ci/check_go.sh
 //	shardplan test-split-rows -module D [flags] < test plan
 //	shardplan test-unweighted-slow [flags] PLAN LOG ci/go_test_unweighted_slow.awk
@@ -36,7 +37,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|weights-effective|test-plan|test-split-rows|test-unweighted-slow|split-manifest|split-plan|integration-check|integration-plan|integration-matrix [flags]"
+const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|weights-effective|test-plan|test-split-rows|test-unweighted-slow|split-manifest|split-plan|run-guard|integration-check|integration-plan|integration-matrix [flags]"
 
 // readTable is the table a flag names: its text, or empty when the file cannot be read.
 func readTable(path string) shardplan.Table {
@@ -86,6 +87,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runTestSplitRows(fs, args[1:], stdin, stdout, stderr)
 	case "test-unweighted-slow":
 		return runTestUnweightedSlow(fs, args[1:], stdout, stderr)
+	case "run-guard":
+		return runRunGuard(fs, args[1:], stdout, stderr)
 	case "weights-effective":
 		return runWeightsEffective(fs, args[1:], stdout, stderr)
 	case "split-manifest":
@@ -140,9 +143,14 @@ func runPlan(verb string, fs *flag.FlagSet, args []string, stdin io.Reader, stdo
 	for _, name := range []string{"weights", "solo", "pin", "splits", "tests", "apart", "tapart", "lax-tests"} {
 		tables[name] = fs.String(name, "", "the file of the awk variable "+name)
 	}
+	decimal := fs.String("decimal-tests", "0", "1 accepts -tests rows of decimal seconds (the unrounded v2 shares)")
 	if !parse(fs, args, stderr) {
 		return 2
 	}
+	if !zeroOrOne("shardplan "+verb, "-decimal-tests", *decimal, stderr) {
+		return 2
+	}
+	c.DecimalTests = *decimal == "1"
 	if verb == "cut" && c.Cutkey == "" {
 		fmt.Fprintln(stderr, "shardplan cut: -cutkey is required")
 		return 2
@@ -371,4 +379,37 @@ func appendFile(path, text string) error {
 		return errors.Join(err, f.Close())
 	}
 	return f.Close()
+}
+
+// zeroOrOne refuses a 0/1 flag value other than 0 or 1.
+func zeroOrOne(verb, flagName, value string, stderr io.Writer) bool {
+	if value == "0" || value == "1" {
+		return true
+	}
+	fmt.Fprintf(stderr, "%s: %s must be 0 or 1, got %q\n", verb, flagName, value)
+	return false
+}
+
+// runRunGuard (CHAOS-15209 S3c) reads two test-plan -walls outputs and prints RunGuard's decision: exit 0 keeps the shares,
+// exit 1 falls back to the committed split rows, exit 2 is a walls file that does not read.
+func runRunGuard(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
+	shares := fs.String("shares", "", "the test-plan -walls output of the plan with the v2 shares")
+	committed := fs.String("committed", "", "the test-plan -walls output of the plan with the committed split rows")
+	if !parse(fs, args, stderr) {
+		return 2
+	}
+	if *shares == "" || *committed == "" {
+		fmt.Fprintln(stderr, "shardplan run-guard: -shares and -committed are required")
+		return 2
+	}
+	var text [2]string
+	for i, path := range []string{*shares, *committed} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			fmt.Fprintln(stderr, "shardplan run-guard:", err)
+			return 2
+		}
+		text[i] = string(b)
+	}
+	return emit(shardplan.RunGuard(text[0], text[1]), stdout, stderr)
 }

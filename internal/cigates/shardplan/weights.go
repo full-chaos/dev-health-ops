@@ -376,7 +376,7 @@ func parseValidationTable(text string) (map[string]validationRow, int) {
 
 func writeValidationTable(name string, rows map[string]validationRow) string {
 	var b strings.Builder
-	b.WriteString("# shard-weights v2 " + name + " (CHAOS-15209 S3c, shardplan weights-merge): package<TAB>ok<TAB>streak<TAB>age<TAB>ratios; " +
+	b.WriteString("# shard-weights v2 " + name + " of CHAOS-15209 S3c, written by shardplan weights-merge; columns: package<TAB>ok<TAB>streak<TAB>age<TAB>ratios; " +
 		"streak = measured merges in a row whose every leg part fell in the share band; ok = yes when streak >= " + itoa(ValidationMinStreak) +
 		" and age <= " + itoa(ValidationMaxAge) + "; age = merges since the last check; ratios = the worst measured/predicted wall of a part " +
 		"in each of the last " + itoa(WeightsWindow) + " checks, oldest first (" + strconv.FormatFloat(ValidationRatioNone, 'f', 2, 64) + " = nothing predicted).\n")
@@ -566,7 +566,7 @@ func writeWeightsTable(name string, rows map[string]weightsRow, race, tests bool
 }
 
 func writeShareTable(name string, rows map[string]weightsRow, race bool) string {
-	return writeRows("# shard-weights v2 "+name+" (CHAOS-15209 S3c, shardplan weights-merge): package<TAB>test<TAB>weight<TAB>age<TAB>values; "+
+	return writeRows("# shard-weights v2 "+name+" of CHAOS-15209 S3c, written by shardplan weights-merge; columns: package<TAB>test<TAB>weight<TAB>age<TAB>values; "+
 		"value = the test's share of the wall of its go test on its leg, w * e / E (e = the largest elapsed of the test and its subtests, "+
 		"E = the summed e of the leg's tests of the package, w = the package's seconds on the leg); weight = "+weightRule(race)+
 		", at least 1; age = merges since the last measurement; values = the last "+itoa(WeightsWindow)+" values, oldest first.\n", rows, race)

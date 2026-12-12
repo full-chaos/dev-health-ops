@@ -130,12 +130,19 @@ func wantExactly(t *testing.T, problems []string, want ...string) {
 func TestDatasetWriterCensusNamesAPlantedWriter(t *testing.T) {
 	stamped := "package x\n\nfunc Planted() string {\n\treturn \"UPDATE integration_datasets SET is_enabled=$1, state_changed_at=now(), state_changed_by=$2\"\n}\n"
 	unstamped := "package x\n\nfunc Planted() string {\n\treturn \"UPDATE integration_datasets SET is_enabled=$1, state_changed_by=$2\"\n}\n"
+	unstampedBy := "package x\n\nfunc Planted() string {\n\treturn \"UPDATE integration_datasets SET is_enabled=$1, state_changed_at=now()\"\n}\n"
 	t.Run("stamped", func(t *testing.T) {
 		problems := plantProblems(t, datasetWriterRule, nil, map[string]string{"internal/x/x.go": stamped})
 		wantExactly(t, problems, astcensus.Key("internal/x/x.go", "Planted", datasetSetKind)+": found 1, no row")
 	})
 	t.Run("unstamped", func(t *testing.T) {
 		problems := plantProblems(t, datasetWriterRule, nil, map[string]string{"internal/x/x.go": unstamped})
+		wantExactly(t, problems,
+			astcensus.Key("internal/x/x.go", "Planted", datasetSetKind)+": found 1, no row",
+			astcensus.Key("internal/x/x.go", "Planted", datasetUnstampedKind)+": found 1, no row")
+	})
+	t.Run("no state_changed_by", func(t *testing.T) {
+		problems := plantProblems(t, datasetWriterRule, nil, map[string]string{"internal/x/x.go": unstampedBy})
 		wantExactly(t, problems,
 			astcensus.Key("internal/x/x.go", "Planted", datasetSetKind)+": found 1, no row",
 			astcensus.Key("internal/x/x.go", "Planted", datasetUnstampedKind)+": found 1, no row")

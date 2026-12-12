@@ -271,12 +271,14 @@ func TestGitLabServiceMappingConflictKeyIsStableAcrossValidFromStamping(t *testi
 	repoID := uuid.New()
 	buildRow := func(validFrom *time.Time) gitLabServiceRepositoryMappingRow {
 		row := gitLabServiceRepositoryMappingRow{
-			OrgID: "org-1", Provider: "gitlab", ProviderInstanceID: "gitlab.example",
-			SourceEntityType: "repository_mapping", ExternalID: "Acme/API:" + repoID.String(),
-			SourceVersionAt: time.Date(2026, 7, 21, 11, 0, 0, 0, time.UTC),
-			ObservedAt:      time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC),
-			LastSynced:      time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC),
-			ServiceID:       "svc-1", RepoID: &repoID,
+			operationalRowMeta: operationalRowMeta{
+				OrgID: "org-1", Provider: "gitlab", ProviderInstanceID: "gitlab.example",
+				SourceEntityType: "repository_mapping", ExternalID: "Acme/API:" + repoID.String(),
+				SourceVersionAt: time.Date(2026, 7, 21, 11, 0, 0, 0, time.UTC),
+				ObservedAt:      time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC),
+				LastSynced:      time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC),
+			},
+			ServiceID: "svc-1", RepoID: &repoID,
 			RepoFullName: strPtr("Acme/API"), RepoProvider: strPtr("gitlab"),
 			MappingKind: strPtr("repository_derived"),
 			ValidFrom:   validFrom, IsActive: true,

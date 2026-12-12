@@ -387,3 +387,23 @@ func TestWeightsMergeValidationAgesAPackageADroppedLegRan(t *testing.T) {
 		t.Errorf("two dropped merges: test-validation rows %q, want %q", got, want)
 	}
 }
+
+// CHAOS-15209 S3c review r1 P2-1: the validation sums the shares of the unrowed tests in test-name order, so a sum at the
+// miss limit (0.1 + 0.1 + 4.8 of a 100 s part = max(5 s, 5 %)) gives the same streak on every merge of the same input.
+func TestWeightsMergeValidationIsTheSameOnEveryMergeOfOneInput(t *testing.T) {
+	t.Parallel()
+	c := shardplan.WeightsConfig{
+		Mod:      mod,
+		Splits:   tbl("splits.tsv", "s\t2\n"),
+		Packages: rootPackages("s"),
+		Prev:     map[string]string{shardplan.TestSharesTable: "s\tTestA\t95\t0\t95.00\n"},
+		Legs: []shardplan.WeightsLeg{passedLeg("test-1-of-1", mod+"/s\t\tpass\t100\n"+mod+"/s\tTestA\tpass\t95\n"+
+			mod+"/s\tTestB\tpass\t0.1\n"+mod+"/s\tTestC\tpass\t0.1\n"+mod+"/s\tTestD\tpass\t4.8\n")},
+	}
+	first := mergeWeights(t, c)[shardplan.TestValidationTable]
+	for i := 0; i < 200; i++ {
+		if got := mergeWeights(t, c)[shardplan.TestValidationTable]; got != first {
+			t.Fatalf("merge %d of one input: test-validation %q, the first merge wrote %q", i+2, got, first)
+		}
+	}
+}

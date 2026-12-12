@@ -9,11 +9,17 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
+)
+
+const (
+	storedTargetReadKind  = "reads sync_configurations.sync_targets"
+	incidentGateCallKind  = "calls the canonical-incident gate"
+	storedTargetWriteKind = "writes sync_configurations.sync_targets"
 )
 
 // The stored sync_configurations.sync_targets list holds the targets requests
@@ -42,20 +48,49 @@ import (
 // storedTargetReaders is every Go function of the production tree that holds
 // a statement reading sync_configurations.sync_targets, with what it does
 // with the list. A new reader is added here on purpose.
-var storedTargetReaders = map[string]string{
-	"internal/api/syncadmin.<package level>": "the api's column list (scanSyncConfig): the routes read the list from it; " +
-		"the routes that gate it are named in incidentGateCallers",
-	"internal/scheduler/sync.configuredSyncTargets":   "the scheduler's pre-mint gate: gates the list as stored",
-	"internal/scheduler/sync.loadMaterializationPlan": "the scheduler's plan: gates the list as stored; the list narrows the datasets of a child config only",
-	"internal/scheduler/sync.preparePagerDutyRepair":  "PagerDuty only: the list must be exactly [operational]",
-	"internal/synchandoff.LoadConfig": "the manual trigger and the webhook sync-now request: the list narrows the datasets of a child config only " +
-		"and is copied to the trigger for a log line",
-	"internal/synccoverage.loadConfig": "sync coverage: the list scopes the datasets of a child or not-planner-managed config, " +
-		"intersected with the enabled rows; no gate",
-	"internal/queryapi/datahealth.<package level>": "the data-health connector list: the first three items as a display label; no gate",
+var storedTargetReaders = map[string]astcensus.Row{
+	astcensus.Key("internal/api/syncadmin/store.go", "<decl>", storedTargetReadKind): {
+		Count: 1, Why: "the api's column list (scanSyncConfig): the routes read the list from it; the routes that gate it are named in incidentGateCallers",
+	},
+	astcensus.Key("internal/queryapi/datahealth/connectors.go", "<decl>", storedTargetReadKind): {
+		Count: 1, Why: "the data-health connector list: the first three items as a display label; no gate",
+	},
+	astcensus.Key("internal/queryapi/datahealth/sourcehealth.go", "<decl>", storedTargetReadKind): {
+		Count: 1, Why: "the data-health connector list: the first three items as a display label; no gate",
+	},
+	astcensus.Key("internal/scheduler/sync/coordinator.go", "configuredSyncTargets", storedTargetReadKind): {
+		Count: 1, Why: "the scheduler's pre-mint gate: gates the list as stored",
+	},
+	astcensus.Key("internal/scheduler/sync/materializer.go", "loadMaterializationPlan", storedTargetReadKind): {
+		Count: 1, Why: "the scheduler's plan: gates the list as stored; the list narrows the datasets of a child config only",
+	},
+	astcensus.Key("internal/scheduler/sync/materializer.go", "preparePagerDutyRepair", storedTargetReadKind): {
+		Count: 1, Why: "PagerDuty only: the list must be exactly [operational]",
+	},
+	astcensus.Key("internal/synccoverage/repository.go", "loadConfig", storedTargetReadKind): {
+		Count: 1, Why: "sync coverage: the list scopes the datasets of a child or not-planner-managed config, intersected with the enabled rows; no gate",
+	},
+	astcensus.Key("internal/synchandoff/handoff.go", "LoadConfig", storedTargetReadKind): {
+		Count: 1, Why: "the manual trigger and the webhook sync-now request: the list narrows the datasets of a child config only and is copied to the trigger for a log line",
+	},
 }
 
 var storedTargetRead = regexp.MustCompile(`(?is)\bselect\b.*\bsync_targets\b|\bsync_targets::text\b`)
+
+// storedTargetReaderRule counts the string literals under internal and cmd (no
+// _test.go file) that match storedTargetRead.
+var storedTargetReaderRule = astcensus.Rule{
+	Dirs:     []string{"internal", "cmd"},
+	MinFiles: 100,
+	Match:    matchStoredTargetRead,
+}
+
+func matchStoredTargetRead(_ *ast.File, stack []ast.Node) []string {
+	if text, ok := stringLiteral(stack); ok && storedTargetRead.MatchString(text) {
+		return []string{storedTargetReadKind}
+	}
+	return nil
+}
 
 // incidentGateEntryPoints is the functions that decide "do these legacy
 // targets need the canonical-incident feature".
@@ -68,34 +103,94 @@ var incidentGateEntryPoints = map[string]bool{
 
 // incidentGateCallers is every Go function of the production tree that calls
 // a gate entry point, with the list it gates.
-var incidentGateCallers = map[string]string{
-	"internal/api/syncadmin.triggerSyncConfig":   "Sync now: the stored list",
-	"internal/api/syncadmin.backfillSyncConfig":  "backfill: the stored list",
-	"internal/api/syncadmin.replaceRepositories": "PUT repositories: the stored list",
-	"internal/api/syncadmin.updateSyncConfigTx": "the save: with a list, the list the save stores (for a config whose rows own its selection the " +
-		"submitted targets that were stored or that it adds, else the submitted list); with no list, the stored list",
-	"internal/api/syncadmin.createSyncConfig":         "the create: the submitted list (a request asked for every item)",
-	"internal/api/syncadmin.batchCreateSyncConfigs":   "the batch create: the submitted list",
-	"internal/scheduler/sync.coordinatorEligibility":  "the scheduler's pre-mint gate: the stored list",
-	"internal/scheduler/sync.loadMaterializationPlan": "the scheduler's plan: the stored list",
-	"internal/scheduler/sync.PlanDatasetRequiresCanonicalIncident": "the scheduler's plan: the legacy targets of one enabled dataset row, from the registry " +
-		"(never the stored list): with the feature off the plan leaves that dataset out and plans the rest",
-	"internal/scheduler/sync.splitCanonicalIncidentDatasets":             "the scheduler's plan: the enabled dataset rows, one dataset key at a time",
-	"internal/api/syncadmin.deriveSkippedDatasets":                       "the configuration status read: the enabled dataset keys of a config, one at a time, never the stored list",
-	"internal/scheduler/sync.SyncTargetsRequireCanonicalIncident":        "the exported entry point itself",
-	"internal/syncdispatchruntime.datasetScopeRequiresCanonicalIncident": "dispatch: the legacy targets of one dataset key of a run unit or an enabled row, from the registry",
+var incidentGateCallers = map[string]astcensus.Row{
+	astcensus.Key("internal/api/syncadmin/backfill_trigger.go", "handlers.backfillSyncConfig", incidentGateCallKind): {
+		Count: 1, Why: "backfill: the stored list",
+	},
+	astcensus.Key("internal/api/syncadmin/batch_create.go", "handlers.batchCreateSyncConfigs", incidentGateCallKind): {
+		Count: 1, Why: "the batch create: the submitted list",
+	},
+	astcensus.Key("internal/api/syncadmin/create_config.go", "handlers.createSyncConfig", incidentGateCallKind): {
+		Count: 1, Why: "the create: the submitted list (a request asked for every item)",
+	},
+	astcensus.Key("internal/api/syncadmin/dataset_selection.go", "handlers.deriveSkippedDatasets", incidentGateCallKind): {
+		Count: 1, Why: "the configuration status read: the enabled dataset keys of a config, one at a time, never the stored list",
+	},
+	astcensus.Key("internal/api/syncadmin/manual_trigger.go", "handlers.triggerSyncConfig", incidentGateCallKind): {
+		Count: 1, Why: "Sync now: the stored list",
+	},
+	astcensus.Key("internal/api/syncadmin/repositories_write.go", "handlers.replaceRepositories", incidentGateCallKind): {
+		Count: 1, Why: "PUT repositories: the stored list",
+	},
+	astcensus.Key("internal/api/syncadmin/update_config.go", "handlers.updateSyncConfigTx", incidentGateCallKind): {
+		Count: 1, Why: "the save: with a list, the list the save stores (for a config whose rows own its selection the submitted targets that were stored or that it adds, else the submitted list); with no list, the stored list",
+	},
+	astcensus.Key("internal/scheduler/sync/coordinator.go", "coordinatorEligibility", incidentGateCallKind): {
+		Count: 1, Why: "the scheduler's pre-mint gate: the stored list",
+	},
+	astcensus.Key("internal/scheduler/sync/materializer.go", "SyncTargetsRequireCanonicalIncident", incidentGateCallKind): {
+		Count: 1, Why: "the exported entry point itself",
+	},
+	astcensus.Key("internal/scheduler/sync/materializer.go", "loadMaterializationPlan", incidentGateCallKind): {
+		Count: 1, Why: "the scheduler's plan: the stored list",
+	},
+	astcensus.Key("internal/scheduler/sync/plan_incident_gate.go", "PlanDatasetRequiresCanonicalIncident", incidentGateCallKind): {
+		Count: 1, Why: "the scheduler's plan: the legacy targets of one enabled dataset row, from the registry (never the stored list): with the feature off the plan leaves that dataset out and plans the rest",
+	},
+	astcensus.Key("internal/scheduler/sync/plan_incident_gate.go", "splitCanonicalIncidentDatasets", incidentGateCallKind): {
+		Count: 1, Why: "the scheduler's plan: the enabled dataset rows, one dataset key at a time",
+	},
+	astcensus.Key("internal/syncdispatchruntime/feature_disabled_termination.go", "datasetScopeRequiresCanonicalIncident", incidentGateCallKind): {
+		Count: 1, Why: "dispatch: the legacy targets of one dataset key of a run unit or an enabled row, from the registry",
+	},
+}
+
+// incidentGateCallerRule counts the calls under internal and cmd (no _test.go
+// file) of a gate entry point.
+var incidentGateCallerRule = astcensus.Rule{
+	Dirs:     []string{"internal", "cmd"},
+	MinFiles: 100,
+	Match:    matchIncidentGateCall,
+}
+
+func matchIncidentGateCall(_ *ast.File, stack []ast.Node) []string {
+	if call, ok := stack[len(stack)-1].(*ast.CallExpr); ok && incidentGateEntryPoints[callName(call)] {
+		return []string{incidentGateCallKind}
+	}
+	return nil
 }
 
 // storedTargetWriters is every Go function of the production tree that holds
 // a statement writing sync_configurations.sync_targets, with the list it
 // writes.
-var storedTargetWriters = map[string]string{
-	"internal/api/syncadmin.createPlannerManagedConfig": "the create and the batch create: the submitted list, to the new whole-integration config only",
-	"internal/api/syncadmin.writeConfigChanges":         "the save: the list its caller hands it, to the config its caller hands it",
-	"internal/testsupport/pgseed.SyncConfiguration":     "a test seed (not in a production binary): a fixed list",
+var storedTargetWriters = map[string]astcensus.Row{
+	astcensus.Key("internal/api/syncadmin/createwrite_tx.go", "createPlannerManagedConfig", storedTargetWriteKind): {
+		Count: 1, Why: "the create and the batch create: the submitted list, to the new whole-integration config only",
+	},
+	astcensus.Key("internal/api/syncadmin/update_config.go", "writeConfigChanges", storedTargetWriteKind): {
+		Count: 1, Why: "the save: the list its caller hands it, to the config its caller hands it",
+	},
+	astcensus.Key("internal/testsupport/pgseed/sync.go", "SyncConfiguration", storedTargetWriteKind): {
+		Count: 1, Why: "a test seed (not in a production binary): a fixed list",
+	},
 }
 
 var storedTargetWrite = regexp.MustCompile(`(?is)\binsert\s+into\s+(public\.)?sync_configurations\b.*\bsync_targets\b|\bsync_targets\s*=[^=]`)
+
+// storedTargetWriterRule counts the string literals under internal and cmd (no
+// _test.go file) that match storedTargetWrite.
+var storedTargetWriterRule = astcensus.Rule{
+	Dirs:     []string{"internal", "cmd"},
+	MinFiles: 100,
+	Match:    matchStoredTargetWrite,
+}
+
+func matchStoredTargetWrite(_ *ast.File, stack []ast.Node) []string {
+	if text, ok := stringLiteral(stack); ok && storedTargetWrite.MatchString(text) {
+		return []string{storedTargetWriteKind}
+	}
+	return nil
+}
 
 type targetWriterCaller struct {
 	// toAnotherConfig: the function writes a list to a config the request
@@ -120,12 +215,8 @@ var storedTargetWriterCallers = map[string]targetWriterCaller{
 const submittedListField = "syncTargets"
 
 type gateCensus struct {
-	readers []string
-	writers []string
 	// calls: every function -> the names of every function it calls.
 	calls map[string]map[string]bool
-	// callers: function -> the names of every function it calls.
-	callers map[string]map[string]bool
 	// fields: function -> the names of every field or method it selects.
 	fields map[string]map[string]bool
 	files  int
@@ -133,9 +224,7 @@ type gateCensus struct {
 
 func scanGateCensus(t *testing.T, repoRoot string, roots ...string) gateCensus {
 	t.Helper()
-	census := gateCensus{callers: map[string]map[string]bool{}, calls: map[string]map[string]bool{}, fields: map[string]map[string]bool{}}
-	readers := map[string]bool{}
-	writers := map[string]bool{}
+	census := gateCensus{calls: map[string]map[string]bool{}, fields: map[string]map[string]bool{}}
 	for _, root := range roots {
 		err := filepath.WalkDir(filepath.Join(repoRoot, root), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
@@ -154,51 +243,24 @@ func scanGateCensus(t *testing.T, repoRoot string, roots ...string) gateCensus {
 				return err
 			}
 			for _, declaration := range parsed.Decls {
-				name := "<package level>"
-				if function, ok := declaration.(*ast.FuncDecl); ok {
-					name = function.Name.Name
+				function, ok := declaration.(*ast.FuncDecl)
+				if !ok {
+					continue
 				}
-				qualified := filepath.ToSlash(relative) + "." + name
 				called := map[string]bool{}
 				selected := map[string]bool{}
-				gates := false
 				ast.Inspect(declaration, func(node ast.Node) bool {
 					switch typed := node.(type) {
-					case *ast.BasicLit:
-						if typed.Kind == token.STRING {
-							if text, err := strconv.Unquote(typed.Value); err == nil {
-								if storedTargetRead.MatchString(text) {
-									readers[qualified] = true
-								}
-								if storedTargetWrite.MatchString(text) {
-									writers[qualified] = true
-								}
-							}
-						}
 					case *ast.SelectorExpr:
 						selected[typed.Sel.Name] = true
 					case *ast.CallExpr:
-						callee := ""
-						switch function := typed.Fun.(type) {
-						case *ast.Ident:
-							callee = function.Name
-						case *ast.SelectorExpr:
-							callee = function.Sel.Name
-						}
-						called[callee] = true
-						if incidentGateEntryPoints[callee] {
-							gates = true
-						}
+						called[callName(typed)] = true
 					}
 					return true
 				})
-				if gates {
-					census.callers[qualified] = called
-				}
-				if name != "<package level>" {
-					census.calls[qualified] = called
-					census.fields[qualified] = selected
-				}
+				qualified := filepath.ToSlash(relative) + "." + function.Name.Name
+				census.calls[qualified] = called
+				census.fields[qualified] = selected
 			}
 			return nil
 		})
@@ -206,98 +268,75 @@ func scanGateCensus(t *testing.T, repoRoot string, roots ...string) gateCensus {
 			t.Fatalf("scan %s: %v", root, err)
 		}
 	}
-	for name := range readers {
-		census.readers = append(census.readers, name)
-	}
-	sort.Strings(census.readers)
-	for name := range writers {
-		census.writers = append(census.writers, name)
-	}
-	sort.Strings(census.writers)
 	return census
 }
 
 func gateCensusOfTheTree(t *testing.T) gateCensus {
 	t.Helper()
-	_, file, _, ok := moduleroot.Caller(0)
-	if !ok {
-		t.Fatal("no caller file")
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
 	}
-	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
-	census := scanGateCensus(t, repoRoot, "internal", "cmd")
-	if census.files < 100 || len(census.readers) == 0 || len(census.callers) == 0 || len(census.writers) == 0 {
-		t.Fatalf("the scan read %d files and found %d readers, %d writers and %d gate callers: it measured nothing",
-			census.files, len(census.readers), len(census.writers), len(census.callers))
+	census := scanGateCensus(t, root, "internal", "cmd")
+	if census.files < 100 || len(census.calls) == 0 {
+		t.Fatalf("the scan read %d files and found %d functions: it measured nothing", census.files, len(census.calls))
 	}
 	return census
 }
 
 // TestEveryReaderOfTheStoredTargetListIsNamed: the functions that read
-// sync_configurations.sync_targets are exactly the named list.
+// sync_configurations.sync_targets are exactly the named list. Every reader
+// gates the stored list as it is stored: a new reader is named
+// here with what it does with the list.
 func TestEveryReaderOfTheStoredTargetListIsNamed(t *testing.T) {
-	census := gateCensusOfTheTree(t)
-	want := make([]string, 0, len(storedTargetReaders))
-	for name, use := range storedTargetReaders {
-		if strings.TrimSpace(use) == "" {
-			t.Errorf("reader %s has no use", name)
-		}
-		want = append(want, name)
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
 	}
-	sort.Strings(want)
-	if !reflect.DeepEqual(census.readers, want) {
-		t.Fatalf("the functions that read sync_configurations.sync_targets changed.\n got  %v\n want %v\n"+
-			"Every reader gates the stored list as it is stored (CHAOS-8816): a new reader is named here with what it "+
-			"does with the list.",
-			census.readers, want)
-	}
+	astcensus.Check(t, root, storedTargetReaderRule, storedTargetReaders)
 }
 
 // TestEveryCallerOfTheIncidentGateIsNamed: the functions that call a gate
-// entry point are exactly the named list.
+// entry point are exactly the named list. A new caller is named here with the
+// list it gates.
 func TestEveryCallerOfTheIncidentGateIsNamed(t *testing.T) {
-	census := gateCensusOfTheTree(t)
-	got := make([]string, 0, len(census.callers))
-	for name := range census.callers {
-		got = append(got, name)
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
 	}
-	sort.Strings(got)
-	want := make([]string, 0, len(incidentGateCallers))
-	for name, source := range incidentGateCallers {
-		if strings.TrimSpace(source) == "" {
-			t.Errorf("gate caller %s does not say which list it gates", name)
-		}
-		want = append(want, name)
-	}
-	sort.Strings(want)
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("the functions that run the canonical-incident gate on a target list changed.\n got  %v\n want %v\n"+
-			"A new caller is named here with the list it gates (CHAOS-8816).", got, want)
-	}
+	astcensus.Check(t, root, incidentGateCallerRule, incidentGateCallers)
+}
+
+// functionOfKey is the function name of an astcensus key: "Recv.Name" for a
+// method, "<decl>" outside a function.
+func functionOfKey(key string) string {
+	_, rest, _ := strings.Cut(key, " ")
+	function, _, _ := strings.Cut(rest, "|")
+	return function
 }
 
 // TestEveryWriterOfTheStoredTargetListIsNamed: the functions that write
 // sync_configurations.sync_targets, and the functions that hand them a list,
 // are exactly the named sets; the one that writes to another config never
-// reads the submitted list of the request.
+// reads the submitted list of the request. A new writer must store only
+// targets a gate read, and is named here with the list it writes.
 func TestEveryWriterOfTheStoredTargetListIsNamed(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	astcensus.Check(t, root, storedTargetWriterRule, storedTargetWriters)
 	census := gateCensusOfTheTree(t)
-	want := make([]string, 0, len(storedTargetWriters))
 	writerNames := map[string]bool{}
-	for name, list := range storedTargetWriters {
-		if strings.TrimSpace(list) == "" {
-			t.Errorf("writer %s does not say which list it writes", name)
-		}
-		want = append(want, name)
+	for key := range storedTargetWriters {
 		// A test seed is no production writer: its callers are tests.
-		if !strings.HasPrefix(name, "internal/testsupport/") {
-			writerNames[name[strings.LastIndex(name, ".")+1:]] = true
+		if !strings.HasPrefix(key, "internal/testsupport/") {
+			function := functionOfKey(key)
+			writerNames[function[strings.LastIndex(function, ".")+1:]] = true
 		}
 	}
-	sort.Strings(want)
-	if !reflect.DeepEqual(census.writers, want) {
-		t.Fatalf("the functions that write sync_configurations.sync_targets changed.\n got  %v\n want %v\n"+
-			"Every reader gates the stored list as it is stored (CHAOS-8816): a new writer must store only targets a gate "+
-			"read, and is named here with the list it writes.", census.writers, want)
+	if len(writerNames) == 0 {
+		t.Fatal("no production writer is named: the caller check below measured nothing")
 	}
 	got := []string{}
 	for name, called := range census.calls {
@@ -309,7 +348,7 @@ func TestEveryWriterOfTheStoredTargetListIsNamed(t *testing.T) {
 		}
 	}
 	sort.Strings(got)
-	want = want[:0]
+	want := []string{}
 	toAnotherConfig := 0
 	for name, caller := range storedTargetWriterCallers {
 		if strings.TrimSpace(caller.source) == "" {
@@ -335,6 +374,28 @@ func TestEveryWriterOfTheStoredTargetListIsNamed(t *testing.T) {
 			t.Errorf("%s writes a list to another config (%s) and reads the submitted list of the request: "+
 				"an item the request names only because a dataset row is on would become the child's selection", name, caller.source)
 		}
+	}
+}
+
+func TestStoredTargetCensusNamesPlantedSites(t *testing.T) {
+	read := "package x\n\nfunc PlantedRead() string { return \"SELECT sync_targets FROM sync_configurations\" }\n"
+	gate := "package x\n\nfunc PlantedGate() { requireCanonicalIncident(nil) }\n"
+	write := "package x\n\nfunc PlantedWrite() string { return \"UPDATE sync_configurations SET sync_targets = $1\" }\n"
+	for _, plant := range []struct {
+		name string
+		rule astcensus.Rule
+		fn   string
+		kind string
+		src  string
+	}{
+		{"reader", storedTargetReaderRule, "PlantedRead", storedTargetReadKind, read},
+		{"gate caller", incidentGateCallerRule, "PlantedGate", incidentGateCallKind, gate},
+		{"writer", storedTargetWriterRule, "PlantedWrite", storedTargetWriteKind, write},
+	} {
+		t.Run(plant.name, func(t *testing.T) {
+			problems := plantProblems(t, plant.rule, nil, map[string]string{"internal/x/x.go": plant.src})
+			wantExactly(t, problems, astcensus.Key("internal/x/x.go", plant.fn, plant.kind)+": found 1, no row")
+		})
 	}
 }
 

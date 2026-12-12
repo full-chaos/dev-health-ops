@@ -340,8 +340,8 @@ func TestGoRelevantDiffPullRequestCallersPassThePRHead(t *testing.T) {
 		workflows[name] = readText(t, scriptPath(t, name))
 	}
 	n, d := prHeadWiringDefects(workflows)
-	if n != 4 {
-		t.Fatalf("found %d pull_request steps that run ci/go_relevant_diff.sh or ci/pr_effective_base.sh, want 4 (go.yml integration plan and golden drift, go-quality.yml plan and plan-reads fetch)", n)
+	if n != 5 {
+		t.Fatalf("found %d pull_request steps that run ci/go_relevant_diff.sh or ci/pr_effective_base.sh, want 5 (go.yml integration plan and golden drift, go-quality.yml plan, plan-reads fetch and the shard-weights step of the plan job)", n)
 	}
 	if len(d) > 0 {
 		t.Fatalf("%s", strings.Join(d, "; "))

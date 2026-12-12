@@ -80,8 +80,9 @@ func TestWeightsEffectiveWritesTheShapeThePlannerReads(t *testing.T) {
 func TestWeightsEffectiveRefusesAnUnreadableArtifactAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]shardplan.EffectiveConfig{
-		"a weight that is no number": {Artifact: artifactTables("x\tabc\t0\t5.00\n", "", "")},
-		"a missing table":            {Artifact: map[string]string{shardplan.TestPackagesTable: artifactHeader + "x\t5\t0\t5.00\n"}},
+		"a weight that is no number":       {Artifact: artifactTables("x\tabc\t0\t5.00\n", "", "")},
+		"a missing package table":          {Artifact: map[string]string{shardplan.TestTestsTable: artifactHeader + "s\tTestA\t9\t0\t9.00\n", shardplan.RaceTestsTable: artifactHeader}},
+		"a test table that does not parse": {Artifact: map[string]string{shardplan.TestPackagesTable: artifactHeader + "x\t5\t0\t5.00\n", shardplan.TestTestsTable: artifactHeader + "s\tTestA\tabc\t0\t9.00\n"}},
 	} {
 		out, r := shardplan.WeightsEffective(c)
 		if r.Code != 2 || out != nil {
@@ -179,5 +180,36 @@ func TestWeightsEffectiveNeverMarksAKeyTheCommittedTableAlsoHolds(t *testing.T) 
 	r := shardplan.Cut(cutConfig(out[shardplan.EffectiveTestSplitWeights], out[shardplan.EffectiveTestArtifactTests]), "TestA\nTestB\n")
 	if r.Code != 2 || !strings.Contains(r.Stderr, "no longer reports") {
 		t.Errorf("cut with the effective table and its artifact-origin rows: exit %d, stderr %q; the committed stale row of TestGone must refuse", r.Code, r.Stderr)
+	}
+}
+
+// CHAOS-15209 S3b part B (labelled run 48867620892, test-6-of-13: 1010 s against 416 s on main; SPLIT-WALLS.md): the artifact test rows are
+// not a validated placement input, so the hand-off carries the package table only. test-tests.tsv and race-tests.tsv are optional;
+// absent, the committed split tables are the effective ones, byte for byte, and the artifact-origin tables are empty.
+func TestWeightsEffectiveWithOnlyThePackageTableLeavesTheCommittedSplitTablesAsTheyAre(t *testing.T) {
+	t.Parallel()
+	committedTest := "# committed test split rows\ns\tTestA\t5\ns\tTestB\t4\n"
+	committedRace := "# committed race split rows\nr\tTestR\t5\n\nr\tTestS\t2\n"
+	out := effective(t, shardplan.EffectiveConfig{
+		Artifact:         map[string]string{shardplan.TestPackagesTable: artifactHeader + "x\t500\t0\t500.00\ns\t900\t0\t900.00\n"},
+		TestWeights:      tbl("w.tsv", "x\t40\ny\t30\n"),
+		TestSplitWeights: tbl("t.tsv", committedTest),
+		RaceSplitWeights: tbl("r.tsv", committedRace),
+		Splits:           tbl("splits.tsv", "s\t2\n"),
+		Rsplits:          tbl("rsplits.tsv", "r\t2\n"),
+	})
+	if got, want := dataRows(out[shardplan.EffectiveTestWeights]), []string{"x\t500", "y\t30", "s\t900"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("test weights %q, want %q (the package table still overlays)", got, want)
+	}
+	if out[shardplan.EffectiveTestSplitWeights] != committedTest {
+		t.Errorf("test split weights %q, want the committed table byte for byte %q", out[shardplan.EffectiveTestSplitWeights], committedTest)
+	}
+	if out[shardplan.EffectiveRaceSplitWeights] != committedRace {
+		t.Errorf("race split weights %q, want the committed table byte for byte %q", out[shardplan.EffectiveRaceSplitWeights], committedRace)
+	}
+	for _, name := range []string{shardplan.EffectiveTestArtifactTests, shardplan.EffectiveRaceArtifactTests} {
+		if out[name] != "" {
+			t.Errorf("%s holds %q, want nothing: no artifact test row was read", name, out[name])
+		}
 	}
 }

@@ -1302,7 +1302,7 @@ GO_TEST_SPLIT_WEIGHTS="${GO_TEST_SPLIT_WEIGHTS:-${ROOT}/ci/go_test_split_weights
 # (shardplan plan -tapart).
 GO_TEST_APART="${GO_TEST_APART:-${ROOT}/ci/go_test_apart.tsv}"
 # CHAOS-15209 S3b: shard_weights_init (below) reads the shard-weights artifact a main push wrote, when DEV_HEALTH_SHARD_WEIGHTS_DIR (the
-# unpacked artifact) or DEV_HEALTH_SHARD_WEIGHTS_B64 (the plan job's hand-off, ci/shard_weights_handoff.sh) is set, and points the three
+# unpacked artifact) or DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR (the plan job's hand-off bundle, ci/shard_weights_handoff.sh) is set, and points the three
 # weights tables above at its overlay on the committed rows. Then SHARD_WEIGHTS_READ is 1; a root-module package with no row anywhere weighs
 # TEST_DEFW (20, else 1); GO_TEST_LAX and GO_RACE_LAX name the artifact-origin split rows that a cut ignores when their test is gone; the
 # unweighted-slow guards warn ("unmeasured") instead of failing. With no artifact all four stay as they are here.
@@ -5690,15 +5690,31 @@ check_auth() {
   esac
 }
 
-# shard_weights_init (CHAOS-15209 S3b): see the settings after GO_TEST_APART. The plan job hands the artifact to a leg as
-# DEV_HEALTH_SHARD_WEIGHTS_B64 (+ _SHA256, _RECEIPT): a digest that differs fails the leg. An artifact that does not read
+# shard_weights_init (CHAOS-15209 S3b): see the settings after GO_TEST_APART. The plan job hands the artifact to a leg as a bundle
+# file in DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR (the run artifact shard-weights-handoff the leg downloaded) with the plan job's
+# DEV_HEALTH_SHARD_WEIGHTS_SHA256 and _RECEIPT: a digest that differs fails the leg; a bundle that is not there fails the leg when the
+# plan job reported a digest (the other legs plan from the artifact; two tables give two partitions), and leaves the committed
+# tables in charge with a warning when it reported none (the plan job found no artifact). An artifact that does not read
 # (shardplan weights-effective exits 2) leaves every table and setting as it was: the committed tables plan the leg, with a warning.
 # A table a caller set by environment (GO_TEST_WEIGHTS and the others) is kept.
 shard_weights_init() {
-  local dir="${DEV_HEALTH_SHARD_WEIGHTS_DIR:-}" eff rc=0
-  if [ -z "${dir}" ] && [ -n "${DEV_HEALTH_SHARD_WEIGHTS_B64:-}" ]; then
+  local dir="${DEV_HEALTH_SHARD_WEIGHTS_DIR:-}" bundle="${DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR:-}" sha="${DEV_HEALTH_SHARD_WEIGHTS_SHA256:-}" receipt="${DEV_HEALTH_SHARD_WEIGHTS_RECEIPT:-}" eff rc=0
+  # The hand-off is read once, here: no go command of the leg (go test runs cells that call this script) may inherit it.
+  unset DEV_HEALTH_SHARD_WEIGHTS_DIR DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR DEV_HEALTH_SHARD_WEIGHTS_SHA256 DEV_HEALTH_SHARD_WEIGHTS_RECEIPT
+  if [ -z "${dir}" ] && [ -n "${bundle}" ]; then
     dir="$(mktemp -d "${TMPDIR:-/tmp}/dev-health-shard-weights.XXXXXX")" || die "no temp directory for the shard weights"
-    bash "${ROOT}/ci/shard_weights_handoff.sh" unpack "${dir}" >&2 || die "the shard weights of the plan job failed their digest check"
+    rc=0
+    DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR="${bundle}" DEV_HEALTH_SHARD_WEIGHTS_SHA256="${sha}" DEV_HEALTH_SHARD_WEIGHTS_RECEIPT="${receipt}" \
+      bash "${ROOT}/ci/shard_weights_handoff.sh" unpack "${dir}/unpacked" >&2 || rc=$?
+    case "${rc}" in
+      0) dir="${dir}/unpacked" ;;
+      3)
+        [ -z "${sha}" ] || die "shard-weights bundle missing for digest ${sha:0:12}: re-run the whole workflow, not failed jobs"
+        printf '::warning title=NO SHARD WEIGHTS BUNDLE::the bundle of the plan job is not in %s; the committed weights plan this leg\n' "${bundle}" >&2
+        return 0
+        ;;
+      *) die "the shard weights of the plan job failed their digest check" ;;
+    esac
   fi
   [ -n "${dir}" ] || return 0
   shardplan_bin >/dev/null
@@ -5722,9 +5738,9 @@ shard_weights_init() {
   TEST_DEFW=20
 }
 
+shard_weights_init
 discover_modules
 print_modules
-shard_weights_init
 
 case "${1:-all}" in
   auth)

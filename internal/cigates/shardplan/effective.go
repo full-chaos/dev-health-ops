@@ -33,8 +33,11 @@ const effectivePrefix = "shardplan weights-effective: "
 
 // WeightsEffective overlays the artifact on the committed tables: a key with an artifact row takes the artifact's weight,
 // a key without one keeps its committed row. Test rows of a package that is not in the split table are dropped. The
-// result has the 2 and 3 column shape the planner reads. An artifact table that is missing or has a row that does not
-// parse is an error (exit 2) and nothing is written: the caller falls back to the committed tables whole.
+// result has the 2 and 3 column shape the planner reads. The package table is required; the two test tables are optional
+// (the hand-off of CHAOS-15209 S3b carries the package table only): one that is absent or empty reads no artifact test row,
+// its effective split table is the committed table byte for byte and its artifact-origin table is empty. A table that is
+// required and missing, or present with a row that does not parse, is an error (exit 2) and nothing is written: the caller
+// falls back to the committed tables whole.
 func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 	type src struct {
 		name  string
@@ -44,6 +47,9 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 	parsed := map[string]map[string]weightsRow{}
 	for _, s := range []src{{TestPackagesTable, false, false}, {TestTestsTable, true, false}, {RaceTestsTable, true, true}} {
 		text := c.Artifact[s.name]
+		if text == "" && s.tests {
+			continue
+		}
 		if text == "" {
 			return nil, Result{Stderr: effectivePrefix + "the artifact table " + s.name + " is missing or empty\n", Code: 2}
 		}
@@ -74,8 +80,14 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 	out := map[string]string{}
 	out[EffectiveTestWeights] = overlay(c.TestWeights, 1, parsed[TestPackagesTable], false, nil)
 	var artTest, artRace strings.Builder
-	out[EffectiveTestSplitWeights] = overlay(c.TestSplitWeights, 2, parsed[TestTestsTable], false, splitKeys(c.Splits))
-	out[EffectiveRaceSplitWeights] = overlay(c.RaceSplitWeights, 2, parsed[RaceTestsTable], true, splitKeys(c.Rsplits))
+	out[EffectiveTestSplitWeights] = c.TestSplitWeights.Text
+	if _, ok := parsed[TestTestsTable]; ok {
+		out[EffectiveTestSplitWeights] = overlay(c.TestSplitWeights, 2, parsed[TestTestsTable], false, splitKeys(c.Splits))
+	}
+	out[EffectiveRaceSplitWeights] = c.RaceSplitWeights.Text
+	if _, ok := parsed[RaceTestsTable]; ok {
+		out[EffectiveRaceSplitWeights] = overlay(c.RaceSplitWeights, 2, parsed[RaceTestsTable], true, splitKeys(c.Rsplits))
+	}
 	artifactOnly(&artTest, parsed[TestTestsTable], false, splitKeys(c.Splits), committedKeys(c.TestSplitWeights, 2))
 	artifactOnly(&artRace, parsed[RaceTestsTable], true, splitKeys(c.Rsplits), committedKeys(c.RaceSplitWeights, 2))
 	out[EffectiveTestArtifactTests] = artTest.String()

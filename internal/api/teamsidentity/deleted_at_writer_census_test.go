@@ -228,7 +228,7 @@ func teamsColumnListKinds(list *ast.CompositeLit) []string {
 	}
 	columns := make([]string, len(list.Elts))
 	for i, elt := range list.Elts {
-		lit, ok := elt.(*ast.BasicLit)
+		lit, ok := ast.Unparen(elt).(*ast.BasicLit)
 		if !ok {
 			continue
 		}
@@ -324,6 +324,8 @@ func TestDeletedAtCensusSeesThroughParentheses(t *testing.T) {
 		{"parenthesized other base control", head + "func g() {\n\t_ = (other).DeletedKept(1)\n}\n", ""},
 		{"plain column list control", "package x\n\nvar a = []string{\"id\", \"team_uuid\", \"deleted_at\"}\n", "internal/x/x.go <decl>|writes teams.deleted_at: found 1, no row"},
 		{"parenthesized column element type", "package x\n\nvar a = [](string){\"id\", \"team_uuid\", \"deleted_at\"}\n", "internal/x/x.go <decl>|writes teams.deleted_at: found 1, no row"},
+		{"parenthesized last column", "package x\n\nvar a = []string{\"id\", \"team_uuid\", (\"deleted_at\")}\n", "internal/x/x.go <decl>|writes teams.deleted_at: found 1, no row"},
+		{"parenthesized first column", "package x\n\nvar a = []string{(\"id\"), \"team_uuid\", \"deleted_at\"}\n", "internal/x/x.go <decl>|writes teams.deleted_at: found 1, no row"},
 		{"parenthesized other element type control", "package x\n\nvar a = [](int){1, 2, 3}\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

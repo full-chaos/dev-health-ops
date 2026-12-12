@@ -145,7 +145,8 @@ func restScopeTarget(stack []ast.Node) string {
 }
 
 func restScopeCallee(fun ast.Expr) string {
-	switch f := ast.Unparen(fun).(type) {
+	fun = ast.Unparen(fun)
+	switch f := fun.(type) {
 	case *ast.Ident:
 		return f.Name
 	case *ast.SelectorExpr:
@@ -170,6 +171,8 @@ func TestRESTScopeCensusSeesThroughParentheses(t *testing.T) {
 		{"parenthesized base", "_, _ = h.store.Read(ctx, (claims).OrgID)", "claims.OrgID feeds h.store.Read"},
 		{"parenthesized callee", "_, _ = (h.store.Read)(ctx, claims.OrgID)", "claims.OrgID feeds h.store.Read"},
 		{"parenthesized callee receiver", "_, _ = (h.store).Read(ctx, claims.OrgID)", "claims.OrgID feeds h.store.Read"},
+		{"plain type assertion callee control", "_ = h.(func(string) string)(claims.OrgID)", "claims.OrgID feeds *ast.TypeAssertExpr"},
+		{"parenthesized type assertion callee", "_ = (h.(func(string) string))(claims.OrgID)", "claims.OrgID feeds *ast.TypeAssertExpr"},
 		{"parenthesized sink callee", "(writeJSON)(w, claims.OrgID)", ""},
 		{"other base control", "_, _ = h.store.Read(ctx, (other).OrgID)", ""},
 	} {

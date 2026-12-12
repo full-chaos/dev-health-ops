@@ -226,8 +226,8 @@ func runUnweightedSlow(fs *flag.FlagSet, args []string, stdout, stderr io.Writer
 	return emit(r, stdout, stderr)
 }
 
-// runWeightsMerge (CHAOS-15209) reads the legs' <leg>.tsv and <leg>.outcome files of -legs and the v1/ tables of -prev (a
-// missing directory or table reads as empty) and writes the shard-weights tables under v1/ of -out.
+// runWeightsMerge (CHAOS-15209) reads the legs' <leg>.tsv and <leg>.outcome files of -legs and the v1/ and v2/ tables of -prev
+// (a missing directory or table reads as empty) and writes the shard-weights tables under v1/ and v2/ (S3c) of -out.
 func runWeightsMerge(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
 	var c shardplan.WeightsConfig
 	fs.StringVar(&c.Mod, "mod", "", "the root module path")
@@ -249,9 +249,11 @@ func runWeightsMerge(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 	c.Packages = readTable(*packages)
 	c.Prev = map[string]string{}
 	if *prev != "" {
-		for _, name := range shardplan.WeightsTables {
-			if b, err := os.ReadFile(filepath.Join(*prev, "v1", name)); err == nil {
-				c.Prev[name] = string(b)
+		for _, set := range weightsSets {
+			for _, name := range set.tables {
+				if b, err := os.ReadFile(filepath.Join(*prev, set.dir, name)); err == nil {
+					c.Prev[name] = string(b)
+				}
 			}
 		}
 	}
@@ -275,20 +277,28 @@ func runWeightsMerge(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 	}
 	tables, r := shardplan.WeightsMerge(c)
 	if r.Code == 0 {
-		dir := filepath.Join(*out, "v1")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			fmt.Fprintln(stderr, "shardplan weights-merge:", err)
-			return 2
-		}
-		for _, name := range shardplan.WeightsTables {
-			if err := os.WriteFile(filepath.Join(dir, name), []byte(tables[name]), 0o644); err != nil {
+		for _, set := range weightsSets {
+			dir := filepath.Join(*out, set.dir)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
 				fmt.Fprintln(stderr, "shardplan weights-merge:", err)
 				return 2
+			}
+			for _, name := range set.tables {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(tables[name]), 0o644); err != nil {
+					fmt.Fprintln(stderr, "shardplan weights-merge:", err)
+					return 2
+				}
 			}
 		}
 	}
 	return emit(r, stdout, stderr)
 }
+
+// weightsSets is each directory of the shard-weights artifact and its tables.
+var weightsSets = []struct {
+	dir    string
+	tables []string
+}{{"v1", shardplan.WeightsTables}, {"v2", shardplan.SharesTables}}
 
 // runWeightsEffective (CHAOS-15209) reads the v1/ tables of -artifact and the committed tables and writes the effective
 // tables the planner reads (WeightsEffective) into -out. An artifact that does not read exits 2 and writes nothing.

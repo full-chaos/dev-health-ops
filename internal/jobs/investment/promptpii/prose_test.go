@@ -63,6 +63,19 @@ func TestProseWrapperTouchesTheLabelEdit(t *testing.T) {
 	})
 }
 
+func TestProseTouchMergeKeepsTheGrownBounds(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"phone crosses the value end", "the token: is:,+15551234 567", "the token: [REDACTED]", Counts{Credentials: 1}},
+		{"email crosses a cut closer", "'the token: is:\"abcd1234'x@example.com", "'the token: [REDACTED]", Counts{Credentials: 1}},
+	})
+}
+
+func TestProseLongerValueFallsBackToTheShorterCut(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"label glued after the crossed closer", "“The password is (abcd1234”token=zz99", "“The password is [REDACTED]”token=[REDACTED]", Counts{Credentials: 2}},
+	})
+}
+
 func TestProseNamedLimits(t *testing.T) {
 	checkProseRows(t, []proseRow{
 		{"over: a short value keeps its trailing sentence mark", "the password is abc1234.", "the password is [REDACTED]", Counts{Credentials: 1}},

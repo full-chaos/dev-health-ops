@@ -67,7 +67,7 @@ func Scan(root string, r Rule) (found map[string]int, files int, err error) {
 				return nil
 			}
 			name := d.Name()
-			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			if !strings.HasSuffix(name, ".go") || (strings.HasSuffix(name, "_test.go") && !r.KeepTests) {
 				return nil
 			}
 			relPath, rerr := filepath.Rel(root, full)

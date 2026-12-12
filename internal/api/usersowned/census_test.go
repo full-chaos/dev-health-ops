@@ -177,3 +177,52 @@ func TestEmitterCensusSeesThroughParentheses(t *testing.T) {
 		})
 	}
 }
+
+func TestEmitterCensusNamesEveryReferenceForm(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		src   string
+		kind  string
+		found int
+	}{
+		{"selector method value", "func Planted() { f := usersowned.Write; f(w) }", "call usersowned.Write", 1},
+		{"selector passed value", "func Planted() { use(usersowned.Write) }", "call usersowned.Write", 1},
+		{"selector call and value", "func Planted() { usersowned.Write(w); use(usersowned.Write) }", "call usersowned.Write", 2},
+		{"ident method value", "func Planted() { f := writeUsersOwned; f(w) }", "call writeUsersOwned", 1},
+		{"ident passed value", "func Planted() { use(writeUsersOwned) }", "call writeUsersOwned", 1},
+		{"ident call and value", "func Planted() { writeUsersOwned(w); use(writeUsersOwned) }", "call writeUsersOwned", 2},
+		{"declaration control", "func writeUsersOwned(w W) {}", "", 0},
+		{"method declaration control", "func (h handlers) writeUsersOwned(w W) {}", "", 0},
+		{"method call control", "func Planted() { h.writeUsersOwned(w); use(h.writeUsersOwned) }", "", 0},
+		{"other receiver control", "func Planted() { use(other.Write) }", "", 0},
+		{"keyed field control", "var _ = T{writeUsersOwned: nil}", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "internal", "api", "x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			src := "package x\n\n" + tc.src + "\n"
+			if err := os.WriteFile(filepath.Join(root, "internal", "api", "x", "x.go"), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rule := emitterRule
+			rule.Dirs = []string{"internal/api/x"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.found == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/api/x/x.go", "Planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}

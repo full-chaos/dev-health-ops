@@ -276,3 +276,36 @@ func TestTheCensusTakesAParenthesizedExecNameAsALiteral(t *testing.T) {
 		})
 	}
 }
+
+func TestTheCensusCountsAnExecCommandHeldAsAValue(t *testing.T) {
+	const kind = "exec name not a literal"
+	for _, c := range []struct {
+		name, src string
+		found     int
+	}{
+		{"method value", `package x; import "os/exec"; func f() { c := exec.Command; c("ls") }`, 1},
+		{"passed value", `package x; import "os/exec"; func f() { use(exec.Command) }`, 1},
+		{"passed context value", `package x; import "os/exec"; func f() { use(exec.CommandContext) }`, 1},
+		{"aliased method value", `package x; import e "os/exec"; func f() { c := e.Command; c("ls") }`, 1},
+		{"parenthesized value", `package x; import "os/exec"; func f() { c := (exec.Command); c("ls") }`, 1},
+		{"call with a variable name and a value", `package x; import "os/exec"; func f(n string) { exec.Command(n); use(exec.Command) }`, 2},
+		{"call with a literal name and a value", `package x; import "os/exec"; func f() { exec.Command("ls"); use(exec.Command) }`, 1},
+		{"literal call control", `package x; import "os/exec"; func f() { exec.Command("ls") }`, 0},
+		{"other member control", `package x; import "os/exec"; func f() { use(exec.ErrNotFound); use(exec.LookPath) }`, 0},
+		{"other package control", `package x; import "os/exec"; func f(o other) { use(o.Command) }`, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			problems := plantedProblems(t, execFile, c.src)
+			if c.found == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/deploy/"+execFile, "f", kind) + ": found " + strconv.Itoa(c.found) + ", no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}

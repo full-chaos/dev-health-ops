@@ -1014,3 +1014,36 @@ func TestGateCensusSeesAParenthesizedKeyUse(t *testing.T) {
 		wantProblems(t, got, "passes \"plant_unknown\"")
 	})
 }
+
+func TestGateCensusCountsAStoreVerbInAnyPosition(t *testing.T) {
+	rel := "internal/x/x.go"
+	gate := "\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n"
+	plant := func(body string) map[string]string {
+		return map[string]string{rel: plantHeader + "func Plant(ctx Ctx, db DB, org string) {\n" + body + "}\n"}
+	}
+	gateRows := map[string]astcensus.Row{astcensus.Key(rel, "Plant", "gate:OrgHasFeature:plant_alpha"): {Count: 1, Why: "the gate call"}}
+	storeFirst := []string{
+		astcensus.Key(rel, "Plant", "order:OrgHasFeature:plant_alpha") + ": found 1, no row",
+		astcensus.Key(rel, "Plant", "plant_alpha") + ": found 1, no row",
+	}
+	t.Run("a store method value taken before the gate is a store first", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, plant("\tq := db.Query\n"+gate+"\tq(ctx, \"select\", plantFeature)\n"), gateRows), storeFirst...)
+	})
+	t.Run("a store verb passed as a value before the gate is a store first", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, plant("\trun(db.Exec)\n"+gate+"\tuse(ctx, plantFeature)\n"), gateRows), storeFirst...)
+	})
+	t.Run("a store call and a store value before the gate are one store first", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, plant("\tdb.Query(ctx, \"select\", plantFeature)\n\trun(db.Query)\n"+gate), gateRows), storeFirst...)
+	})
+	t.Run("a store method value taken after the gate is gated control", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, plant(gate+"\tq := db.Query\n\tq(ctx, \"select\", plantFeature)\n"), gateRows))
+	})
+	t.Run("a gate held as a value is no gate control", func(t *testing.T) {
+		got := plantProblems(t, plant("\tg := licensing.OrgHasFeature\n\tg(ctx, db, org, plantFeature)\n"), nil)
+		wantProblems(t, got, astcensus.Key(rel, "Plant", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a field named like a store verb outside a function that names a key is no site control", func(t *testing.T) {
+		src := plantHeader + "func Plain(req R) {\n\tuse(req.Query)\n}\n"
+		wantProblems(t, plantProblems(t, map[string]string{rel: src}, nil))
+	})
+}

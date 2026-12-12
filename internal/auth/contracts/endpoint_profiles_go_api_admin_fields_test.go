@@ -345,12 +345,13 @@ func registrationEntry(row map[string]any, root string) (file, entry string, err
 	return file, entry, nil
 }
 
-// anchorCount is the line cites in text and the symbol cites in it that resolve at the inventory's source_commit.
+// anchorCount reads text the way the gate does: the line cites outside its symbol cites, and the distinct symbol cites
+// that resolve at the inventory's source_commit.
 func anchorCount(text string) int {
-	n := len(anchorPattern.FindAllString(text, -1))
-	for _, at := range symbolHead.FindAllStringIndex(text, -1) {
-		body := symbolBody.FindStringSubmatch(text[at[1]:])
-		if body != nil && symbolResolvesAtSourceCommit(symbolCite{file: text[at[0] : at[1]-1], symbol: body[1], anchor: body[2]}) {
+	symbols, refused := map[symbolCite]bool{}, map[string]string{}
+	n := len(anchorPattern.FindAllString(takeSymbolCites(text, symbols, refused), -1))
+	for cite := range symbols {
+		if symbolResolvesAtSourceCommit(cite) {
 			n++
 		}
 	}

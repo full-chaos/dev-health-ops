@@ -208,7 +208,7 @@ func adminFieldViolations(row map[string]any, scopes map[string]string, root str
 	case string:
 		switch {
 		case strings.HasPrefix(text, byIDPrefix):
-			if !strings.Contains(text, "404") || len(anchorPattern.FindAllString(text, -1)) < 3 {
+			if !strings.Contains(text, "404") || anchorCount(text) < 3 {
 				bad("a by-id disclosure text names no 404 or fewer than three anchors (404 site, scoping lookup, 403 guard)")
 			}
 		case strings.HasPrefix(text, noIDPrefix):
@@ -219,7 +219,7 @@ func adminFieldViolations(row map[string]any, scopes map[string]string, root str
 				bad("a no-resource-id disclosure text mentions 404")
 			}
 		case strings.HasPrefix(text, platformPrefix):
-			if !strings.Contains(text, "403") || !strings.Contains(text, "superuser") || len(anchorPattern.FindAllString(text, -1)) < 1 {
+			if !strings.Contains(text, "403") || !strings.Contains(text, "superuser") || anchorCount(text) < 1 {
 				bad("a platform disclosure text names no superuser 403 or no anchor")
 			}
 			if tenancy != "cross_org_superuser_only" {
@@ -343,6 +343,74 @@ func registrationEntry(row map[string]any, root string) (file, entry string, err
 		entry += "\n" + lines[i]
 	}
 	return file, entry, nil
+}
+
+// anchorCount reads text the way the gate does: the line cites outside its symbol cites, and the distinct symbol cites
+// that resolve at the inventory's source_commit.
+func anchorCount(text string) int {
+	symbols, refused := map[symbolCite]bool{}, map[string]string{}
+	n := len(anchorPattern.FindAllString(takeSymbolCites(text, symbols, refused), -1))
+	for cite := range symbols {
+		if symbolResolvesAtSourceCommit(cite) {
+			n++
+		}
+	}
+	return n
+}
+
+// inventorySourceCommit is the repo and the go-api inventory's source_commit; a cell may pass a copied tree as root,
+// and a copy has no history to read the commit from.
+var inventorySourceCommit = sync.OnceValues(func() (string, string) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", ""
+	}
+	root, err := RepoRoot(wd)
+	if err != nil {
+		return "", ""
+	}
+	raw, err := os.ReadFile(filepath.Join(ContractsDir(root), "endpoint-profiles.go-api.json"))
+	if err != nil {
+		return "", ""
+	}
+	var document struct {
+		SourceCommit string `json:"source_commit"`
+	}
+	if err := json.Unmarshal(raw, &document); err != nil {
+		return "", ""
+	}
+	return root, document.SourceCommit
+})
+
+type sourceAtCommit struct {
+	text  string
+	found bool
+}
+
+var (
+	sourcesAtCommitMu sync.Mutex
+	sourcesAtCommit   = map[string]sourceAtCommit{}
+)
+
+func symbolResolvesAtSourceCommit(c symbolCite) bool {
+	repo, commit := inventorySourceCommit()
+	if commit == "" {
+		return false
+	}
+	key := commit + ":" + c.file
+	sourcesAtCommitMu.Lock()
+	source, cached := sourcesAtCommit[key]
+	if !cached {
+		text, err := gitOut(repo, "show", key)
+		source = sourceAtCommit{text: text, found: err == nil}
+		sourcesAtCommit[key] = source
+	}
+	sourcesAtCommitMu.Unlock()
+	if !source.found {
+		return false
+	}
+	_, err := routescan.ResolveSymbol([]byte(source.text), c.file, c.symbol, c.anchor)
+	return err == nil
 }
 
 func anchorProblem(root, rel string) string {

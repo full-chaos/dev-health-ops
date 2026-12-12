@@ -167,7 +167,7 @@ func TestJiraParentIDOmitsParentWithoutKey(t *testing.T) {
 		"key with spaces":     {map[string]any{"key": " OPS-92 "}, stringPointer("jira:OPS-92")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := chaos9852JiraRow(t, tc.value).ParentID
+			got := jiraRowWithParent(t, tc.value).ParentID
 			if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
 				t.Fatalf("parent_id = %v, want %v", valueOrNil(got), valueOrNil(tc.want))
 			}
@@ -190,5 +190,37 @@ func TestFrozenPythonParentIDAdapterMapsOnlyAKeyedJiraParent(t *testing.T) {
 	}
 	if frozenPythonJSONShapeParentID(nil) != nil {
 		t.Error("adapter(nil) must stay nil: a missing parent_id is a finding against a recording that holds one")
+	}
+}
+
+func jiraRowWithParent(t *testing.T, parent any) jiraWorkItemRow {
+	t.Helper()
+	input := jiraWorkItemOraclePrepCases()[0].Input
+	raw := input["raw_issue"].(map[string]any)
+	fields := map[string]any{}
+	for key, value := range raw["fields"].(map[string]any) {
+		fields[key] = value
+	}
+	fields["parent"] = parent
+	claim := nativeTestClaim("jira", "work-items")
+	claim.OrgID = input["org_id"].(string)
+	row, _, err := normalizeJiraWorkItem(
+		claim,
+		jiraWorkItemFixtureInput{Raw: map[string]any{"key": raw["key"], "self": raw["self"], "fields": fields}, AtlassianShape: true},
+		loadRealStatusMapping(t), jiraOracleIdentity, time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+// CHAOS-9852: the live Jira shape carries the parent as an object with a key.
+func TestJiraParentKeyOnLiveShape(t *testing.T) {
+	row := jiraRowWithParent(t, map[string]any{"key": "OPS-1", "fields": map[string]any{
+		"issuetype": map[string]any{"name": "Story", "hierarchyLevel": 0},
+	}})
+	if row.ParentID == nil || *row.ParentID != "jira:OPS-1" {
+		t.Fatalf("parent_id=%q want jira:OPS-1", valueOrNil(row.ParentID))
 	}
 }

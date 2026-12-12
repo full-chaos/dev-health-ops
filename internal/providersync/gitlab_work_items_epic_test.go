@@ -106,6 +106,36 @@ func buildGitLabIssueProviderOracleRow(t *testing.T, input map[string]any) gitla
 // TestGitLabIssueEpicIDFollowsPythonProvider is the Go side of each epic
 // cell (CHAOS-9854); the oracle test below proves the same cells against
 // Python's provider.
+// CHAOS-9852: a GitLab issue in an epic keeps the epic id.
+func TestGitLabIssueEpicObjectSetsEpicID(t *testing.T) {
+	issue := map[string]any{
+		"iid": 42, "title": "Issue in an epic", "state": "opened",
+		"created_at": "2026-10-01T00:00:00Z", "updated_at": "2026-10-02T00:00:00Z",
+		"labels": []string{"feature"},
+		"epic":   map[string]any{"id": 900, "iid": 4, "group_id": 12, "title": "Epic four"},
+	}
+	encoded, err := json.Marshal(issue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload gitlabIssueWorkItemPayload
+	if err := json.Unmarshal(encoded, &payload); err != nil {
+		t.Fatal(err)
+	}
+	claim := nativeTestClaim("gitlab", "work-items")
+	row, _, err := normalizeGitLabIssueWorkItem(
+		claim, "acme/api", "acme/api", "org:gitlab:1", uuid.MustParse("0b7e3d4e-1111-4222-8333-944455556666"), payload, nil, nil,
+		loadRealStatusMapping(t), nil, time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Python build_epic_id_for_issue (providers/gitlab/normalize.py:786-800).
+	if row.EpicID == nil || *row.EpicID != "gitlab:12:epic:4" {
+		t.Fatalf("epic_id=%q want gitlab:12:epic:4", valueOrNil(row.EpicID))
+	}
+}
+
 func TestGitLabIssueEpicIDFollowsPythonProvider(t *testing.T) {
 	for _, tc := range gitlabIssueEpicCases() {
 		t.Run(tc.ID, func(t *testing.T) {

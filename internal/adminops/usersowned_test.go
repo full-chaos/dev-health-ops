@@ -94,7 +94,11 @@ func TestUsersVerbsStillDialWhenNoUsersWriteIsRefused(t *testing.T) {
 }
 
 // A verb that calls an operator method which writes users must be in
-// usersWriteVerbs, so a new write verb cannot skip the pre-dial refusal.
+// usersWriteVerbs, so a new write verb cannot skip the pre-dial refusal. Every
+// selector of a verb name counts once, so a method value or a parenthesized
+// call is a site too. No receiver is checked: any type's selector of the name
+// counts, which fails closed. Declarations and keyed literal fields are not
+// selectors and are not counted.
 var usersWriteCallRule = astcensus.Rule{
 	Dirs:     []string{"internal/adminops"},
 	MinFiles: 10,
@@ -103,11 +107,7 @@ var usersWriteCallRule = astcensus.Rule{
 }
 
 func matchUsersWriteCall(_ *ast.File, stack []ast.Node) []string {
-	call, ok := stack[len(stack)-1].(*ast.CallExpr)
-	if !ok {
-		return nil
-	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	sel, ok := stack[len(stack)-1].(*ast.SelectorExpr)
 	if !ok {
 		return nil
 	}

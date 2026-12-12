@@ -1,6 +1,7 @@
 package writercontract
 
 import (
+	"fmt"
 	"go/ast"
 	"os"
 	"path/filepath"
@@ -177,6 +178,9 @@ func mergeWriterRows(covered, not map[string]astcensus.Row) (map[string]astcensu
 		rows[key] = row
 	}
 	for key, row := range not {
+		if _, dup := rows[key]; dup {
+			return nil, fmt.Errorf("%s is on both coveredWriters and notWriters: a row on both lists is replaced", key)
+		}
 		rows[key] = row
 	}
 	return rows, nil

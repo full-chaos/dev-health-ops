@@ -26,6 +26,8 @@ package oraclecompare
 
 import (
 	"bytes"
+	"encoding"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"math"
@@ -317,6 +319,9 @@ func EncodedFieldNames(rowType reflect.Type) []string {
 	for i := 0; i < rowType.NumField(); i++ {
 		field := rowType.Field(i)
 		if embeddedStructField(field) {
+			if refusal := ownEncodingRefusal(rowType, field); refusal != "" {
+				panic("EncodedFieldNames: " + refusal)
+			}
 			names = append(names, EncodedFieldNames(field.Type)...)
 			continue
 		}
@@ -340,6 +345,9 @@ func typedEncodeFields(t *testing.T, v reflect.Value, result map[string]any) {
 	for i := 0; i < v.NumField(); i++ {
 		field := structType.Field(i)
 		if embeddedStructField(field) {
+			if refusal := ownEncodingRefusal(structType, field); refusal != "" {
+				t.Fatalf("TypedEncode: %s", refusal)
+			}
 			typedEncodeFields(t, v.Field(i), result)
 			continue
 		}
@@ -363,6 +371,26 @@ func typedEncodeFields(t *testing.T, v reflect.Value, result map[string]any) {
 func embeddedStructField(field reflect.StructField) bool {
 	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 	return field.Anonymous && field.Type.Kind() == reflect.Struct && name == ""
+}
+
+var (
+	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+)
+
+// ownEncodingRefusal says why an embedded struct field cannot be flattened, or
+// returns "": when its type, or a pointer to it, has a MarshalJSON or
+// MarshalText method, the outer struct inherits it and json.Marshal writes the
+// whole value with that method, so the embedded fields are not fields of the
+// row at all.
+func ownEncodingRefusal(outer reflect.Type, field reflect.StructField) string {
+	pointer := reflect.PointerTo(field.Type)
+	for _, method := range []reflect.Type{jsonMarshalerType, textMarshalerType} {
+		if field.Type.Implements(method) || pointer.Implements(method) {
+			return fmt.Sprintf("%s embeds %s, which has its own JSON or text encoding (%s); json.Marshal writes the whole row with it, so its fields cannot be flattened", outer, field.Type, method)
+		}
+	}
+	return ""
 }
 
 func jsonFieldName(field reflect.StructField) string {

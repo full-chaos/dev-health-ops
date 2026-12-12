@@ -1853,7 +1853,6 @@ func newGitHubTestsChunkWalk(
 	w.invocationBaseRequests = w.cursor.Requests
 	counted := *client
 	w.rateFloor = &githubTestsRateFloorGate{}
-	// baseClient keeps the client under the counting doer: the artifact prefetch counts on a doer of its own over it.
 	w.baseClient = client
 	counted.Doer = githubTestsChunkCountingDoer{delegate: client.Doer, attempts: &w.requests, observed: &w.rateObserved, floor: w.rateFloor}
 	w.client = &counted
@@ -1975,9 +1974,9 @@ func (w *githubTestsChunkWalk) logChunkPrefixSources(cursor githubTestsChunkCurs
 
 func (w *githubTestsChunkWalk) emitFinalMetadata(cursor githubTestsChunkCursor) error {
 	cursor.Phase = "done"
-	// The totality gate runs here, not inline in the artifacts loop below,
-	// so it evaluates exactly once per walk regardless of which of the two
-	// callers below reached it -- the natural end of pagination, or a
+	// The totality gate runs here, not inline in the artifacts phase,
+	// so it evaluates exactly once per walk regardless of which of its two
+	// callers in CollectChunks reached it -- the natural end of pagination, or a
 	// resume that landed directly on an already-`done` cursor.
 	if err := githubTestsCheckAllArtifactsUnreadable(cursor, w.claim); err != nil {
 		return err
@@ -1993,7 +1992,7 @@ func (w *githubTestsChunkWalk) emitFinalMetadata(cursor githubTestsChunkCursor) 
 		batch.Result[GitHubTestsResultKeyOpenSkipLimit] = true
 	}
 	// CHAOS-4394 telemetry (dev_health_cicd_partial_success_total) is NOT
-	// recorded here. This closure runs once per attempt, including attempts
+	// recorded here. This method runs once per attempt, including attempts
 	// whose completion later fails to commit (codex review round 1, P2):
 	// emit() only stages the batch for the executor to persist, and the
 	// durable transition happens later in PostgresRepository.Complete. A
@@ -3332,7 +3331,7 @@ func (w *githubTestsChunkWalk) skipGitHubTestsArtifactDownload(rr *githubTestsRu
 	// An artifact whose bytes could never be
 	// downloaded is provider data, not a fault of
 	// this unit. Skip it exactly as an unreadable
-	// container is skipped below, and keep walking:
+	// container is skipped in parseGitHubTestsRunArtifact, and keep walking:
 	// one bad artifact must not cost the healthy ones
 	// or the whole unit (CHAOS-4191, extending
 	// CHAOS-4177). Counted as SEEN here (not before
@@ -3430,7 +3429,7 @@ func (w *githubTestsChunkWalk) skipGitHubTestsArtifactDownload(rr *githubTestsRu
 		// codex review, folding CHAOS-4588's already-
 		// established contract onto this one branch it
 		// missed): unavailable/unreadable_archive
-		// skips a few lines above and below stopped
+		// skips (above, and in parseGitHubTestsRunArtifact) stopped
 		// logging per event once githubTestsLogArtifactSkipSummary
 		// existed to report the same evidence once per
 		// unit -- this oversized branch kept its own

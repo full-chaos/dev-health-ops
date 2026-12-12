@@ -1912,131 +1912,6 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 	if err := w.readGitHubTestsRepository(owner, repository); err != nil {
 		return err
 	}
-	walkBoundHit := func() bool { return githubTestsWalkRecords(w.cursor)-w.cursor.RecordCredit >= w.maxWalkRecords }
-	windowBoundHit := func() bool { return githubTestsWindowRecords(w.cursor)-w.cursor.RecordCredit >= w.maxWalkRecords }
-	// creditRecords: the records of a run created in the boundary second of a re-seek range, read by the listing that
-	// re-sought, are not charged to the record bounds. Another listing earns no credit (its report rows of that second are
-	// first reads; a range end clears ReseekPages); credit already earned stays.
-	creditRecords := func(second int64, records int, deep bool) {
-		boundary, ok := githubTestsCutSecond(w.cursor.RangeHi)
-		if w.cursor.ReseekPages == 0 || !ok || second != boundary || records <= 0 {
-			return
-		}
-		w.cursor.RecordCredit += records
-		if deep {
-			w.cursor.LateRecords -= records
-		}
-	}
-	// creditDeletion: the records a run deleted before the anchor was charged stay charged, while the uninterrupted walk of
-	// the survivors never charges them, so a proven deletion (githubTestsResumeDeleted) earns the average records of a read
-	// run per deleted run, rounded up (runs phase: pipeline, job and acceptance rows per pipeline; artifacts phase: report
-	// rows per pipeline, the artifacts listing lists the runs the runs phase read; the report rows include the run-report
-	// completeness rows, CHAOS-14487: ExtraRecords holds only those while the artifacts phase runs, as the open phase, its
-	// other writer, comes after it). The deletion credit stops at a twentieth
-	// of the bound, checked against all the credit (the re-seek re-read credit above is not capped). A deep-range credit
-	// also comes off LateRecords, as creditRecords does (CHAOS-14434).
-	creditDeletion := func(deleted int, phase string) {
-		if deleted <= 0 {
-			return
-		}
-		w.cursor.DeletionProven = 1
-		if w.cursor.Pipelines <= 0 {
-			return
-		}
-		records := w.cursor.Pipelines + w.cursor.Jobs + w.cursor.Acceptance
-		if phase == githubTestsArtifactsPhase {
-			records = w.cursor.Suites + w.cursor.Cases + w.cursor.Coverage + w.cursor.ExtraRecords
-		}
-		perRun := (records + w.cursor.Pipelines - 1) / w.cursor.Pipelines
-		credit := min(deleted*perRun, max(0, w.deletionCeiling-w.cursor.RecordCredit))
-		if credit <= 0 {
-			return
-		}
-		w.cursor.RecordCredit += credit
-		if phase == githubTestsRunsPhase && w.cursor.LateRuns {
-			w.cursor.LateRecords = max(0, w.cursor.LateRecords-credit)
-		}
-	}
-	// resumePageEnd re-reads the page before the one a page-end cursor names, for its last run (githubTestsResumeStart).
-	resumePageEnd := func(page providerfoundation.PageVisit) (githubTestsPageEnd, error) {
-		if !w.firstPage || w.cursor.NextURL != page.CursorBefore || !githubTestsNeedsPageEnd(w.cursor) {
-			return githubTestsPageEnd{}, nil
-		}
-		previous := githubTestsPreviousPageURL(w.cursor.NextURL)
-		if previous == "" {
-			return githubTestsPageEnd{}, nil
-		}
-		collection, err := providerfoundation.CollectGitHubLinkPages(w.ctx, w.client, providerfoundation.GitHubPageOptions{
-			Path: w.root + "/actions/runs", Route: githubRunsRoute, DataKey: "workflow_runs", MaxPages: 1, InitialURL: previous,
-		})
-		w.cursor.Requests = w.invocationBaseRequests + w.requests
-		if err != nil {
-			return githubTestsPageEnd{}, err
-		}
-		w.cursor.Pages += collection.Pages
-		end := githubTestsPageEnd{known: true, items: collection.Items}
-		if len(collection.Items) > 0 {
-			end.lastRun = githubTestsListedRunID(collection.Items[len(collection.Items)-1])
-		}
-		return end, nil
-	}
-	// movedAtSpentBudget checks the anchor of a page-end resume whose page allowance is already spent, before the budget
-	// stop is recorded: the next page would not be fetched, so its visitor never checks the page before it. A moved
-	// listing is sought again (its first pages are free); an unmoved one stops at the budget as before. Only the
-	// invocation's first listing call can carry a resume cursor.
-	movedAtSpentBudget := func(phase string) (bool, error) {
-		if !w.firstPage || !githubTestsNeedsPageEnd(w.cursor) {
-			return false, nil
-		}
-		pageEnd, err := resumePageEnd(providerfoundation.PageVisit{CursorBefore: w.cursor.NextURL})
-		if err != nil {
-			return false, err
-		}
-		visit := providerfoundation.PageVisit{CursorBefore: w.cursor.NextURL}
-		_, action := githubTestsResumeStart(w.cursor, visit, true, pageEnd, w.client, w.claim, phase)
-		w.firstPage = false
-		if action == githubTestsResumeReseek {
-			creditDeletion(githubTestsResumeDeleted(w.cursor, visit, pageEnd), phase)
-		}
-		return action == githubTestsResumeReseek, nil
-	}
-	// creditAtBound checks the anchor of a resume that starts at the record bound, before the bound stop: the stop would
-	// otherwise keep the charge of a run deleted before the anchor. A proven deletion that earns credit is credited and the
-	// listing is sought again (true); a proven deletion without credit (no population, or the ceiling spent) only marks the
-	// walk (DeletionProven) and stops at the bound; anything else stops at the bound as before (false). Only the
-	// invocation's first listing call resumes.
-	creditAtBound := func(phase string) (bool, error) {
-		if !w.firstPage || w.cursor.NextURL == "" || w.cursor.AnchorID == "" {
-			return false, nil
-		}
-		defer func() { w.firstPage = false }()
-		page := providerfoundation.PageVisit{CursorBefore: w.cursor.NextURL}
-		var pageEnd githubTestsPageEnd
-		if w.cursor.Index > 0 {
-			collection, err := providerfoundation.CollectGitHubLinkPages(w.ctx, w.client, providerfoundation.GitHubPageOptions{
-				Path: w.root + "/actions/runs", Route: githubRunsRoute, DataKey: "workflow_runs", MaxPages: 1, InitialURL: w.cursor.NextURL,
-			})
-			w.cursor.Requests = w.invocationBaseRequests + w.requests
-			if err != nil {
-				return false, err
-			}
-			w.cursor.Pages += collection.Pages
-			page.Items = collection.Items
-		} else {
-			end, err := resumePageEnd(page)
-			if err != nil {
-				return false, err
-			}
-			pageEnd = end
-		}
-		credit := w.cursor.RecordCredit
-		creditDeletion(githubTestsResumeDeleted(w.cursor, page, pageEnd), phase)
-		if w.cursor.RecordCredit == credit {
-			return false, nil
-		}
-		githubTestsResumeStart(w.cursor, page, true, pageEnd, w.client, w.claim, phase)
-		return true, nil
-	}
 	// nextRunsListing follows a finished listing range of the runs phase: the
 	// runs range of the claim that holds a UTC midnight goes on to the deep
 	// range, every other one to the artifacts phase.
@@ -2217,14 +2092,14 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 		// and the cap would be disabled entirely.
 		// A moved page is sought again as a new search (githubTestsReseek), which also drops the count of runs at the
 		// oldest second (CHAOS-14321: the runs are counted again). The page left for the re-seek is not charged.
-		pageEnd, pageEndErr := resumePageEnd(page)
+		pageEnd, pageEndErr := w.resumePageEnd(page)
 		if pageEndErr != nil {
 			return pageEndErr
 		}
 		start, action := githubTestsResumeStart(w.cursor, page, w.firstPage, pageEnd, w.client, w.claim, githubTestsRunsPhase)
 		w.firstPage = false
 		if action != githubTestsResumeAt {
-			creditDeletion(githubTestsResumeDeleted(w.cursor, page, pageEnd), githubTestsRunsPhase)
+			w.creditDeletion(githubTestsResumeDeleted(w.cursor, page, pageEnd), githubTestsRunsPhase)
 			return errGitHubTestsReseek
 		}
 		if !(w.cursor.NextURL == page.CursorBefore && w.cursor.Index > 0) {
@@ -2237,7 +2112,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 			})
 		}
 		for index := start; index < len(page.Items); index++ {
-			if walkBoundHit() {
+			if w.walkBoundHit() {
 				return errGitHubTestsWalkBound
 			}
 			before := w.cursor
@@ -2290,7 +2165,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 			if effectErr != nil {
 				return effectErr
 			}
-			creditRecords(cutSecond, githubTestsWalkRecords(w.cursor)-githubTestsWalkRecords(before), w.cursor.LateRuns)
+			w.creditRecords(cutSecond, githubTestsWalkRecords(w.cursor)-githubTestsWalkRecords(before), w.cursor.LateRuns)
 			after := w.cursor
 			after.Index = index + 1
 			after.NextURL = page.CursorBefore
@@ -2321,15 +2196,15 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 		}
 		// The visitor follows the next link as soon as this returns: a page that ends at the bound stops here. A listing that
 		// ended at the bound has left the phase, so its inventory is complete.
-		if w.cursor.Phase == githubTestsRunsPhase && walkBoundHit() {
+		if w.cursor.Phase == githubTestsRunsPhase && w.walkBoundHit() {
 			return errGitHubTestsWalkBound
 		}
 		return nil
 	}
 
 	for w.cursor.Phase == githubTestsRunsPhase {
-		if walkBoundHit() {
-			credited, creditErr := creditAtBound(githubTestsRunsPhase)
+		if w.walkBoundHit() {
+			credited, creditErr := w.creditAtBound(githubTestsRunsPhase)
 			if creditErr != nil {
 				return creditErr
 			}
@@ -2338,7 +2213,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 				continue
 			}
 		}
-		if walkBoundHit() && w.cursor.LateRuns {
+		if w.walkBoundHit() && w.cursor.LateRuns {
 			logGitHubTestsWalkBound(w.cursor, w.claim, githubTestsLateRerunRunsComponent, w.maxWalkRecords)
 			w.cursor = githubTestsHoldDeepStopAfterDeletion(w.cursor, w.client, w.claim, githubTestsRunInventoryComponent)
 			w.cursor = recordGitHubTestsLateRerunRunsStop(w.cursor, w.client, w.claim, githubTestsPageBudgetCause, w.cursor.LateRunPages)
@@ -2346,7 +2221,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 			w.cursor.NextURL, w.cursor.Index = "", 0
 			break
 		}
-		if walkBoundHit() {
+		if w.walkBoundHit() {
 			w.cursor = recordGitHubTestsWalkBound(w.cursor, w.client, w.claim, githubTestsRunInventoryComponent, w.maxWalkRecords)
 			break
 		}
@@ -2360,7 +2235,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 				return budgetErr
 			}
 			if exhausted {
-				moved, movedErr := movedAtSpentBudget(githubTestsRunsPhase)
+				moved, movedErr := w.movedAtSpentBudget(githubTestsRunsPhase)
 				if movedErr != nil {
 					return movedErr
 				}
@@ -2402,7 +2277,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 		allowance, budgetErr := githubTestsListingAllowance(
 			(w.maxRuns+nativePerPage-1)/nativePerPage, w.cursor.RunPages, githubTestsFreePages(w.cursor))
 		if errors.Is(budgetErr, ErrPaginationCapExceeded) {
-			moved, movedErr := movedAtSpentBudget(githubTestsRunsPhase)
+			moved, movedErr := w.movedAtSpentBudget(githubTestsRunsPhase)
 			if movedErr != nil {
 				return movedErr
 			}
@@ -2497,7 +2372,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 		// The open phase re-reads runs older than the window; the next unit re-reads what a bound stop leaves, so the stop adds
 		// no inventory observation. It is published as a cap stop (open_runs_cap_reached): the open rows were not all re-read.
 		stopAtWalkBound := func() bool {
-			if !windowBoundHit() {
+			if !w.windowBoundHit() {
 				return false
 			}
 			w.cursor.OpenCapReached = true
@@ -2644,8 +2519,8 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 		)
 	}
 	for w.cursor.Phase == githubTestsArtifactsPhase {
-		if windowBoundHit() {
-			credited, creditErr := creditAtBound(githubTestsArtifactsPhase)
+		if w.windowBoundHit() {
+			credited, creditErr := w.creditAtBound(githubTestsArtifactsPhase)
 			if creditErr != nil {
 				return creditErr
 			}
@@ -2655,7 +2530,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 				continue
 			}
 		}
-		if windowBoundHit() {
+		if w.windowBoundHit() {
 			w.cursor = recordGitHubTestsArtifactsWalkBound(w.cursor, w.client, w.claim, w.maxWalkRecords)
 			break
 		}
@@ -2672,7 +2547,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 			// First-entry-only counting, exactly as in emitRunPage above. This
 			// twin has never fired in production only because no unit has ever
 			// survived the runs phase to reach it (CHAOS-4130).
-			pageEnd, pageEndErr := resumePageEnd(page)
+			pageEnd, pageEndErr := w.resumePageEnd(page)
 			if pageEndErr != nil {
 				return pageEndErr
 			}
@@ -2711,12 +2586,12 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 				// never gate the watermark or Incomplete) -- which is a far
 				// safer failure mode than erasing real history.
 				if action == githubTestsResumeReseek {
-					creditDeletion(githubTestsResumeDeleted(w.cursor, page, pageEnd), githubTestsArtifactsPhase)
+					w.creditDeletion(githubTestsResumeDeleted(w.cursor, page, pageEnd), githubTestsArtifactsPhase)
 					return errGitHubTestsReseek
 				}
 			}
 			for index := start; index < len(page.Items); index++ {
-				if windowBoundHit() {
+				if w.windowBoundHit() {
 					return errGitHubTestsWalkBound
 				}
 				before := w.cursor
@@ -3303,7 +3178,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 						"repository", logging.ProviderText(w.cursor.Repo), logging.ProviderIDAttr("run", pipeline.RunID), "slots", len(retirement.dropped),
 					)
 				}
-				creditRecords(cutSecond, githubTestsWalkRecords(w.cursor)-githubTestsWalkRecords(before), false)
+				w.creditRecords(cutSecond, githubTestsWalkRecords(w.cursor)-githubTestsWalkRecords(before), false)
 				after := w.cursor
 				after.Index = index + 1
 				after.NextURL = page.CursorBefore
@@ -3337,7 +3212,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 					w.cursor = endArtifactsRange(w.cursor)
 				}
 			}
-			if w.cursor.Phase == githubTestsArtifactsPhase && windowBoundHit() {
+			if w.cursor.Phase == githubTestsArtifactsPhase && w.windowBoundHit() {
 				return errGitHubTestsWalkBound
 			}
 			return nil
@@ -3350,7 +3225,7 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 			allowance, budgetErr = githubTestsListingAllowance(w.lateMaxPages, w.cursor.ArtifactPages, githubTestsFreePages(w.cursor))
 		}
 		if errors.Is(budgetErr, ErrPaginationCapExceeded) {
-			moved, movedErr := movedAtSpentBudget(githubTestsArtifactsPhase)
+			moved, movedErr := w.movedAtSpentBudget(githubTestsArtifactsPhase)
 			if movedErr != nil {
 				return movedErr
 			}
@@ -3484,6 +3359,142 @@ func (w *githubTestsChunkWalk) emitFinalMetadata(cursor githubTestsChunkCursor) 
 	// observeTerminalWithCommittedRows/observeAllArtifactsUnreadable use.
 	w.logChunkPrefixSources(cursor)
 	return emitCursorPair(cursor, batch, w.emit)
+}
+
+func (w *githubTestsChunkWalk) walkBoundHit() bool {
+	return githubTestsWalkRecords(w.cursor)-w.cursor.RecordCredit >= w.maxWalkRecords
+}
+
+func (w *githubTestsChunkWalk) windowBoundHit() bool {
+	return githubTestsWindowRecords(w.cursor)-w.cursor.RecordCredit >= w.maxWalkRecords
+}
+
+// creditRecords: the records of a run created in the boundary second of a re-seek range, read by the listing that
+// re-sought, are not charged to the record bounds. Another listing earns no credit (its report rows of that second are
+// first reads; a range end clears ReseekPages); credit already earned stays.
+func (w *githubTestsChunkWalk) creditRecords(second int64, records int, deep bool) {
+	boundary, ok := githubTestsCutSecond(w.cursor.RangeHi)
+	if w.cursor.ReseekPages == 0 || !ok || second != boundary || records <= 0 {
+		return
+	}
+	w.cursor.RecordCredit += records
+	if deep {
+		w.cursor.LateRecords -= records
+	}
+}
+
+// creditDeletion: the records a run deleted before the anchor was charged stay charged, while the uninterrupted walk of
+// the survivors never charges them, so a proven deletion (githubTestsResumeDeleted) earns the average records of a read
+// run per deleted run, rounded up (runs phase: pipeline, job and acceptance rows per pipeline; artifacts phase: report
+// rows per pipeline, the artifacts listing lists the runs the runs phase read; the report rows include the run-report
+// completeness rows, CHAOS-14487: ExtraRecords holds only those while the artifacts phase runs, as the open phase, its
+// other writer, comes after it). The deletion credit stops at a twentieth
+// of the bound, checked against all the credit (the re-seek re-read credit above is not capped). A deep-range credit
+// also comes off LateRecords, as creditRecords does (CHAOS-14434).
+func (w *githubTestsChunkWalk) creditDeletion(deleted int, phase string) {
+	if deleted <= 0 {
+		return
+	}
+	w.cursor.DeletionProven = 1
+	if w.cursor.Pipelines <= 0 {
+		return
+	}
+	records := w.cursor.Pipelines + w.cursor.Jobs + w.cursor.Acceptance
+	if phase == githubTestsArtifactsPhase {
+		records = w.cursor.Suites + w.cursor.Cases + w.cursor.Coverage + w.cursor.ExtraRecords
+	}
+	perRun := (records + w.cursor.Pipelines - 1) / w.cursor.Pipelines
+	credit := min(deleted*perRun, max(0, w.deletionCeiling-w.cursor.RecordCredit))
+	if credit <= 0 {
+		return
+	}
+	w.cursor.RecordCredit += credit
+	if phase == githubTestsRunsPhase && w.cursor.LateRuns {
+		w.cursor.LateRecords = max(0, w.cursor.LateRecords-credit)
+	}
+}
+
+// resumePageEnd re-reads the page before the one a page-end cursor names, for its last run (githubTestsResumeStart).
+func (w *githubTestsChunkWalk) resumePageEnd(page providerfoundation.PageVisit) (githubTestsPageEnd, error) {
+	if !w.firstPage || w.cursor.NextURL != page.CursorBefore || !githubTestsNeedsPageEnd(w.cursor) {
+		return githubTestsPageEnd{}, nil
+	}
+	previous := githubTestsPreviousPageURL(w.cursor.NextURL)
+	if previous == "" {
+		return githubTestsPageEnd{}, nil
+	}
+	collection, err := providerfoundation.CollectGitHubLinkPages(w.ctx, w.client, providerfoundation.GitHubPageOptions{
+		Path: w.root + "/actions/runs", Route: githubRunsRoute, DataKey: "workflow_runs", MaxPages: 1, InitialURL: previous,
+	})
+	w.cursor.Requests = w.invocationBaseRequests + w.requests
+	if err != nil {
+		return githubTestsPageEnd{}, err
+	}
+	w.cursor.Pages += collection.Pages
+	end := githubTestsPageEnd{known: true, items: collection.Items}
+	if len(collection.Items) > 0 {
+		end.lastRun = githubTestsListedRunID(collection.Items[len(collection.Items)-1])
+	}
+	return end, nil
+}
+
+// movedAtSpentBudget checks the anchor of a page-end resume whose page allowance is already spent, before the budget
+// stop is recorded: the next page would not be fetched, so its visitor never checks the page before it. A moved
+// listing is sought again (its first pages are free); an unmoved one stops at the budget as before. Only the
+// invocation's first listing call can carry a resume cursor.
+func (w *githubTestsChunkWalk) movedAtSpentBudget(phase string) (bool, error) {
+	if !w.firstPage || !githubTestsNeedsPageEnd(w.cursor) {
+		return false, nil
+	}
+	pageEnd, err := w.resumePageEnd(providerfoundation.PageVisit{CursorBefore: w.cursor.NextURL})
+	if err != nil {
+		return false, err
+	}
+	visit := providerfoundation.PageVisit{CursorBefore: w.cursor.NextURL}
+	_, action := githubTestsResumeStart(w.cursor, visit, true, pageEnd, w.client, w.claim, phase)
+	w.firstPage = false
+	if action == githubTestsResumeReseek {
+		w.creditDeletion(githubTestsResumeDeleted(w.cursor, visit, pageEnd), phase)
+	}
+	return action == githubTestsResumeReseek, nil
+}
+
+// creditAtBound checks the anchor of a resume that starts at the record bound, before the bound stop: the stop would
+// otherwise keep the charge of a run deleted before the anchor. A proven deletion that earns credit is credited and the
+// listing is sought again (true); a proven deletion without credit (no population, or the ceiling spent) only marks the
+// walk (DeletionProven) and stops at the bound; anything else stops at the bound as before (false). Only the
+// invocation's first listing call resumes.
+func (w *githubTestsChunkWalk) creditAtBound(phase string) (bool, error) {
+	if !w.firstPage || w.cursor.NextURL == "" || w.cursor.AnchorID == "" {
+		return false, nil
+	}
+	defer func() { w.firstPage = false }()
+	page := providerfoundation.PageVisit{CursorBefore: w.cursor.NextURL}
+	var pageEnd githubTestsPageEnd
+	if w.cursor.Index > 0 {
+		collection, err := providerfoundation.CollectGitHubLinkPages(w.ctx, w.client, providerfoundation.GitHubPageOptions{
+			Path: w.root + "/actions/runs", Route: githubRunsRoute, DataKey: "workflow_runs", MaxPages: 1, InitialURL: w.cursor.NextURL,
+		})
+		w.cursor.Requests = w.invocationBaseRequests + w.requests
+		if err != nil {
+			return false, err
+		}
+		w.cursor.Pages += collection.Pages
+		page.Items = collection.Items
+	} else {
+		end, err := w.resumePageEnd(page)
+		if err != nil {
+			return false, err
+		}
+		pageEnd = end
+	}
+	credit := w.cursor.RecordCredit
+	w.creditDeletion(githubTestsResumeDeleted(w.cursor, page, pageEnd), phase)
+	if w.cursor.RecordCredit == credit {
+		return false, nil
+	}
+	githubTestsResumeStart(w.cursor, page, true, pageEnd, w.client, w.claim, phase)
+	return true, nil
 }
 
 func (w *githubTestsChunkWalk) emitCursorAs(before, after githubTestsChunkCursor, batch CompleteRouteBatch, final, coalescable bool) error {

@@ -46,20 +46,20 @@ GO_ENV_OFF=(env -u GO_PROVIDER_ROUTES -u DEV_HEALTH_ENV -u GOFLAGS -u GOEXPERIME
 # shardplan_bin prints the path of internal/cigates/shardplan/cmd/shardplan (the shard planners: plan, cut, providersync, missing-rows,
 # unweighted-slow, test-plan, test-split-rows, test-unweighted-slow, split-manifest, split-plan, integration-check, integration-plan, integration-matrix) built from this tree, building it once per source and Go version, as
 # gotestfuncs_bin builds its tool. The program imports the standard library and internal/cigates/shardplan only
-# (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
+# (TestTheProgramImportsTheStandardLibraryAndShardplanOnly). A scratch tree without the source builds it from VENUE_PLAN_MODULE.
 SHARDPLAN_BIN=""
 shardplan_bin() {
-  local source="internal/cigates/shardplan/cmd/shardplan" key target tmp built
+  local source="internal/cigates/shardplan/cmd/shardplan" mod="${VENUE_PLAN_MODULE:-${ROOT}}" key target tmp built
   if [ -z "${SHARDPLAN_BIN:-}" ]; then
-    [ -f "${ROOT}/${source}/main.go" ] || die "${source}/main.go is missing"
-    key="$(cd "${ROOT}" && { sha256sum internal/cigates/shardplan/*.go "${source}"/*.go; "${GO_ENV_OFF[@]}" GOWORK=off go env GOVERSION; } | sha256sum | cut -c1-16)" \
+    [ -f "${mod}/${source}/main.go" ] || die "${source}/main.go is missing"
+    key="$(cd "${mod}" && { sha256sum internal/cigates/shardplan/*.go "${source}"/*.go; "${GO_ENV_OFF[@]}" GOWORK=off go env GOVERSION; } | sha256sum | cut -c1-16)" \
       || die "could not key the shardplan build"
     target="${TMPDIR:-/tmp}/dev-health-shardplan-${key}"
     if [ ! -x "${target}" ]; then
       # The name is fixed here: inside the ( ) below BASHPID is the subshell's pid, not this one.
       tmp="${target}.${BASHPID}"
       built="$(date +%s)"
-      (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off go build -mod=readonly -trimpath -o "${tmp}" "./${source}") \
+      (cd "${mod}" && "${GO_ENV_OFF[@]}" GOWORK=off go build -mod=readonly -trimpath -o "${tmp}" "./${source}") \
         || die "go build of ${source} failed"
       printf 'shardplan build: %ss\n' "$(($(date +%s) - built))" >&2
       mv -f "${tmp}" "${target}"

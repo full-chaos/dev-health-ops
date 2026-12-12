@@ -18,8 +18,36 @@ func (*guardActor) ImpersonatingActor(context.Context, uuid.UUID, uuid.UUID) (bo
 	return false, nil
 }
 
+type funcActor func()
+
+func (funcActor) ImpersonatingActor(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, nil
+}
+
+type mapActor map[string]bool
+
+func (mapActor) ImpersonatingActor(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, nil
+}
+
+type chanActor chan struct{}
+
+func (chanActor) ImpersonatingActor(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, nil
+}
+
+type sliceActor []bool
+
+func (sliceActor) ImpersonatingActor(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return false, nil
+}
+
 func TestNilActorsTable(t *testing.T) {
 	var typedNil *guardActor
+	var nilFunc funcActor
+	var nilMap mapActor
+	var nilChan chanActor
+	var nilSlice sliceActor
 	for _, tc := range []struct {
 		name   string
 		actors Actors
@@ -29,6 +57,14 @@ func TestNilActorsTable(t *testing.T) {
 		{"a typed nil pointer", typedNil, true},
 		{"a non-nil pointer", &guardActor{}, false},
 		{"a struct value", acrmint.PGImpersonation{}, false},
+		{"a nil func", nilFunc, true},
+		{"a func", funcActor(func() {}), false},
+		{"a nil map", nilMap, true},
+		{"a map", mapActor{}, false},
+		{"a nil chan", nilChan, true},
+		{"a chan", make(chanActor), false},
+		{"a nil slice", nilSlice, true},
+		{"a slice", sliceActor{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := NilActors(tc.actors); got != tc.want {

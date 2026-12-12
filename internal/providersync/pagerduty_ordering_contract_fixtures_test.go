@@ -187,9 +187,12 @@ func pagerDutyContractSinkCases(t *testing.T, orgID string) []pagerDutyContractS
 	responderClaim, err := pagerDutyWebhookClaim(pagerDutyWebhookTestClaim(orgID), "incidents")
 	must(err)
 	responder := pagerDutyResponderRow{
-		OrgID: orgID, Provider: "pagerduty", ProviderInstanceID: "acme",
-		SourceEntityType: "responder", ExternalID: "evt-1", SourceVersionAt: at,
-		ObservedAt: at, LastSynced: at, IncidentID: incident.ID,
+		operationalRowMeta: operationalRowMeta{
+			OrgID: orgID, Provider: "pagerduty", ProviderInstanceID: "acme",
+			SourceEntityType: "responder", ExternalID: "evt-1", SourceVersionAt: at,
+			ObservedAt: at, LastSynced: at,
+		},
+		IncidentID: incident.ID,
 	}
 	must(fillPagerDutyResponderOrdering(&responder))
 	cases = append(cases, pagerDutyContractSinkCase{"responders", "operational_incident_responders", responderClaim,

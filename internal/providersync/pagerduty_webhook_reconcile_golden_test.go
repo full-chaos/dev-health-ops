@@ -473,9 +473,12 @@ func TestPagerDutyResponderRowValidationMatchesTheFamilyContract(t *testing.T) {
 	claim, _ := pagerDutyWebhookClaim(pagerDutyWebhookTestClaim("org-4105"), "incidents")
 	occurredAt := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
 	row := pagerDutyResponderRow{
-		OrgID: "org-4105", Provider: "pagerduty", ProviderInstanceID: "acme",
-		SourceEntityType: "responder", ExternalID: "evt-1", SourceVersionAt: occurredAt,
-		ObservedAt: occurredAt, LastSynced: occurredAt, IncidentID: "incident-id",
+		operationalRowMeta: operationalRowMeta{
+			OrgID: "org-4105", Provider: "pagerduty", ProviderInstanceID: "acme",
+			SourceEntityType: "responder", ExternalID: "evt-1", SourceVersionAt: occurredAt,
+			ObservedAt: occurredAt, LastSynced: occurredAt,
+		},
+		IncidentID: "incident-id",
 	}
 	if err := fillPagerDutyResponderOrdering(&row); err != nil {
 		t.Fatal(err)
@@ -542,9 +545,12 @@ func TestPagerDutyIncidentFamilySinkStillRefusesResponderEffects(t *testing.T) {
 	}
 	occurredAt := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
 	row := pagerDutyResponderRow{
-		OrgID: "org-4105", Provider: "pagerduty", ProviderInstanceID: "acme",
-		SourceEntityType: "responder", ExternalID: "evt-1", SourceVersionAt: occurredAt,
-		ObservedAt: occurredAt, LastSynced: occurredAt, IncidentID: "incident-id",
+		operationalRowMeta: operationalRowMeta{
+			OrgID: "org-4105", Provider: "pagerduty", ProviderInstanceID: "acme",
+			SourceEntityType: "responder", ExternalID: "evt-1", SourceVersionAt: occurredAt,
+			ObservedAt: occurredAt, LastSynced: occurredAt,
+		},
+		IncidentID: "incident-id",
 	}
 	if err := fillPagerDutyResponderOrdering(&row); err != nil {
 		t.Fatal(err)

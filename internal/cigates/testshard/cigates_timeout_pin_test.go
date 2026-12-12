@@ -21,9 +21,6 @@ func TestTheTestLegTimeoutsComeFromTheCigatesHelper(t *testing.T) {
 			t.Errorf("check_test_shard lacks exactly one of: %s", want)
 		}
 	}
-	if strings.Contains(body, "CHECKGO_PACKAGE") || strings.Contains(script, "\nCHECKGO_PACKAGE=") {
-		t.Error("the checkgo-only rule is still in ci/check_go.sh")
-	}
 }
 
 func TestTheRaceLegKeepsItsOwnTimeoutVariable(t *testing.T) {

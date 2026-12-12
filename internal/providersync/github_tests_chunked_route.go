@@ -1915,201 +1915,6 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 	if err := w.walkGitHubTestsRunsPhase(); err != nil {
 		return err
 	}
-	// collectOpenRuns is the open phase: stored pipeline rows still open and
-	// older than the runs listing reaches are re-read by id, oldest first, up to
-	// the cap fixed at the phase start. A run GitHub still has is written like a
-	// listed run (pipeline row, jobs, acceptance); a run it no longer has keeps
-	// its row with the status testops.StatusDeleted.
-	// skipOpenRun ends the re-read of one open run whose by-id read or jobs
-	// pages failed: an error of that run alone moves the keyset past it in an
-	// emission with no rows (a skip writes nothing; the next unit reads it
-	// again), any other error, or the breaker's last transient, is returned.
-	skipOpenRun := func(before githubTestsChunkCursor, row githubTestsPipelineRow, cause error, jobs bool) error {
-		reason, status, route, transient, skip := githubTestsOpenRunSkip(w.ctx, cause, jobs)
-		if !skip || transient && w.cursor.OpenTransientRun+1 >= githubTestsOpenTransientBreaker {
-			return cause
-		}
-		effects, effectErr := testOpsEffects(nil, nil, nil, nil, nil, nil)
-		if effectErr != nil {
-			return effectErr
-		}
-		after := w.cursor
-		after.OpenSkipped++
-		if transient {
-			after.OpenTransientRun++
-		}
-		after.OpenAfterStarted = row.StartedAt.UTC().Format(time.RFC3339Nano)
-		after.OpenAfterRunID = row.RunID
-		after.OpenSkipEvent = &githubTestsOpenSkipEvent{RunID: row.RunID, Reason: reason, Status: status, Route: route}
-		// The executor records the skip when it confirms this emission's chunk committed (ObserveCommittedChunk).
-		if err := w.emitCursor(before, after, CompleteRouteBatch{Effects: effects}, false); err != nil {
-			return err
-		}
-		w.cursor = after
-		w.cursor.OpenSkipEvent = nil
-		return nil
-	}
-	collectOpenRuns := func() error {
-		// The open phase reads stored pipeline rows: a runs-phase group the executor still holds must be durable first.
-		if w.coalesceHeld {
-			if err := w.emit(ChunkRouteEmission{Barrier: true}); err != nil {
-				return err
-			}
-			w.coalesceHeld = false
-		}
-		if w.claim.SinceAt == nil {
-			w.cursor.Phase = "done"
-			return nil
-		}
-		// The open phase re-reads runs older than the window; the next unit re-reads what a bound stop leaves, so the stop adds
-		// no inventory observation. It is published as a cap stop (open_runs_cap_reached): the open rows were not all re-read.
-		stopAtWalkBound := func() bool {
-			if !w.windowBoundHit() {
-				return false
-			}
-			w.cursor.OpenCapReached = true
-			logGitHubTestsWalkBound(w.cursor, w.claim, githubTestsOpenRunsWalkBoundComponent, w.maxWalkRecords)
-			return true
-		}
-		if stopAtWalkBound() {
-			return nil
-		}
-		// The floor is read before each run and, through rateFloor, on every retryable answer of the phase (CHAOS-14518).
-		stopAtFloorReading := func(remaining int64) {
-			w.cursor.OpenFloorHit, w.cursor.OpenFloorRemaining = true, remaining
-			// A refused retry ends its call before the caller stamps the wire count: stamp it here.
-			w.cursor.Requests = w.invocationBaseRequests + w.requests
-			slog.Warn(
-				"open phase stopped: the installation's rate-limit headroom is under the floor, or its headers are missing",
-				"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID, "repository", logging.ProviderText(w.cursor.Repo),
-				"remaining", remaining, "limit", w.rateObserved.limit, "floor", w.rateObserved.floor(), "reread", w.cursor.OpenDone,
-			)
-			w.cursor.Phase = "done"
-		}
-		stopAtRateFloor := func() bool {
-			hit, remaining := w.rateObserved.belowFloor()
-			if hit {
-				stopAtFloorReading(remaining)
-			}
-			return hit
-		}
-		sharedGate := w.client.Gate
-		w.client.Gate = githubTestsFloorBackoffGate{inner: sharedGate, floor: w.rateFloor}
-		w.rateFloor.armed = true
-		defer func() { w.rateFloor.armed, w.client.Gate = false, sharedGate }()
-		startedBefore := w.claim.SinceAt.UTC().Add(-w.lookback)
-		if w.cursor.OpenCap == 0 {
-			backlog, err := w.handler.OpenRuns.OpenRunBacklog(w.ctx, w.claim, w.repoID, startedBefore, githubTestsOpenRunBacklogThreshold+1)
-			if err != nil {
-				return err
-			}
-			w.cursor.OpenCap = githubTestsOpenRunCap(backlog)
-		}
-		for w.cursor.OpenDone < w.cursor.OpenCap && w.cursor.OpenSkipped < w.cursor.OpenCap {
-			var afterStarted time.Time
-			if w.cursor.OpenAfterStarted != "" {
-				parsed, err := time.Parse(time.RFC3339Nano, w.cursor.OpenAfterStarted)
-				if err != nil {
-					return ErrChunkCheckpointConflict
-				}
-				afterStarted = parsed
-			}
-			rows, err := w.handler.OpenRuns.OpenRuns(w.ctx, w.claim, w.repoID, startedBefore, afterStarted,
-				w.cursor.OpenAfterRunID, min(w.cursor.OpenCap-w.cursor.OpenDone, 50))
-			if err != nil {
-				return err
-			}
-			w.cursor.Requests = w.invocationBaseRequests + w.requests
-			if len(rows) == 0 {
-				w.cursor.Phase = "done"
-				return nil
-			}
-			for _, row := range rows {
-				if w.cursor.OpenSkipped >= w.cursor.OpenCap {
-					break
-				}
-				if stopAtWalkBound() {
-					return nil
-				}
-				if stopAtRateFloor() {
-					return nil
-				}
-				before := w.cursor
-				run, found, fetchErr := fetchGitHubTestsRun(w.ctx, w.client, w.root, row.RunID)
-				w.cursor.Requests = w.invocationBaseRequests + w.requests
-				if fetchErr != nil {
-					if errors.Is(fetchErr, errGitHubTestsRateFloor) {
-						stopAtFloorReading(w.rateFloor.remaining)
-						return nil
-					}
-					if err := skipOpenRun(before, row, fetchErr, false); err != nil {
-						return err
-					}
-					continue
-				}
-				var pipelines []githubTestsPipelineRow
-				jobs := make([]githubTestsJobRow, 0)
-				acceptance := make([]githubTestsAcceptanceRow, 0)
-				if !found {
-					pipelines = []githubTestsPipelineRow{githubTestsDeletedRow(row, w.normalizedAt)}
-					// The deleted row is not a pipeline_runs_synced read (Pipelines), but the walk bound charges it (CHAOS-14487).
-					w.cursor.ExtraRecords++
-					slog.Info(
-						"open run no longer exists at the provider; its row is marked deleted",
-						"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID,
-						"repository", logging.ProviderText(w.cursor.Repo), logging.ProviderIDAttr("run", row.RunID),
-					)
-				} else if pipeline, include := normalizeGitHubTestsPipeline(w.claim, w.repoID, run, w.normalizedAt); include {
-					var detailErr error
-					jobs, acceptance, _, detailErr = w.collectGitHubTestsRunDetail(run, pipeline)
-					if detailErr != nil {
-						if errors.Is(detailErr, errGitHubTestsRateFloor) {
-							stopAtFloorReading(w.rateFloor.remaining)
-							return nil
-						}
-						if err := skipOpenRun(before, row, detailErr, true); err != nil {
-							return err
-						}
-						continue
-					}
-					pipelines = []githubTestsPipelineRow{pipeline}
-					w.cursor.Pipelines++
-					w.cursor.Jobs += len(jobs)
-					w.cursor.Acceptance += len(acceptance)
-				}
-				effects, effectErr := testOpsEffects(pipelines, jobs, acceptance, nil, nil, nil)
-				if effectErr != nil {
-					return effectErr
-				}
-				after := w.cursor
-				after.OpenDone++
-				after.OpenTransientRun = 0
-				after.OpenAfterStarted = row.StartedAt.UTC().Format(time.RFC3339Nano)
-				after.OpenAfterRunID = row.RunID
-				if err := w.emitCursor(before, after, CompleteRouteBatch{Effects: effects}, false); err != nil {
-					return err
-				}
-				w.cursor = after
-			}
-		}
-		w.cursor.OpenCapReached = w.cursor.OpenDone >= w.cursor.OpenCap
-		w.cursor.OpenSkipLimitHit = !w.cursor.OpenCapReached
-		w.cursor.Phase = "done"
-		return nil
-	}
-	logOpenPhase := func() {
-		if !w.handlerOpenRan {
-			return
-		}
-		slog.Info(
-			"open phase finished",
-			"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID, "repository", logging.ProviderText(w.cursor.Repo),
-			"reread", w.cursor.OpenDone, "cap", w.cursor.OpenCap, "cap_reached", w.cursor.OpenCapReached,
-			"floor_hit", w.cursor.OpenFloorHit, "skipped", w.cursor.OpenSkipped, "skip_limit_hit", w.cursor.OpenSkipLimitHit,
-			"rate_limit_remaining", w.rateObserved.remaining,
-			"rate_limit_limit", w.rateObserved.limit, "rate_limit_floor", w.rateObserved.floor(),
-		)
-	}
 	for w.cursor.Phase == githubTestsArtifactsPhase {
 		if w.windowBoundHit() {
 			credited, creditErr := w.creditAtBound(githubTestsArtifactsPhase)
@@ -2874,10 +2679,10 @@ func (handler GitHubTestsRouteHandler) CollectChunks(
 	w.cursor.AnchorID, w.cursor.ReseekPages, w.cursor.PagesEntered = "", 0, 0
 	if w.cursor.Phase == githubTestsOpenPhase {
 		w.handlerOpenRan = true
-		if err := collectOpenRuns(); err != nil {
+		if err := w.collectGitHubTestsOpenRuns(); err != nil {
 			return err
 		}
-		logOpenPhase()
+		w.logGitHubTestsOpenPhase()
 	}
 
 	// The inventory scan is complete. Publishing the terminal phase in the
@@ -3540,6 +3345,204 @@ func (w *githubTestsChunkWalk) walkGitHubTestsRunsPhase() error {
 		w.cursor = githubTestsClearCutKeys(w.cursor)
 	}
 	return nil
+}
+
+// skipGitHubTestsOpenRun ends the re-read of one open run whose by-id read or jobs
+// pages failed: an error of that run alone moves the keyset past it in an
+// emission with no rows (a skip writes nothing; the next unit reads it
+// again), any other error, or the breaker's last transient, is returned.
+func (w *githubTestsChunkWalk) skipGitHubTestsOpenRun(before githubTestsChunkCursor, row githubTestsPipelineRow, cause error, jobs bool) error {
+	reason, status, route, transient, skip := githubTestsOpenRunSkip(w.ctx, cause, jobs)
+	if !skip || transient && w.cursor.OpenTransientRun+1 >= githubTestsOpenTransientBreaker {
+		return cause
+	}
+	effects, effectErr := testOpsEffects(nil, nil, nil, nil, nil, nil)
+	if effectErr != nil {
+		return effectErr
+	}
+	after := w.cursor
+	after.OpenSkipped++
+	if transient {
+		after.OpenTransientRun++
+	}
+	after.OpenAfterStarted = row.StartedAt.UTC().Format(time.RFC3339Nano)
+	after.OpenAfterRunID = row.RunID
+	after.OpenSkipEvent = &githubTestsOpenSkipEvent{RunID: row.RunID, Reason: reason, Status: status, Route: route}
+	// The executor records the skip when it confirms this emission's chunk committed (ObserveCommittedChunk).
+	if err := w.emitCursor(before, after, CompleteRouteBatch{Effects: effects}, false); err != nil {
+		return err
+	}
+	w.cursor = after
+	w.cursor.OpenSkipEvent = nil
+	return nil
+}
+
+// collectGitHubTestsOpenRuns is the open phase: stored pipeline rows still open and
+// older than the runs listing reaches are re-read by id, oldest first, up to
+// the cap fixed at the phase start. A run GitHub still has is written like a
+// listed run (pipeline row, jobs, acceptance); a run it no longer has keeps
+// its row with the status testops.StatusDeleted.
+func (w *githubTestsChunkWalk) collectGitHubTestsOpenRuns() error {
+	// The open phase reads stored pipeline rows: a runs-phase group the executor still holds must be durable first.
+	if w.coalesceHeld {
+		if err := w.emit(ChunkRouteEmission{Barrier: true}); err != nil {
+			return err
+		}
+		w.coalesceHeld = false
+	}
+	if w.claim.SinceAt == nil {
+		w.cursor.Phase = "done"
+		return nil
+	}
+	// The open phase re-reads runs older than the window; the next unit re-reads what a bound stop leaves, so the stop adds
+	// no inventory observation. It is published as a cap stop (open_runs_cap_reached): the open rows were not all re-read.
+	stopAtWalkBound := func() bool {
+		if !w.windowBoundHit() {
+			return false
+		}
+		w.cursor.OpenCapReached = true
+		logGitHubTestsWalkBound(w.cursor, w.claim, githubTestsOpenRunsWalkBoundComponent, w.maxWalkRecords)
+		return true
+	}
+	if stopAtWalkBound() {
+		return nil
+	}
+	// The floor is read before each run and, through rateFloor, on every retryable answer of the phase (CHAOS-14518).
+	stopAtFloorReading := func(remaining int64) {
+		w.cursor.OpenFloorHit, w.cursor.OpenFloorRemaining = true, remaining
+		// A refused retry ends its call before the caller stamps the wire count: stamp it here.
+		w.cursor.Requests = w.invocationBaseRequests + w.requests
+		slog.Warn(
+			"open phase stopped: the installation's rate-limit headroom is under the floor, or its headers are missing",
+			"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID, "repository", logging.ProviderText(w.cursor.Repo),
+			"remaining", remaining, "limit", w.rateObserved.limit, "floor", w.rateObserved.floor(), "reread", w.cursor.OpenDone,
+		)
+		w.cursor.Phase = "done"
+	}
+	stopAtRateFloor := func() bool {
+		hit, remaining := w.rateObserved.belowFloor()
+		if hit {
+			stopAtFloorReading(remaining)
+		}
+		return hit
+	}
+	sharedGate := w.client.Gate
+	w.client.Gate = githubTestsFloorBackoffGate{inner: sharedGate, floor: w.rateFloor}
+	w.rateFloor.armed = true
+	defer func() { w.rateFloor.armed, w.client.Gate = false, sharedGate }()
+	startedBefore := w.claim.SinceAt.UTC().Add(-w.lookback)
+	if w.cursor.OpenCap == 0 {
+		backlog, err := w.handler.OpenRuns.OpenRunBacklog(w.ctx, w.claim, w.repoID, startedBefore, githubTestsOpenRunBacklogThreshold+1)
+		if err != nil {
+			return err
+		}
+		w.cursor.OpenCap = githubTestsOpenRunCap(backlog)
+	}
+	for w.cursor.OpenDone < w.cursor.OpenCap && w.cursor.OpenSkipped < w.cursor.OpenCap {
+		var afterStarted time.Time
+		if w.cursor.OpenAfterStarted != "" {
+			parsed, err := time.Parse(time.RFC3339Nano, w.cursor.OpenAfterStarted)
+			if err != nil {
+				return ErrChunkCheckpointConflict
+			}
+			afterStarted = parsed
+		}
+		rows, err := w.handler.OpenRuns.OpenRuns(w.ctx, w.claim, w.repoID, startedBefore, afterStarted,
+			w.cursor.OpenAfterRunID, min(w.cursor.OpenCap-w.cursor.OpenDone, 50))
+		if err != nil {
+			return err
+		}
+		w.cursor.Requests = w.invocationBaseRequests + w.requests
+		if len(rows) == 0 {
+			w.cursor.Phase = "done"
+			return nil
+		}
+		for _, row := range rows {
+			if w.cursor.OpenSkipped >= w.cursor.OpenCap {
+				break
+			}
+			if stopAtWalkBound() {
+				return nil
+			}
+			if stopAtRateFloor() {
+				return nil
+			}
+			before := w.cursor
+			run, found, fetchErr := fetchGitHubTestsRun(w.ctx, w.client, w.root, row.RunID)
+			w.cursor.Requests = w.invocationBaseRequests + w.requests
+			if fetchErr != nil {
+				if errors.Is(fetchErr, errGitHubTestsRateFloor) {
+					stopAtFloorReading(w.rateFloor.remaining)
+					return nil
+				}
+				if err := w.skipGitHubTestsOpenRun(before, row, fetchErr, false); err != nil {
+					return err
+				}
+				continue
+			}
+			var pipelines []githubTestsPipelineRow
+			jobs := make([]githubTestsJobRow, 0)
+			acceptance := make([]githubTestsAcceptanceRow, 0)
+			if !found {
+				pipelines = []githubTestsPipelineRow{githubTestsDeletedRow(row, w.normalizedAt)}
+				// The deleted row is not a pipeline_runs_synced read (Pipelines), but the walk bound charges it (CHAOS-14487).
+				w.cursor.ExtraRecords++
+				slog.Info(
+					"open run no longer exists at the provider; its row is marked deleted",
+					"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID,
+					"repository", logging.ProviderText(w.cursor.Repo), logging.ProviderIDAttr("run", row.RunID),
+				)
+			} else if pipeline, include := normalizeGitHubTestsPipeline(w.claim, w.repoID, run, w.normalizedAt); include {
+				var detailErr error
+				jobs, acceptance, _, detailErr = w.collectGitHubTestsRunDetail(run, pipeline)
+				if detailErr != nil {
+					if errors.Is(detailErr, errGitHubTestsRateFloor) {
+						stopAtFloorReading(w.rateFloor.remaining)
+						return nil
+					}
+					if err := w.skipGitHubTestsOpenRun(before, row, detailErr, true); err != nil {
+						return err
+					}
+					continue
+				}
+				pipelines = []githubTestsPipelineRow{pipeline}
+				w.cursor.Pipelines++
+				w.cursor.Jobs += len(jobs)
+				w.cursor.Acceptance += len(acceptance)
+			}
+			effects, effectErr := testOpsEffects(pipelines, jobs, acceptance, nil, nil, nil)
+			if effectErr != nil {
+				return effectErr
+			}
+			after := w.cursor
+			after.OpenDone++
+			after.OpenTransientRun = 0
+			after.OpenAfterStarted = row.StartedAt.UTC().Format(time.RFC3339Nano)
+			after.OpenAfterRunID = row.RunID
+			if err := w.emitCursor(before, after, CompleteRouteBatch{Effects: effects}, false); err != nil {
+				return err
+			}
+			w.cursor = after
+		}
+	}
+	w.cursor.OpenCapReached = w.cursor.OpenDone >= w.cursor.OpenCap
+	w.cursor.OpenSkipLimitHit = !w.cursor.OpenCapReached
+	w.cursor.Phase = "done"
+	return nil
+}
+
+func (w *githubTestsChunkWalk) logGitHubTestsOpenPhase() {
+	if !w.handlerOpenRan {
+		return
+	}
+	slog.Info(
+		"open phase finished",
+		"provider", w.claim.Provider, "dataset", w.claim.Dataset, "unit", w.claim.ID, "repository", logging.ProviderText(w.cursor.Repo),
+		"reread", w.cursor.OpenDone, "cap", w.cursor.OpenCap, "cap_reached", w.cursor.OpenCapReached,
+		"floor_hit", w.cursor.OpenFloorHit, "skipped", w.cursor.OpenSkipped, "skip_limit_hit", w.cursor.OpenSkipLimitHit,
+		"rate_limit_remaining", w.rateObserved.remaining,
+		"rate_limit_limit", w.rateObserved.limit, "rate_limit_floor", w.rateObserved.floor(),
+	)
 }
 
 // ObserveCommittedChunk logs the WARN line and steps the counter of the open

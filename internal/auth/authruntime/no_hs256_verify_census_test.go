@@ -2,87 +2,98 @@ package authruntime
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"io/fs"
-	"path/filepath"
-	"sort"
+	"path"
+	"slices"
 	"strconv"
-	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
-// hs256VerifyAllowed is the one production file that may verify an HS256 JWT: the GitHub App install state, not an
-// access token.
-var hs256VerifyAllowed = map[string]bool{"internal/api/githubapp/state.go": true}
+const (
+	declaresCheckClaims = "declares CheckClaims"
+	callsCheckClaims    = "calls CheckClaims"
+	acceptsHS256        = "accepts HS256 in WithValidMethods"
+)
 
-// No production file verifies an HS256 access token (CHAOS-13197; the HS256 token package internal/auth/edgetoken is
-// deleted, CHAOS-13415): no file declares or calls CheckClaims (the users-row half of the HS256 access verify), and no
-// file outside the allow list accepts HS256 in jwt.WithValidMethods.
-func TestNoProductionFileVerifiesAnHS256AccessToken(t *testing.T) {
-	root := "../../.."
-	var bad []string
-	for _, dir := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			rel, _ := filepath.Rel(root, path)
-			rel = filepath.ToSlash(rel)
-			if strings.Contains(rel, "/testsupport/") || strings.Contains(rel, "/testdata/") {
-				return nil
-			}
-			found, err := hs256AccessVerifySites(path, rel)
-			if err != nil {
-				return err
-			}
-			bad = append(bad, found...)
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(bad) > 0 {
-		sort.Strings(bad)
-		t.Fatalf("production HS256 access-token verify paths remain:\n%s", strings.Join(bad, "\n"))
-	}
+var hs256VerifyRule = astcensus.Rule{
+	Dirs:     []string{"internal", "cmd"},
+	SkipDir:  func(rel string) bool { return path.Base(rel) == "testsupport" },
+	MinFiles: 2000,
+	Match:    matchHS256Verify,
 }
 
-func hs256AccessVerifySites(path, rel string) ([]string, error) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-	if err != nil {
-		return nil, err
-	}
-	var bad []string
-	site := func(node ast.Node, what string) {
-		bad = append(bad, rel+":"+strconv.Itoa(fset.Position(node.Pos()).Line)+": "+what)
-	}
-	ast.Inspect(file, func(node ast.Node) bool {
-		switch n := node.(type) {
-		case *ast.FuncDecl:
-			if n.Name.Name == "CheckClaims" {
-				site(n, "declares CheckClaims")
-			}
-		case *ast.CallExpr:
-			selector, ok := n.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			switch name := selector.Sel.Name; {
-			case name == "CheckClaims":
-				site(n, "calls CheckClaims")
-			case name == "WithValidMethods" && !hs256VerifyAllowed[rel] && namesHS256(n):
-				site(n, "accepts HS256 in jwt.WithValidMethods")
-			}
+func matchHS256Verify(_ *ast.File, stack []ast.Node) []string {
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.FuncDecl:
+		if n.Name.Name == "CheckClaims" {
+			return []string{declaresCheckClaims}
 		}
-		return true
+	case *ast.CallExpr:
+		selector, ok := n.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return nil
+		}
+		switch name := selector.Sel.Name; {
+		case name == "CheckClaims":
+			return []string{callsCheckClaims}
+		case name == "WithValidMethods" && namesHS256(n):
+			return []string{acceptsHS256}
+		}
+	}
+	return nil
+}
+
+// hs256VerifySites is the one production verify that may accept HS256: the GitHub App install state, not an access
+// token.
+var hs256VerifySites = map[string]astcensus.Row{
+	astcensus.Key("internal/api/githubapp/state.go", "Signer.Verify", acceptsHS256): {
+		Count: 1, Why: "GitHub App install state JWT, not an access token",
+	},
+}
+
+// No production file verifies an HS256 access token (the HS256 token package internal/auth/edgetoken is deleted): no
+// file declares or calls CheckClaims (the users-row half of the HS256 access verify), and no
+// file accepts HS256 in jwt.WithValidMethods but a hs256VerifySites row.
+func TestNoProductionFileVerifiesAnHS256AccessToken(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	astcensus.Check(t, root, hs256VerifyRule, hs256VerifySites)
+}
+
+func TestHS256VerifyCensusNamesAPlantedVerify(t *testing.T) {
+	const verify = "func plantedVerify(v verifier) {\n\tv.CheckClaims()\n\tjwt.WithValidMethods([]string{\"HS256\"})\n}\n"
+	root := plantCensusTree(t, map[string]string{
+		"internal/api/githubapp/state.go": "package githubapp\n\nfunc (s Signer) Verify() {\n\tjwt.WithValidMethods([]string{\"HS256\"})\n}\n",
+		"internal/a/a.go":                 "package a\n\nfunc CheckClaims() {}\n\n" + verify,
+		"internal/a/b.go":                 "package a\n\nfunc plantedClean() {\n\tCheckClaims()\n\tjwt.WithValidMethods([]string{\"EdDSA\"})\n\tjwt.WithValidMethods(methods)\n}\n",
+		"cmd/c/c.go":                      "package main\n\n" + verify,
+		"internal/a/a_test.go":            "package a\n\n" + verify,
+		"internal/testsupport/t.go":       "package testsupport\n\n" + verify,
+		"internal/a/testsupport/t.go":     "package testsupport\n\n" + verify,
+		"internal/a/testdata/t.go":        "package t\n\n" + verify,
+		"api/z.go":                        "package z\n\n" + verify,
 	})
-	return bad, nil
+	rule := hs256VerifyRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, hs256VerifySites)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		astcensus.Key("cmd/c/c.go", "plantedVerify", acceptsHS256) + ": found 1, no row",
+		astcensus.Key("cmd/c/c.go", "plantedVerify", callsCheckClaims) + ": found 1, no row",
+		astcensus.Key("internal/a/a.go", "CheckClaims", declaresCheckClaims) + ": found 1, no row",
+		astcensus.Key("internal/a/a.go", "plantedVerify", acceptsHS256) + ": found 1, no row",
+		astcensus.Key("internal/a/a.go", "plantedVerify", callsCheckClaims) + ": found 1, no row",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
 }
 
 func namesHS256(call *ast.CallExpr) bool {

@@ -2,55 +2,69 @@ package authruntime
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
+
+const callsNewAccessIssuer = "calls newAccessIssuer"
+
+var newAccessIssuerRule = astcensus.Rule{
+	Dirs:     []string{authruntimeDir},
+	SkipDir:  func(rel string) bool { return rel != authruntimeDir },
+	MinFiles: 20,
+	Match:    matchNewAccessIssuerCall,
+}
+
+func matchNewAccessIssuerCall(_ *ast.File, stack []ast.Node) []string {
+	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "newAccessIssuer" {
+		return nil
+	}
+	return []string{callsNewAccessIssuer}
+}
+
+var newAccessIssuerSites = map[string]astcensus.Row{
+	astcensus.Key(authruntimeDir+"/kidwiring.go", "newRecordingIssuer", callsNewAccessIssuer): {
+		Count: 1, Why: "the one builder; it adds the kid recorder",
+	},
+}
 
 // newAccessIssuer builds an issuer with no kid recorder. Its one caller in
 // this package must be newRecordingIssuer, so no runtime path can mint around
 // the recorder.
 func TestNewAccessIssuerHasOneCallerNewRecordingIssuer(t *testing.T) {
-	callers := newAccessIssuerCallers(t, ".")
-	if len(callers) != 1 || callers[0] != "newRecordingIssuer" {
-		t.Fatalf("newAccessIssuer callers = %v; want exactly [newRecordingIssuer]", callers)
-	}
-}
-
-func newAccessIssuerCallers(t *testing.T, dir string) []string {
-	t.Helper()
-	entries, err := os.ReadDir(dir)
+	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var callers []string
-	fset := token.NewFileSet()
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "newAccessIssuer" {
-						callers = append(callers, fn.Name.Name)
-					}
-				}
-				return true
-			})
-		}
+	astcensus.Check(t, root, newAccessIssuerRule, newAccessIssuerSites)
+}
+
+func TestNewAccessIssuerCensusNamesAPlantedCaller(t *testing.T) {
+	root := plantCensusTree(t, map[string]string{
+		authruntimeDir + "/kidwiring.go": "package authruntime\n\nfunc newRecordingIssuer() {\n\t_, _ = newAccessIssuer(1, 2)\n}\n",
+		authruntimeDir + "/x.go":         "package authruntime\n\nvar plantedAtInit, _ = newAccessIssuer(1, 2)\n\nfunc plantedMint() {\n\t_, _ = newAccessIssuer(1, 2)\n}\n",
+		authruntimeDir + "/y.go":         "package authruntime\n\nvar plantedValue = newAccessIssuer\n\nfunc (s srv) plantedMethod() {\n\t_, _ = s.newAccessIssuer(1, 2)\n}\n",
+		authruntimeDir + "/x_test.go":    "package authruntime\n\nfunc plantedTest() {\n\t_, _ = newAccessIssuer(1, 2)\n}\n",
+		authruntimeDir + "/sub/s.go":     "package sub\n\nfunc skipped() {\n\t_, _ = newAccessIssuer(1, 2)\n}\n",
+	})
+	rule := newAccessIssuerRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, newAccessIssuerSites)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return callers
+	want := []string{
+		astcensus.Key(authruntimeDir+"/x.go", "<decl>", callsNewAccessIssuer) + ": found 1, no row",
+		astcensus.Key(authruntimeDir+"/x.go", "plantedMint", callsNewAccessIssuer) + ": found 1, no row",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
 }

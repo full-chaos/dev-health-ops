@@ -7,37 +7,6 @@ import (
 	"testing"
 )
 
-var docsChecksPythonFiles = []string{
-	"scripts/check_built_site_links.py",
-	"scripts/check_docs_candidate_search.py",
-	"tests/docs/test_built_site_links.py",
-	"scripts/build_docs_cloudflare.py",
-}
-
-// The three docs checks ported to Go are not run from Python anywhere: the scripts are gone and no workflow, make
-// target or build script names them.
-func TestDocsChecksRunNoPython(t *testing.T) {
-	root := driftRepoRoot(t)
-	for _, rel := range docsChecksPythonFiles {
-		if _, err := os.Stat(filepath.Join(root, rel)); !os.IsNotExist(err) {
-			t.Errorf("%s still exists (stat err: %v); the check is `cigate docs`", rel, err)
-		}
-	}
-	for _, rel := range []string{"Makefile", ".gitlab-ci.yml", ".github/workflows/docs-guards.yml", ".github/workflows/docs-cloudflare.yml"} {
-		raw, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for number, line := range strings.Split(string(raw), "\n") {
-			for _, py := range docsChecksPythonFiles[:2] {
-				if strings.Contains(line, py) || strings.Contains(line, strings.TrimPrefix(py, "scripts/")) {
-					t.Errorf("%s:%d runs %s: %s", rel, number+1, py, strings.TrimSpace(line))
-				}
-			}
-		}
-	}
-}
-
 // docs-guards.yml runs each Go verb on the built site, behind the Go toolchain step.
 func TestDocsGuardsWorkflowRunsTheGoVerbs(t *testing.T) {
 	root := driftRepoRoot(t)

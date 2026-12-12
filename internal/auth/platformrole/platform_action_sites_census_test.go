@@ -3,9 +3,6 @@ package platformrole
 import (
 	"bufio"
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,7 +13,6 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 const (
@@ -24,15 +20,18 @@ const (
 	readsTheFlag = "a deciding site still reads the superuser flag: "
 )
 
-type platformActionSite struct{ file, function, action, origin string }
+type platformActionSite struct {
+	file, function, action, origin string
+	count                          int
+}
+
+func (s platformActionSite) key() string { return astcensus.Key(s.file, s.function, decidesBy+s.action) }
 
 // readsTheTargetsFlag are mix rows that also read a flag, but the flag of the
 // one they act on (a fact about the target), never the caller's power.
 var readsTheTargetsFlag = map[string]bool{
 	"internal/auth/authapi/provisioning.go\tprovisioningHandlers.targetsRule": true,
 }
-
-func (s platformActionSite) key() string { return s.file + "\t" + s.function + "\t" + s.action }
 
 var actionTakingCalls = map[string]bool{
 	"Holds": true, "WrapPlatform": true, "WrapPlatformDeny": true, "WrapAdminOr": true, "BodyFirstPlatform": true, "BodyFirstAdminOr": true,
@@ -43,106 +42,60 @@ var actionTakingCalls = map[string]bool{
 // actionLastCalls name their action in the last argument: policy.HoldsPlatform(ctx, user, action).
 var actionLastCalls = map[string]bool{"HoldsPlatform": true}
 
-// platformActionReads lists, per function, the actions it names in a Holds
-// call: x.Holds(<ActionAdmin*|actionAdmin*|rule.ActionAdmin*>).
-func platformActionReads(file *ast.File) map[string]map[string]bool {
-	found := map[string]map[string]bool{}
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok {
-			continue
-		}
-		ast.Inspect(fn, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			// A decision names its action in the first argument: a Holds call, or a platform
-			// wrap of a route (WrapPlatform, WrapAdminOr and the body-first forms).
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || !actionTakingCalls[sel.Sel.Name] || (sel.Sel.Name == "Holds" && len(call.Args) != 1) {
-				return true
-			}
-			name := ""
-			actionArg := call.Args[0]
-			if actionLastCalls[sel.Sel.Name] {
-				actionArg = call.Args[len(call.Args)-1]
-			}
-			switch arg := actionArg.(type) {
-			case *ast.Ident:
-				name = arg.Name
-			case *ast.SelectorExpr:
-				name = arg.Sel.Name
-			}
-			trimmed := strings.TrimPrefix(strings.TrimPrefix(name, "Action"), "action")
-			if trimmed == name || !strings.HasPrefix(trimmed, "Admin") {
-				return true
-			}
-			action := "admin." + strings.ToLower(strings.TrimPrefix(trimmed, "Admin"))
-			scope := funcName(fn)
-			if found[scope] == nil {
-				found[scope] = map[string]bool{}
-			}
-			found[scope][action] = true
-			return true
-		})
+// matchPlatformAction finds, inside a function, a call that names a platform
+// action: x.Holds(<ActionAdmin*|actionAdmin*|rule.ActionAdmin*>). Its kind
+// carries the action.
+func matchPlatformAction(_ *ast.File, stack []ast.Node) []string {
+	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return nil
 	}
-	return found
+	// A decision names its action in the first argument: a Holds call, or a platform
+	// wrap of a route (WrapPlatform, WrapAdminOr and the body-first forms).
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || !actionTakingCalls[sel.Sel.Name] || (sel.Sel.Name == "Holds" && len(call.Args) != 1) {
+		return nil
+	}
+	if !slices.ContainsFunc(stack, func(n ast.Node) bool { _, ok := n.(*ast.FuncDecl); return ok }) {
+		return nil
+	}
+	name := ""
+	actionArg := call.Args[0]
+	if actionLastCalls[sel.Sel.Name] {
+		actionArg = call.Args[len(call.Args)-1]
+	}
+	switch arg := actionArg.(type) {
+	case *ast.Ident:
+		name = arg.Name
+	case *ast.SelectorExpr:
+		name = arg.Sel.Name
+	}
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(name, "Action"), "action")
+	if trimmed == name || !strings.HasPrefix(trimmed, "Admin") {
+		return nil
+	}
+	return []string{decidesBy + "admin." + strings.ToLower(strings.TrimPrefix(trimmed, "Admin"))}
 }
 
 // TestEveryPlatformActionSiteIsListed is the census of the sites that decide
-// by an explicit platform action: each is listed with its action, every action
-// is a platform action of the catalog, and a site that stood in for
-// organization power (a mix row) no longer reads the superuser flag.
+// by an explicit platform action: each is listed with its action and its count
+// of calls, every action is a platform action of the catalog, and a site that
+// stood in for organization power (a mix row) no longer reads the superuser
+// flag.
 func TestEveryPlatformActionSiteIsListed(t *testing.T) {
-	root, err := moduleroot.Root()
-	if err != nil {
-		t.Fatal(err)
+	sites := readPlatformActionSites(t)
+	rows := map[string]astcensus.Row{}
+	for _, site := range sites {
+		rows[site.key()] = astcensus.Row{Count: site.count, Why: site.origin}
 	}
-	listed := readPlatformActionSites(t)
-	found := map[string]bool{}
-	fset := token.NewFileSet()
-	for _, dir := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
-			for function, actions := range platformActionReads(file) {
-				for action := range actions {
-					found[rel+"\t"+function+"\t"+action] = true
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	checkSuperuserCensus(t, superuserCensusRule(matchPlatformAction), rows, "update testdata/platform_action_sites.tsv")
+	for _, p := range platformActionRowProblems(sites, readSuperuserSites(t)) {
+		t.Error(p)
 	}
-	var problems []string
-	for key := range found {
-		if _, ok := listed[key]; !ok {
-			problems = append(problems, "unlisted platform action site (add it to testdata/platform_action_sites.tsv): "+key)
-		}
-	}
-	flagged := readSuperuserSites(t)
 	mixes := map[string]bool{}
-	for key, site := range listed {
-		if !found[key] {
-			problems = append(problems, "listed platform action site not found (moved or changed): "+key)
-		}
-		if !rule.PlatformOf(site.action).Has(site.action) {
-			problems = append(problems, "not a platform action of the catalog: "+key)
-		}
-		if _, n := strconv.Atoi(site.origin); n == nil {
+	for _, site := range sites {
+		if _, err := strconv.Atoi(site.origin); err == nil {
 			mixes[site.origin] = true
-		}
-		if _, reads := flagged[site.file+"\t"+site.function]; reads && !readsTheTargetsFlag[site.file+"\t"+site.function] {
-			problems = append(problems, "a deciding site still reads the superuser flag: "+key)
 		}
 	}
 	for i := 1; i <= 9; i++ {
@@ -151,23 +104,38 @@ func TestEveryPlatformActionSiteIsListed(t *testing.T) {
 			continue
 		}
 		if !mixes[strconv.Itoa(i)] {
-			problems = append(problems, "mix site "+strconv.Itoa(i)+" has no platform action row")
+			t.Errorf("mix site %d has no platform action row", i)
 		}
-	}
-	sort.Strings(problems)
-	for _, p := range problems {
-		t.Error(p)
 	}
 }
 
-func readPlatformActionSites(t *testing.T) map[string]platformActionSite {
+// platformActionRowProblems lists, sorted, the sites whose action is not a platform action of the catalog and the
+// deciding sites that are flagged (read the superuser flag).
+func platformActionRowProblems(sites []platformActionSite, flagged map[string]bool) []string {
+	var problems []string
+	for _, site := range sites {
+		if !rule.PlatformOf(site.action).Has(site.action) {
+			problems = append(problems, "not a platform action of the catalog: "+site.key())
+		}
+		if flagged[site.file+"\t"+site.function] && !readsTheTargetsFlag[site.file+"\t"+site.function] {
+			problems = append(problems, readsTheFlag+site.key())
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+// readPlatformActionSites reads testdata/platform_action_sites.tsv, rows of
+// file, function, action, count and origin.
+func readPlatformActionSites(t *testing.T) []platformActionSite {
 	t.Helper()
 	f, err := os.Open(filepath.Join("testdata", "platform_action_sites.tsv"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	sites := map[string]platformActionSite{}
+	var sites []platformActionSite
+	seen := map[string]bool{}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -175,14 +143,19 @@ func readPlatformActionSites(t *testing.T) map[string]platformActionSite {
 			continue
 		}
 		fields := strings.Split(line, "\t")
-		if len(fields) != 4 {
-			t.Fatalf("platform_action_sites.tsv: %q is not file, function, action, origin", line)
+		if len(fields) != 5 || fields[4] == "" {
+			t.Fatalf("platform_action_sites.tsv: %q is not file, function, action, count, origin", line)
 		}
-		site := platformActionSite{fields[0], fields[1], fields[2], fields[3]}
-		if _, dup := sites[site.key()]; dup {
+		n, err := strconv.Atoi(fields[3])
+		if err != nil || n < 1 {
+			t.Fatalf("platform_action_sites.tsv: %q: count must be a positive number", line)
+		}
+		site := platformActionSite{file: fields[0], function: fields[1], action: fields[2], origin: fields[4], count: n}
+		if seen[site.key()] {
 			t.Fatalf("platform_action_sites.tsv: %s listed twice", site.key())
 		}
-		sites[site.key()] = site
+		seen[site.key()] = true
+		sites = append(sites, site)
 	}
 	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
@@ -193,28 +166,11 @@ func readPlatformActionSites(t *testing.T) map[string]platformActionSite {
 // platformActionFound scans root as the census does.
 func platformActionFound(t *testing.T, root string) map[string]int {
 	t.Helper()
-	found := map[string]int{}
-	fset := token.NewFileSet()
-	for _, dir := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
-			for function, actions := range platformActionReads(file) {
-				for action := range actions {
-					found[astcensus.Key(rel, function, decidesBy+action)] = 1
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	r := superuserCensusRule(matchPlatformAction)
+	r.MinFiles = 0
+	found, _, err := astcensus.Scan(root, r)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return found
 }
@@ -222,28 +178,54 @@ func platformActionFound(t *testing.T, root string) map[string]int {
 // sitesOf is the platform action sites of census keys, as rows that list them would be.
 func sitesOf(found map[string]int) []platformActionSite {
 	var sites []platformActionSite
-	for key := range found {
+	for key, n := range found {
 		file, function, kind := splitCensusKey(key)
-		sites = append(sites, platformActionSite{file: file, function: function, action: strings.TrimPrefix(kind, decidesBy), origin: "handler"})
+		sites = append(sites, platformActionSite{file: file, function: function, action: strings.TrimPrefix(kind, decidesBy), origin: "handler", count: n})
 	}
 	return sites
 }
 
-// platformActionRowProblems lists, sorted, the sites whose action is not a platform action of the catalog and the
-// deciding sites that are flagged (read the superuser flag).
-func platformActionRowProblems(sites []platformActionSite, flagged map[string]bool) []string {
-	var problems []string
-	for _, site := range sites {
-		key := astcensus.Key(site.file, site.function, decidesBy+site.action)
-		if !rule.PlatformOf(site.action).Has(site.action) {
-			problems = append(problems, "not a platform action of the catalog: "+key)
-		}
-		if flagged[site.file+"\t"+site.function] && !readsTheTargetsFlag[site.file+"\t"+site.function] {
-			problems = append(problems, readsTheFlag+key)
-		}
+func TestPlatformActionCensusNamesAPlantedSite(t *testing.T) {
+	const decides = "\tp.Holds(ActionAdminOrgs)\n"
+	const planted = "package x\n\nvar early = p.Holds(ActionAdminOrgs)\n\nfunc (s *svc[K, V]) planted() {\n" + decides +
+		"\tp.Holds(rule.ActionAdminBilling)\n\tgo func() { _ = q.WrapPlatform(actionAdminUsers, h) }()\n" +
+		"\tpolicy.HoldsPlatform(ctx, u, rule.ActionAdminOrgs)\n\tp.Holds(ActionAdminOrgs, extra)\n\tp.Holds(ActionOrgRead)\n" +
+		"\tp.Holds(AdminOrgs)\n\tp.Other(ActionAdminOrgs)\n\tHolds(ActionAdminOrgs)\n\tp.Holds()\n\tp.WrapPlatform(h, ActionAdminOrgs)\n}\n"
+	root := plantSuperuserTree(t, map[string]string{
+		"internal/x/x.go":          planted,
+		"internal/x/testdata/t.go": "package t\n\nfunc plantedData() {\n" + decides + "}\n",
+		"internal/x/x_test.go":     "package x\n\nfunc plantedTest() {\n" + decides + "}\n",
+		"cmd/c/main.go":            "package main\n\nfunc main() {\n" + decides + decides + "}\n",
+		"other/o.go":               "package other\n\nfunc outside() {\n" + decides + "}\n",
+	})
+	census := superuserCensusRule(matchPlatformAction)
+	census.MinFiles = 0
+	orgs := decidesBy + "admin.orgs"
+	rows := map[string]astcensus.Row{
+		astcensus.Key("cmd/c/main.go", "main", orgs): {
+			Count: 1, Why: "route",
+		},
+		astcensus.Key("internal/x/x.go", "svc.planted", decidesBy+"admin.billing"): {
+			Count: 1, Why: "handler",
+		},
+		astcensus.Key("internal/x/gone.go", "gone", orgs): {
+			Count: 1, Why: "4",
+		},
 	}
-	sort.Strings(problems)
-	return problems
+	problems, err := astcensus.CheckProblems(root, census, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		astcensus.Key("cmd/c/main.go", "main", orgs) + ": found 2, row says 1",
+		astcensus.Key("internal/x/gone.go", "gone", orgs) + ": row (4) matches no site",
+		astcensus.Key("internal/x/testdata/t.go", "plantedData", orgs) + ": found 1, no row",
+		astcensus.Key("internal/x/x.go", "svc.planted", orgs) + ": found 2, no row",
+		astcensus.Key("internal/x/x.go", "svc.planted", decidesBy+"admin.users") + ": found 1, no row",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
 }
 
 // The cross-check joins a deciding method to its read of the flag whatever the form of its receiver: both censuses

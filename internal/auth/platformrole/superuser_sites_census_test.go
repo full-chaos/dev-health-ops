@@ -108,23 +108,6 @@ func TestSuperuserSiteCensusNamesAPlantedRead(t *testing.T) {
 	}
 }
 
-func funcName(decl *ast.FuncDecl) string {
-	if decl.Recv == nil || len(decl.Recv.List) == 0 {
-		return decl.Name.Name
-	}
-	recv := decl.Recv.List[0].Type
-	if star, ok := recv.(*ast.StarExpr); ok {
-		recv = star.X
-	}
-	if index, ok := recv.(*ast.IndexExpr); ok {
-		recv = index.X
-	}
-	if ident, ok := recv.(*ast.Ident); ok {
-		return ident.Name + "." + decl.Name.Name
-	}
-	return decl.Name.Name
-}
-
 // readCensusRows reads testdata/name, rows of file, function (<decl> for a
 // package-level declaration), count and reason, as census rows of kind.
 func readCensusRows(t *testing.T, name, kind string) map[string]astcensus.Row {

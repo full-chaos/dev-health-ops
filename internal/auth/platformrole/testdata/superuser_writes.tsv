@@ -1,7 +1,7 @@
-# The writes of public users.is_superuser (a constant false is not allowed: the column defaults to false, so an INSERT omits it), by file and function, with the values they
-# write and the proof of their owned behaviour: the tests (comma-separated, in the same package) that hold the write
+# The writes of public users.is_superuser (a constant false is not allowed: the column defaults to false, so an INSERT omits it), by file and function, with the value
+# a statement writes (two values joined by ","), the count of such statements and the proof of their owned behaviour: the tests (comma-separated, in the same package) that hold the write
 # refused or the column left out while AUTH_PLATFORM_ROLES_OWNED, or "fixture" under internal/testsupport.
 # TestEverySuperuserWriteIsProvenWhileOwned holds this list.
-# file	function	values	proof
-internal/testsupport/pgseed/pgseed.go	SetUserState	$3	fixture
-internal/testsupport/sessionscenario/sessionscenario.go	Seed	$10	fixture
+# file	function	value	count	proof
+internal/testsupport/pgseed/pgseed.go	SetUserState	$3	1	fixture
+internal/testsupport/sessionscenario/sessionscenario.go	Seed	$10	1	fixture

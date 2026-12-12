@@ -105,6 +105,12 @@ var listedClientSites = map[string]astcensus.Row{
 	astcensus.Key(clientDir+"github_tests_artifact_prefetch.go", "<decl>", "field githubTestsArtifactPrefetcher.client"): {
 		Count: 1, Why: "the walk's own unit client: the prefetch downloads on a copy of it that keeps its Ledger and the walk's context (TestGitHubTestsPrefetchEmissionsEqualTheSerialWalk: the unit ledger equals the serial walk's)",
 	},
+	astcensus.Key(clientDir+"github_tests_chunked_route.go", "<decl>", "field githubTestsChunkWalk.baseClient"): {
+		Count: 1, Why: "the unit client under the walk's counting doer: the caller's unit client, which only the artifact prefetch uses, under a counting doer of its own (TestGitHubTestsPrefetchEmissionsEqualTheSerialWalk: the unit ledger equals the serial walk's)",
+	},
+	astcensus.Key(clientDir+"github_tests_chunked_route.go", "<decl>", "field githubTestsChunkWalk.client"): {
+		Count: 1, Why: "the unit client under the walk's counting doer: the copy of the unit client, Ledger kept, whose Doer counts every wire attempt of the walk into cursor.Requests (TestGitHubTestsChunkRouteCountsFailedAndRetriedAttempts)",
+	},
 	astcensus.Key(clientDir+"jira_atlassian_route.go", "<decl>", "field JiraAtlassianRouteHandler.GraphQLClient"): {
 		Count: 1, Why: "second client of a unit route: the route gives its copy the unit client's Ledger (TestJiraAtlassianRouteCountsTheGraphQLClientsRequestsInTheUnitLedger)",
 	},

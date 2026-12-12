@@ -320,9 +320,6 @@ func (h *handlers) getAuditLog(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.requireFeature(ctx, w, auditLogFeature, orgID) {
-		return
-	}
 	org, orgErr := pythonparity.ParseUUID(orgID)
 	if orgErr != nil {
 		policy.WriteInternal(w)
@@ -335,6 +332,9 @@ func (h *handlers) getAuditLog(w http.ResponseWriter, r *http.Request) {
 	}
 	log, err := scanAuditLog(h.store.Pool.QueryRow(ctx,
 		`SELECT `+auditLogColumns+auditLogFrom+` WHERE a.id = $1 AND a.org_id = $2`, logID, org))
+	if !h.requireFeature(ctx, w, auditLogFeature, orgID) {
+		return
+	}
 	if err != nil {
 		h.internalError(ctx, w, "get audit log", err)
 		return

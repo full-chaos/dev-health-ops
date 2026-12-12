@@ -165,12 +165,24 @@ func readCensusRows(t *testing.T, name, kind string) map[string]astcensus.Row {
 // file and function.
 func readSuperuserSites(t *testing.T) map[string]bool {
 	t.Helper()
+	return siteSet(readCensusRows(t, "superuser_sites.tsv", readsSuperuser))
+}
+
+// siteSet is the set of the file and function of census keys, as file\tfunction.
+func siteSet[V any](keyed map[string]V) map[string]bool {
 	sites := map[string]bool{}
-	for key := range readCensusRows(t, "superuser_sites.tsv", readsSuperuser) {
-		file, function, _ := strings.Cut(strings.TrimSuffix(key, "|"+readsSuperuser), " ")
+	for key := range keyed {
+		file, function, _ := splitCensusKey(key)
 		sites[file+"\t"+function] = true
 	}
 	return sites
+}
+
+// splitCensusKey is the file, function and kind of an astcensus.Key.
+func splitCensusKey(key string) (file, function, kind string) {
+	file, rest, _ := strings.Cut(key, " ")
+	function, kind, _ = strings.Cut(rest, "|")
+	return file, function, kind
 }
 
 func plantSuperuserTree(t *testing.T, files map[string]string) string {

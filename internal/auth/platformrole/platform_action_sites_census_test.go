@@ -8,13 +8,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
+)
+
+const (
+	decidesBy    = "decides by "
+	readsTheFlag = "a deciding site still reads the superuser flag: "
 )
 
 type platformActionSite struct{ file, function, action, origin string }
@@ -181,4 +188,90 @@ func readPlatformActionSites(t *testing.T) map[string]platformActionSite {
 		t.Fatal(err)
 	}
 	return sites
+}
+
+// platformActionFound scans root as the census does.
+func platformActionFound(t *testing.T, root string) map[string]int {
+	t.Helper()
+	found := map[string]int{}
+	fset := token.NewFileSet()
+	for _, dir := range []string{"cmd", "internal"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				return err
+			}
+			rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
+			for function, actions := range platformActionReads(file) {
+				for action := range actions {
+					found[astcensus.Key(rel, function, decidesBy+action)] = 1
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return found
+}
+
+// sitesOf is the platform action sites of census keys, as rows that list them would be.
+func sitesOf(found map[string]int) []platformActionSite {
+	var sites []platformActionSite
+	for key := range found {
+		file, function, kind := splitCensusKey(key)
+		sites = append(sites, platformActionSite{file: file, function: function, action: strings.TrimPrefix(kind, decidesBy), origin: "handler"})
+	}
+	return sites
+}
+
+// platformActionRowProblems lists, sorted, the sites whose action is not a platform action of the catalog and the
+// deciding sites that are flagged (read the superuser flag).
+func platformActionRowProblems(sites []platformActionSite, flagged map[string]bool) []string {
+	var problems []string
+	for _, site := range sites {
+		key := astcensus.Key(site.file, site.function, decidesBy+site.action)
+		if !rule.PlatformOf(site.action).Has(site.action) {
+			problems = append(problems, "not a platform action of the catalog: "+key)
+		}
+		if flagged[site.file+"\t"+site.function] && !readsTheTargetsFlag[site.file+"\t"+site.function] {
+			problems = append(problems, readsTheFlag+key)
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+// The cross-check joins a deciding method to its read of the flag whatever the form of its receiver: both censuses
+// name it by astcensus.FuncName, so a method of a two-parameter or a parenthesized receiver is reported as one of a
+// plain receiver is, and a function that shares its name is not taken for it.
+func TestTheCrossCheckJoinsADecidingMethodOfEveryReceiverForm(t *testing.T) {
+	const planted = "package x\n\n" +
+		"func (s *svc[K, V]) decideTwo(u U) {\n\t_ = u.IsSuperuser\n\tp.Holds(ActionAdminOrgs)\n}\n\n" +
+		"func (s (*svc)) decideParen(u U) {\n\t_ = u.IsSuperuser\n\tp.Holds(rule.ActionAdminOrgs)\n}\n\n" +
+		"func (s *svc[K]) decideOne(u U) {\n\t_ = u.IsSuperuser\n\tp.Holds(actionAdminOrgs)\n}\n\n" +
+		"func (s *svc[K, V]) decideOnly() {\n\tp.Holds(ActionAdminOrgs)\n}\n\n" +
+		"func (s (*svc)) readOnly(u U) {\n\t_ = u.IsSuperuser\n}\n\n" +
+		"func (s *svc[K, V]) clash() {\n\tp.Holds(ActionAdminOrgs)\n}\n\n" +
+		"func clash(u U) {\n\t_ = u.IsSuperuser\n}\n"
+	root := plantSuperuserTree(t, map[string]string{"internal/x/x.go": planted, "cmd/c/main.go": "package main\n"})
+	flagRule := superuserCensusRule(matchSuperuserRead)
+	flagRule.MinFiles = 0
+	flagFound, _, err := astcensus.Scan(root, flagRule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := platformActionRowProblems(sitesOf(platformActionFound(t, root)), siteSet(flagFound))
+	want := []string{
+		readsTheFlag + astcensus.Key("internal/x/x.go", "svc.decideOne", decidesBy+"admin.orgs"),
+		readsTheFlag + astcensus.Key("internal/x/x.go", "svc.decideParen", decidesBy+"admin.orgs"),
+		readsTheFlag + astcensus.Key("internal/x/x.go", "svc.decideTwo", decidesBy+"admin.orgs"),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("problems %q, want exactly %q", got, want)
+	}
 }

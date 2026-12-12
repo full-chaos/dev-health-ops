@@ -610,8 +610,8 @@ func joinRenderDocs(docs []renderDoc) string {
 	return b.String()
 }
 
-// docSource returns the path of the first "# Source: " line among the leading blank and comment lines of a document body,
-// and the body after that line.
+// docSource returns the path of the first "# Source: " line among the leading blank, comment and boundary lines of a
+// document body, and the body after that line.
 func docSource(body string) (string, string) {
 	rest := body
 	for rest != "" {
@@ -619,7 +619,7 @@ func docSource(body string) (string, string) {
 		switch {
 		case strings.HasPrefix(line, "# Source: "):
 			return strings.TrimPrefix(line, "# Source: "), tail
-		case strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#"):
+		case strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") || isDocBoundary(line):
 			rest = tail
 		default:
 			return "", body
@@ -891,6 +891,22 @@ func TestSplitRenderDocsFindsTheSourceLineAfterBlankAndCommentLines(t *testing.T
 	}
 	if src, rest := docSource("kind: A\n# Source: x/y.yaml\n"); src != "" || rest != "kind: A\n# Source: x/y.yaml\n" {
 		t.Errorf("a source line after content is not a header: %q %q", src, rest)
+	}
+}
+
+func TestDocSourceSkipsTheLeadingBoundaryOfTheFirstDocument(t *testing.T) {
+	t.Parallel()
+
+	render := "---\n# Source: x/y.yaml\nkind: A\n--- # note\n# Source: x/z.yaml\nkind: B\n"
+	docs := splitRenderDocs(render)
+	if len(docs) != 2 {
+		t.Fatalf("want 2 documents, got %d: %q", len(docs), docs)
+	}
+	if src, rest := docSource(docs[0].body); src != "x/y.yaml" || rest != "kind: A" {
+		t.Errorf("first document source = %q rest = %q", src, rest)
+	}
+	if src, rest := docSource("--- # note\n# Source: x/y.yaml\nkind: A\n"); src != "x/y.yaml" || rest != "kind: A\n" {
+		t.Errorf("commented boundary source = %q rest = %q", src, rest)
 	}
 }
 

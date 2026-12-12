@@ -46,7 +46,7 @@ func matchGrantLiteral(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	if ident, ok := lit.Type.(*ast.Ident); !ok || ident.Name != "Grant" {
+	if ident, ok := grantLiteralType(stack).(*ast.Ident); !ok || ident.Name != "Grant" {
 		return nil
 	}
 	for _, elt := range lit.Elts {
@@ -57,6 +57,35 @@ func matchGrantLiteral(_ *ast.File, stack []ast.Node) []string {
 		}
 	}
 	return []string{grantWithoutSession}
+}
+
+// grantLiteralType is the type of the literal at the top of stack; an elided one is the element type of its parent literal.
+func grantLiteralType(stack []ast.Node) ast.Expr {
+	lit := stack[len(stack)-1].(*ast.CompositeLit)
+	if lit.Type != nil {
+		return lit.Type
+	}
+	parent, isKey := len(stack)-2, false
+	if kv, ok := stack[parent].(*ast.KeyValueExpr); ok {
+		parent, isKey = parent-1, kv.Key == lit
+	}
+	if _, ok := stack[parent].(*ast.CompositeLit); !ok {
+		return nil
+	}
+	var elem ast.Expr
+	switch t := grantLiteralType(stack[:parent+1]).(type) {
+	case *ast.ArrayType:
+		elem = t.Elt
+	case *ast.MapType:
+		elem = t.Value
+		if isKey {
+			elem = t.Key
+		}
+	}
+	if star, ok := elem.(*ast.StarExpr); ok {
+		return star.X
+	}
+	return elem
 }
 
 var grantSites = map[string]astcensus.Row{

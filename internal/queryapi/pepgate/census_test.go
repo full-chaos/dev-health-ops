@@ -129,6 +129,47 @@ func TestScopeCensusNamesAnUnknownConstructor(t *testing.T) {
 	}
 }
 
+// A dot import calls a constructor bare and a second import name calls it through that name: both build a scope.
+func TestScopeCensusNamesADotImportAndASecondImportName(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{
+		"dot.go":    "package x\n\nimport . \"" + importPath + "\"\n\nfunc local() {}\n\nfunc Dotted() {\n\tLegacy(\"o\")\n\tlocal()\n}\n",
+		"second.go": "package x\n\nimport (\n\t\"" + importPath + "\"\n\tscope \"" + importPath + "\"\n)\n\nfunc Second() {\n\tpepgate.Organization(\"o\")\n\tscope.Allowlist(\"o\", nil)\n}\n",
+	}
+	for name, src := range sources {
+		if err := os.WriteFile(filepath.Join(root, "internal", "x", name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := scopeRule
+	rule.Dirs = []string{"internal/x"}
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		astcensus.Key("internal/x/dot.go", "Dotted", "call pepgate.Legacy"),
+		astcensus.Key("internal/x/second.go", "Second", "call pepgate.Organization"),
+		astcensus.Key("internal/x/second.go", "Second", "call pepgate.Allowlist"),
+	}
+	if len(problems) != len(keys) {
+		t.Fatalf("problems = %q, want exactly %d (the bare call of local is no scope)", problems, len(keys))
+	}
+	for _, key := range keys {
+		found := false
+		for _, problem := range problems {
+			found = found || strings.Contains(problem, key)
+		}
+		if !found {
+			t.Errorf("no problem names %q in %q", key, problems)
+		}
+	}
+}
+
 func TestPackageImportsTheStandardLibraryOnly(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {

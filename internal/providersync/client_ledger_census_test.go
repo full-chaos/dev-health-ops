@@ -282,3 +282,56 @@ type parenNamed struct {
 		}
 	}
 }
+
+// A second import name of providerfoundation in one file is the client too: a site under the second name counts.
+func TestTheCensusFindsAClientUnderASecondImportName(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "providersync")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `package providersync
+
+import (
+	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
+	second "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
+)
+
+type secondAlias = second.HTTPClient
+
+type secondNamed struct {
+	Client *second.HTTPClient
+}
+
+func secondLiteral() {
+	_ = &second.HTTPClient{}
+	_ = providerfoundation.RetryPolicy{}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "second.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := clientRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		astcensus.Key(clientDir+"second.go", "<decl>", "alias secondAlias"),
+		astcensus.Key(clientDir+"second.go", "<decl>", "field secondNamed.Client"),
+		astcensus.Key(clientDir+"second.go", "secondLiteral", "literal HTTPClient"),
+	}
+	if len(problems) != len(keys) {
+		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))
+	}
+	for _, key := range keys {
+		found := false
+		for _, problem := range problems {
+			found = found || strings.Contains(problem, key)
+		}
+		if !found {
+			t.Errorf("no problem names %q in %q", key, problems)
+		}
+	}
+}

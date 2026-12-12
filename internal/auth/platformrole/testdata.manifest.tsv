@@ -1,8 +1,8 @@
 # Every file under internal/auth/platformrole/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
 # python-recorded set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
 # header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-7729d978b3e8a3096db348a112dbaeed7f0688214ba72e068f0d9b8e9ece9be5	hand-written	platform_action_sites.tsv
+8a1dba06f28093b5de6b492398dce66b44c421a782d10f85d104075698747317	hand-written	platform_action_sites.tsv
 7424166a1300e6695858e6bf6d20e9b66759c8befab4adf184e2d91692f64e7b	hand-written	superuser_fills.tsv
 4c5f4d9e1750a37503fe8017a994a31a6747261b6591d31dcafb1e7ab5df31cf	hand-written	superuser_literals.tsv
 9276dd1785c17d826cd55374ad08b94b5274a39883c5ea35704c7c11d9ea50a3	hand-written	superuser_sites.tsv
-8de6f123b5b80aa7ef878a185ccf8905b8bbea4adc594f21122ac428988cf44b	hand-written	superuser_writes.tsv
+fd5d2ee22937b33e8c70489e4650596a1f1d8942f98e389b3a0a8bdc5943056d	hand-written	superuser_writes.tsv

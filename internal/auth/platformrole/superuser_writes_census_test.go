@@ -5,15 +5,15 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
@@ -25,6 +25,8 @@ var (
 	valuesHead = regexp.MustCompile(`(?is)^\s*values\s*\(`)
 	clauseEnd  = regexp.MustCompile(`(?is)^(?:where|from|returning)\b`)
 )
+
+const writesSuperuser = "writes is_superuser = "
 
 // unparsedWrite is the value of a static users write whose targets the probe
 // cannot parse: the census lists it as a finding, never accepts it.
@@ -206,43 +208,29 @@ func splitTopLevel(list string) []string {
 	return append(parts, strings.TrimSpace(list[start:]))
 }
 
-// superuserWrites lists, per function, the values of the users statements in
-// file that write is_superuser.
-func superuserWrites(file *ast.File) map[string][]string {
-	writes := map[string][]string{}
-	collect := func(scope string, node ast.Node) {
-		ast.Inspect(node, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			sql, err := strconv.Unquote(lit.Value)
-			if err != nil || !usersWrite.MatchString(sql) {
-				return true
-			}
-			if value := superuserWriteValue(sql); value != "" {
-				writes[scope] = append(writes[scope], value)
-			}
-			return true
-		})
+// matchSuperuserWrite finds a string literal that is a users INSERT or UPDATE
+// statement writing is_superuser; its kind carries the value the statement
+// gives the column (two values joined by ",").
+func matchSuperuserWrite(_ *ast.File, stack []ast.Node) []string {
+	lit, ok := stack[len(stack)-1].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return nil
 	}
-	for _, decl := range file.Decls {
-		switch decl := decl.(type) {
-		case *ast.FuncDecl:
-			collect(funcName(decl), decl)
-		case *ast.GenDecl:
-			if decl.Tok != token.IMPORT {
-				collect("-", decl)
-			}
-		}
+	sql, err := strconv.Unquote(lit.Value)
+	if err != nil || !usersWrite.MatchString(sql) {
+		return nil
 	}
-	return writes
+	value := superuserWriteValue(sql)
+	if value == "" {
+		return nil
+	}
+	return []string{writesSuperuser + value}
 }
 
 // TestEverySuperuserWriteIsProvenWhileOwned is the census of the writes of
 // public users.is_superuser: every non-test users INSERT or UPDATE statement
 // that names the column (a constant false included: the column defaults to false, so an INSERT omits it) is listed in
-// testdata/superuser_writes.tsv with the test that proves what it does while
+// testdata/superuser_writes.tsv with the value it writes, its count and the test that proves what it does while
 // the platform roles are owned (refused, or the column left out), so no write
 // carries a switched read back into the public column. A fixture under
 // internal/testsupport is listed with the proof "fixture".
@@ -251,66 +239,24 @@ func TestEverySuperuserWriteIsProvenWhileOwned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed := readWriteRows(t)
-	found := map[string][]string{}
-	fset := token.NewFileSet()
-	for _, dir := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
-			collectCensusWrites(file, rel, found)
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	writes := readWriteRows(t)
+	rows := map[string]astcensus.Row{}
+	for _, row := range writes {
+		rows[row.key()] = astcensus.Row{Count: row.count, Why: row.proof}
 	}
-	var unlisted []string
-	for key, values := range found {
-		row, ok := listed[key]
-		if !ok {
-			unlisted = append(unlisted, strings.ReplaceAll(key, "\t", " ")+" writes "+strings.Join(values, ", "))
-			continue
-		}
-		if got := strings.Join(values, ","); got != row.values {
-			t.Errorf("%s writes is_superuser = %s, listed %s: update the census", strings.ReplaceAll(key, "\t", " "), got, row.values)
-		}
-		file := strings.SplitN(key, "\t", 2)[0]
+	checkSuperuserCensus(t, superuserCensusRule(matchSuperuserWrite), rows,
+		"omit the column, or list the write in testdata/superuser_writes.tsv with the test of its owned behaviour")
+	for _, row := range writes {
 		if row.proof == "fixture" {
-			if !strings.HasPrefix(file, "internal/testsupport/") {
-				t.Errorf("%s: only internal/testsupport may be proven by \"fixture\"", key)
+			if !strings.HasPrefix(row.file, "internal/testsupport/") {
+				t.Errorf("%s: only internal/testsupport may be proven by \"fixture\"", row.key())
 			}
 			continue
 		}
 		for _, test := range strings.Split(row.proof, ",") {
-			if !testExists(t, filepath.Join(root, filepath.Dir(file)), test) {
-				t.Errorf("%s: proof %s is not a test in %s", strings.ReplaceAll(key, "\t", " "), test, filepath.Dir(file))
+			if !testExists(t, filepath.Join(root, filepath.Dir(row.file)), test) {
+				t.Errorf("%s: proof %s is not a test in %s", row.key(), test, filepath.Dir(row.file))
 			}
-		}
-	}
-	for key := range listed {
-		if _, ok := found[key]; !ok {
-			t.Errorf("%s is listed but writes no non-false is_superuser: drop the row", strings.ReplaceAll(key, "\t", " "))
-		}
-	}
-	sort.Strings(unlisted)
-	for _, row := range unlisted {
-		t.Errorf("unproven is_superuser write (omit the column, or list it in testdata/superuser_writes.tsv with the test of its owned behaviour): %s", row)
-	}
-}
-
-// collectCensusWrites adds every is_superuser write of file to found, by file and function, a constant false
-// included: the column defaults to false, so no statement has a reason to write it.
-func collectCensusWrites(file *ast.File, rel string, found map[string][]string) {
-	for function, values := range superuserWrites(file) {
-		for _, value := range values {
-			found[rel+"\t"+function] = append(found[rel+"\t"+function], value)
 		}
 	}
 }
@@ -337,16 +283,24 @@ func testExists(t *testing.T, dir, name string) bool {
 	return false
 }
 
-type writeRow struct{ values, proof string }
+type writeRow struct {
+	file, function, value, proof string
+	count                        int
+}
 
-func readWriteRows(t *testing.T) map[string]writeRow {
+func (w writeRow) key() string { return astcensus.Key(w.file, w.function, writesSuperuser+w.value) }
+
+// readWriteRows reads testdata/superuser_writes.tsv, rows of file, function
+// (<decl> for a package-level declaration), value, count and proof.
+func readWriteRows(t *testing.T) []writeRow {
 	t.Helper()
 	f, err := os.Open(filepath.Join("testdata", "superuser_writes.tsv"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	rows := map[string]writeRow{}
+	var rows []writeRow
+	seen := map[string]bool{}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -354,19 +308,65 @@ func readWriteRows(t *testing.T) map[string]writeRow {
 			continue
 		}
 		fields := strings.Split(line, "\t")
-		if len(fields) != 4 || fields[2] == "" || fields[3] == "" {
-			t.Fatalf("superuser_writes.tsv: %q is not file, function, values, proof", line)
+		if len(fields) != 5 || fields[2] == "" || fields[4] == "" {
+			t.Fatalf("superuser_writes.tsv: %q is not file, function, value, count, proof", line)
 		}
-		key := fields[0] + "\t" + fields[1]
-		if _, dup := rows[key]; dup {
-			t.Fatalf("superuser_writes.tsv: %s listed twice", key)
+		n, err := strconv.Atoi(fields[3])
+		if err != nil || n < 1 {
+			t.Fatalf("superuser_writes.tsv: %q: count must be a positive number", line)
 		}
-		rows[key] = writeRow{values: fields[2], proof: fields[3]}
+		row := writeRow{file: fields[0], function: fields[1], value: fields[2], proof: fields[4], count: n}
+		if seen[row.key()] {
+			t.Fatalf("superuser_writes.tsv: %s listed twice", row.key())
+		}
+		seen[row.key()] = true
+		rows = append(rows, row)
 	}
 	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
 	}
 	return rows
+}
+
+func TestSuperuserWriteCensusNamesAPlantedWrite(t *testing.T) {
+	const write = "\t_ = \"UPDATE users SET is_superuser = $2 WHERE id = $1\"\n"
+	const planted = "package x\n\nvar seed = `INSERT INTO users (id, is_superuser) VALUES ($1, true)`\n\nfunc (s *svc[K, V]) planted() {\n" +
+		write + write + "\t_ = `INSERT INTO users (id, is_superuser) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET is_superuser = 1`\n" +
+		"\t_ = \"UPDATE users /* is_superuser */ WHERE id = $1\"\n\t_ = \"UPDATE users SET email = $2 WHERE id = $1\"\n" +
+		"\t_ = \"SELECT is_superuser FROM users\"\n\t_ = \"UPDATE organizations SET is_superuser = true\"\n}\n"
+	root := plantSuperuserTree(t, map[string]string{
+		"internal/x/x.go":          planted,
+		"internal/x/testdata/t.go": "package t\n\nfunc plantedData() {\n" + write + "}\n",
+		"internal/x/x_test.go":     "package x\n\nfunc plantedTest() {\n" + write + "}\n",
+		"cmd/c/main.go":            "package main\n\nfunc main() {\n" + write + "}\n",
+		"other/o.go":               "package other\n\nfunc outside() {\n" + write + "}\n",
+	})
+	census := superuserCensusRule(matchSuperuserWrite)
+	census.MinFiles = 0
+	set := writesSuperuser + "$2"
+	rows := map[string]astcensus.Row{
+		astcensus.Key("cmd/c/main.go", "main", set): {
+			Count: 1, Why: "TestMainIsRefusedWhileOwned",
+		},
+		astcensus.Key("internal/x/gone.go", "gone", set): {
+			Count: 1, Why: "fixture",
+		},
+	}
+	problems, err := astcensus.CheckProblems(root, census, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		astcensus.Key("internal/x/gone.go", "gone", set) + ": row (fixture) matches no site",
+		astcensus.Key("internal/x/testdata/t.go", "plantedData", set) + ": found 1, no row",
+		astcensus.Key("internal/x/x.go", "<decl>", writesSuperuser+"true") + ": found 1, no row",
+		astcensus.Key("internal/x/x.go", "svc.planted", writesSuperuser+"$2,1") + ": found 1, no row",
+		astcensus.Key("internal/x/x.go", "svc.planted", set) + ": found 2, no row",
+		astcensus.Key("internal/x/x.go", "svc.planted", writesSuperuser+unparsedWrite) + ": found 1, no row",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
 }
 
 // The write probe reads the value each statement shape gives is_superuser.
@@ -392,14 +392,15 @@ func TestTheSuperuserWriteProbeSeesItsShapes(t *testing.T) {
 // finding, as any other value is.
 func TestTheCensusFindsAConstantFalseSuperuserInsert(t *testing.T) {
 	const source = "package p\n\nfunc f() {\n\t_ = `INSERT INTO users (id, is_superuser, token_version) VALUES ($1, false, 0)`\n}\n"
-	file, err := parser.ParseFile(token.NewFileSet(), "p.go", source, parser.SkipObjectResolution)
+	root := plantSuperuserTree(t, map[string]string{"internal/p/p.go": source, "cmd/c/main.go": "package main\n"})
+	census := superuserCensusRule(matchSuperuserWrite)
+	census.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, census, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := map[string][]string{}
-	collectCensusWrites(file, "internal/p/p.go", found)
-	if got := strings.Join(found["internal/p/p.go\tf"], ","); got != "false" {
-		t.Errorf("found %v, want the one false write of f", found)
+	if want := []string{astcensus.Key("internal/p/p.go", "f", writesSuperuser+"false") + ": found 1, no row"}; !slices.Equal(problems, want) {
+		t.Errorf("problems %q, want exactly %q", problems, want)
 	}
 }
 

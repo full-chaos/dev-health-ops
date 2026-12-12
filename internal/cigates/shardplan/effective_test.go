@@ -338,3 +338,50 @@ func TestWeightsEffectiveWithoutTheSharesFlagIsTheS3bOutput(t *testing.T) {
 		t.Errorf("EffectiveTables %q does not write %s", shardplan.EffectiveTables, shardplan.EffectiveSplitSource)
 	}
 }
+
+// CHAOS-15209 S3c PR2 review r1 P2-1: every v2 table that is present is read first, so a bad row exits 2 even when the other
+// table is missing; then a missing or header-only table (WeightsMerge always writes the header) is no-v2.
+func TestWeightsEffectiveRefusesABadV2TableEvenWhenTheOtherIsMissing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		v2   map[string]string
+	}{
+		{"a bad share row, no validation table", map[string]string{shardplan.TestSharesTable: v2Header + "a\tTestA1\tabc\t0\t9.00\n"}},
+		{"a bad validation row, no shares table", map[string]string{shardplan.TestValidationTable: v2Header + "a\tmaybe\t3\t0\t1.00\n"}},
+	} {
+		c := sharesConfig(sharesAB, "")
+		c.V2 = tc.v2
+		if out, r := shardplan.WeightsEffective(c); r.Code != 2 || out != nil {
+			t.Errorf("%s: exit %d, %d table(s), stderr %q; want exit 2 and no table", tc.name, r.Code, len(out), r.Stderr)
+		}
+	}
+}
+
+func TestWeightsEffectiveReadsAHeaderOnlyV2TableAsNoV2(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, shares, validation string }{
+		{"header-only shares", "", "a\tyes\t3\t0\t1.00\n"},
+		{"header-only validation", sharesAB, ""},
+	} {
+		out := effective(t, sharesConfig(tc.shares, tc.validation))
+		if got, want := dataRows(out[shardplan.EffectiveSplitSource]), []string{"a\tcommitted\tno-v2", "b\tcommitted\tno-v2"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: split source %q, want %q", tc.name, got, want)
+		}
+	}
+}
+
+// CHAOS-15209 S3c PR2 review r1 P2-2: without -shares the split table is the base output byte for byte, also when the split
+// table has no data row (the base overlays a v1 test table whenever the artifact has one).
+func TestWeightsEffectiveWithoutSharesKeepsTheBaseBytesForAnEmptySplitTable(t *testing.T) {
+	t.Parallel()
+	out := effective(t, shardplan.EffectiveConfig{
+		Artifact:         artifactTables("a\t400\t0\t400.00\n", "a\tTestA1\t300\t0\t300.00\n", ""),
+		TestSplitWeights: tbl("t.tsv", "# committed\na\tTestA1\t100\n"),
+		Splits:           tbl("splits.tsv", "# none\n"),
+	})
+	want := "# effective shard weights (CHAOS-15209, shardplan weights-effective): artifact rows over the committed table\na\tTestA1\t100\n"
+	if got := out[shardplan.EffectiveTestSplitWeights]; got != want {
+		t.Errorf("split rows %q, want the base bytes %q", got, want)
+	}
+}

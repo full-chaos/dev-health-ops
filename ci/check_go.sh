@@ -1336,7 +1336,7 @@ GO_TEST_SHARD_WALL_FAIL_SECONDS="${GO_TEST_SHARD_WALL_FAIL_SECONDS:-900}"
 # (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
 SHARDPLAN_BIN=""
 shardplan_bin() {
-  local source="internal/cigates/shardplan/cmd/shardplan" key target tmp
+  local source="internal/cigates/shardplan/cmd/shardplan" key target tmp built
   if [ -z "${SHARDPLAN_BIN:-}" ]; then
     [ -f "${ROOT}/${source}/main.go" ] || die "${source}/main.go is missing"
     key="$(cd "${ROOT}" && { sha256sum internal/cigates/shardplan/*.go "${source}"/*.go; "${GO_ENV_OFF[@]}" GOWORK=off go env GOVERSION; } | sha256sum | cut -c1-16)" \
@@ -1345,8 +1345,10 @@ shardplan_bin() {
     if [ ! -x "${target}" ]; then
       # The name is fixed here: inside the ( ) below BASHPID is the subshell's pid, not this one.
       tmp="${target}.${BASHPID}"
+      built="$(date +%s)"
       (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off go build -mod=readonly -trimpath -o "${tmp}" "./${source}") \
         || die "go build of ${source} failed"
+      printf 'shardplan build: %ss\n' "$(($(date +%s) - built))" >&2
       mv -f "${tmp}" "${target}"
     fi
     SHARDPLAN_BIN="${target}"

@@ -56,6 +56,8 @@ type Config struct {
 	LaxTests Table
 	// Walls prints the modelled wall of every shard instead of the shard's packages (chain=1 only).
 	Walls bool
+	// DecimalTests accepts a -tests row of decimal seconds (at most two decimals, at least 0.01): the unrounded v2 shares.
+	DecimalTests bool
 }
 
 const planPrefix = "go_race_shard.awk: "

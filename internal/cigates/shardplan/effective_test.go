@@ -1,8 +1,10 @@
 package shardplan_test
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -383,5 +385,71 @@ func TestWeightsEffectiveWithoutSharesKeepsTheBaseBytesForAnEmptySplitTable(t *t
 	want := "# effective shard weights (CHAOS-15209, shardplan weights-effective): artifact rows over the committed table\na\tTestA1\t100\n"
 	if got := out[shardplan.EffectiveTestSplitWeights]; got != want {
 		t.Errorf("split rows %q, want the base bytes %q", got, want)
+	}
+}
+
+// CHAOS-15209 S3c PR3a (pm ruling on the share weight floor): an artifact package's split rows are its unrounded share
+// values (two decimals, at least 0.01 s), and the form check sums the same values. A package shaped like helm (640
+// sub-second tests, 89 of 5.5 s, wall 636 s: 1174 s in weights floored at 1) passes, and its parts weigh at most
+// RunGuardMargin x its package row.
+func helmShares() (string, string) {
+	var shares, committed strings.Builder
+	for i := 0; i < 640; i++ {
+		v := float64(i%41) / 100
+		fmt.Fprintf(&shares, "h\tTestH%03d\t1\t0\t%.2f\n", i, v)
+	}
+	for i := 0; i < 89; i++ {
+		fmt.Fprintf(&shares, "h\tTestHeavy%02d\t6\t0\t5.50\n", i)
+	}
+	committed.WriteString("h\tTestH000\t5\nh\tTestHeavy00\t6\n")
+	return shares.String(), committed.String()
+}
+
+func TestWeightsEffectivePassesAHelmShapedPackageOnItsUnroundedShares(t *testing.T) {
+	t.Parallel()
+	shares, committed := helmShares()
+	out := effective(t, shardplan.EffectiveConfig{
+		Artifact:         artifactTables("h\t636\t0\t636.00\n", "", ""),
+		Splits:           tbl("splits.tsv", "h\t5\n"),
+		TestSplitWeights: tbl("t.tsv", committed),
+		Shares:           true,
+		V2:               v2Tables(shares, "h\tyes\t3\t0\t1.00\n"),
+	})
+	if got, want := dataRows(out[shardplan.EffectiveSplitSource]), []string{"h\tartifact\tstreak 3 age 0"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("split source %q, want %q", got, want)
+	}
+	r := shardplan.TestPlan(shardplan.TestPlanConfig{
+		Shard: "1", Count: "5", Weights: tbl("w", out[shardplan.EffectiveTestWeights]), Splits: tbl("sp", "h\t5\n"),
+		Tests: tbl("ts", out[shardplan.EffectiveTestSplitWeights]), Walls: true, DecimalTests: true,
+	}, frame(".", mod, mod+"/h"))
+	total := 0.0
+	for _, line := range outLines(r.Stdout) {
+		f := strings.Split(line, "\t")
+		v, err := strconv.ParseFloat(f[len(f)-1], 64)
+		if err != nil {
+			t.Fatalf("walls line %q: %v", line, err)
+		}
+		total += v
+	}
+	if r.Code != 0 || total <= 0 || total > shardplan.RunGuardMargin*636 {
+		t.Errorf("exit %d, stderr %q, the parts weigh %v s in all; want at most %v s", r.Code, r.Stderr, total, shardplan.RunGuardMargin*636)
+	}
+}
+
+func TestWeightsEffectiveWritesTheUnroundedShareAsTheRowWeight(t *testing.T) {
+	t.Parallel()
+	out := effective(t, shardplan.EffectiveConfig{
+		Artifact:         artifactTables("a\t10\t0\t10.00\n", "", ""),
+		Splits:           tbl("splits.tsv", "a\t2\n"),
+		TestSplitWeights: tbl("t.tsv", "a\tTestA1\t3\n"),
+		Shares:           true,
+		V2: v2Tables("a\tTestA0\t1\t0\t0.00,0.00,0.01\na\tTestA1\t2\t0\t2.31,2.35,2.40\na\tTestA2\t8\t0\t7.64\n",
+			"a\tyes\t3\t0\t1.00\n"),
+	})
+	if got, want := dataRows(out[shardplan.EffectiveTestSplitWeights]), []string{"a\tTestA1\t2.35", "a\tTestA0\t0.01", "a\tTestA2\t7.64"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("split rows %q, want %q (the median of the values, two decimals, at least 0.01)", got, want)
+	}
+	if got, want := dataRows(out[shardplan.EffectiveTestArtifactTests]), []string{"a\tTestA0\t0.01", "a\tTestA2\t7.64"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("artifact-origin rows %q, want %q", got, want)
 	}
 }

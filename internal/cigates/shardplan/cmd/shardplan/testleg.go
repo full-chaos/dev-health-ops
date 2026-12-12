@@ -18,6 +18,7 @@ func runTestPlan(fs *flag.FlagSet, args []string, stdin io.Reader, stdout, stder
 	fs.StringVar(&c.Defw, "defw", "", "the weight of a root-module package with no row (TEST_DEFW; default 1)")
 	filtered := fs.String("filtered", "0", "1 when the go-quality selection filtered the package lists (QUALITY_FILTER_ACTIVE)")
 	walls := fs.String("walls", "0", "1 prints the modelled wall seconds of every leg instead of the shard's packages")
+	decimal := fs.String("decimal-tests", "0", "1 accepts -tests rows of decimal seconds (the unrounded v2 shares)")
 	tables := map[string]*string{}
 	for _, name := range []string{"weights", "pin", "splits", "tests", "tapart"} {
 		tables[name] = fs.String(name, "", "the file of the awk variable "+name)
@@ -39,6 +40,10 @@ func runTestPlan(fs *flag.FlagSet, args []string, stdin io.Reader, stdout, stder
 		return 2
 	}
 	c.Walls = *walls == "1"
+	if !zeroOrOne("shardplan test-plan", "-decimal-tests", *decimal, stderr) {
+		return 2
+	}
+	c.DecimalTests = *decimal == "1"
 	c.Weights = readTable(*tables["weights"])
 	c.Pin = readTable(*tables["pin"])
 	c.Splits = readTable(*tables["splits"])

@@ -13,17 +13,18 @@ import (
 // (QUALITY_FILTER_ACTIVE=1). Tapart and Defw (TEST_DEFW, the weight of a package with no row; "" is 1) are given to the root
 // module (".") only: a nested module's package with no row weighs 1.
 type TestPlanConfig struct {
-	Shard    string
-	Count    string
-	Weights  Table
-	Pin      Table
-	Splits   Table
-	Tests    Table
-	Tapart   Table
-	Serial   string
-	Defw     string
-	Filtered bool
-	Walls    bool
+	Shard        string
+	Count        string
+	Weights      Table
+	Pin          Table
+	Splits       Table
+	Tests        Table
+	Tapart       Table
+	Serial       string
+	Defw         string
+	Filtered     bool
+	Walls        bool
+	DecimalTests bool
 }
 
 // ModuleFrame starts the packages of one module in the input of TestPlan: "#module<TAB>dir<TAB>module path". An import

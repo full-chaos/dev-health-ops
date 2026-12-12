@@ -93,3 +93,25 @@ func TestResponseBodyTouchDetectorFlagsRawReads(t *testing.T) {
 		}
 	}
 }
+
+func TestResponseBodyTouchDetectorSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   int
+	}{
+		{"io.ReadAll((resp).Body)", 1},
+		{"io.ReadAll(((response)).Body)", 1},
+		{"reader := (res).Body", 1},
+		{"(response.Body).Close()", 0},
+		{"defer (response.Body).Close()", 0},
+		{"io.ReadAll((reader).Body)", 0},
+	} {
+		file := "package p\n\nfunc f() {\n\t_ = " + tc.source + "\n}\n"
+		if strings.HasPrefix(tc.source, "reader :=") || strings.HasPrefix(tc.source, "defer ") || strings.HasSuffix(tc.source, ".Close()") {
+			file = "package p\n\nfunc f() {\n\t" + tc.source + "\n}\n"
+		}
+		if got := responseBodyTouchCount(t, file); got != tc.want {
+			t.Errorf("%s: detector counts %d, want %d", tc.source, got, tc.want)
+		}
+	}
+}

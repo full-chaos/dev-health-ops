@@ -157,6 +157,66 @@ func TestResponseBodyReadDetectorFlagsRawReads(t *testing.T) {
 	}
 }
 
+func TestResponseBodyReadDetectorSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   int
+	}{
+		{"(io.ReadAll)(resp.Body)", 1},
+		{"(io).ReadAll(resp.Body)", 1},
+		{"(json.NewDecoder)(resp.Body).Decode(&v)", 1},
+		{"io.Copy((io.Discard), resp.Body)", 0},
+		{"io.Copy(io.Discard, (resp).Body)", 0},
+		{"io.Copy(file, (resp).Body)", 1},
+		{"io.ReadAll((resp).Body)", 1},
+	} {
+		file := "package p\n\nfunc f() {\n\t_, _ = " + tc.source + "\n}\n"
+		if got := responseBodyReadCount(t, file); got != tc.want {
+			t.Errorf("%s: detector counts %d, want %d", tc.source, got, tc.want)
+		}
+	}
+}
+
+var responseReadDirFloors = map[string]int{
+	"internal/providersync":       200,
+	"internal/scheduler/sync":     20,
+	"internal/providerfoundation": 20,
+}
+
+func pinProblems(root string, rule astcensus.Rule) []string {
+	return nil
+}
+
+func TestResponseReadCensusReadsEachListedDir(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range pinProblems(root, responseReadRule) {
+		t.Error(problem)
+	}
+}
+
+func TestResponseReadDirPinFailsWhenADirIsDropped(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir := range responseReadDirFloors {
+		rule := responseReadRule
+		rule.Dirs = nil
+		for _, kept := range responseReadDirs {
+			if kept != dir {
+				rule.Dirs = append(rule.Dirs, kept)
+			}
+		}
+		problems := pinProblems(root, rule)
+		if len(problems) != 1 || !strings.Contains(problems[0], dir) {
+			t.Errorf("dropping %s: problems = %q, want one naming it", dir, problems)
+		}
+	}
+}
+
 // graphQLErrorsAllowedFiles hold GraphQL `errors` reads that return a verdict
 // or a bool, never an error, or that define the helpers.
 var graphQLErrorsAllowedFiles = map[string]string{

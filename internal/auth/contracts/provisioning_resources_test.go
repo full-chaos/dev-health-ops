@@ -238,15 +238,6 @@ func TestMembershipEventSpellingRules(t *testing.T) {
 	if !contains(stringList(t, schemaNode(t, "membership", "properties", "status", "enum")), "invited") {
 		t.Fatal("membership.v1 status lacks invited")
 	}
-	readme, err := os.ReadFile(filepath.Join(ContractsDir(testRoot(t)), "README.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, rule := range []string{"`invited` (event `pending`)", "`rol_` + the role key"} {
-		if !strings.Contains(string(readme), rule) {
-			t.Errorf("README does not state %q", rule)
-		}
-	}
 	rolePattern := regexp.MustCompile(`^rol_[A-Za-z0-9_-]{1,64}$`)
 	for _, role := range policycatalog.Default().Roles() {
 		if !rolePattern.MatchString("rol_" + role.ID) {

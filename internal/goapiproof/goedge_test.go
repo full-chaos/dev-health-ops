@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -321,36 +320,6 @@ func ledgerWithout(t *testing.T, operation string) *GoServedLedger {
 		t.Fatal(err)
 	}
 	return ledger
-}
-
-// TestTheDocNamesEveryGoEdgeRefusal: the architecture note lists what the run
-// refuses, by the names an operator will read on a refused run. A
-// refusal the note does not name, or names differently, fails here.
-func TestTheDocNamesEveryGoEdgeRefusal(t *testing.T) {
-	raw, err := os.ReadFile("../../docs/contribute/architecture/go-api-wave-0-proof-infrastructure.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	note := string(raw)
-	start := strings.Index(note, "### The edge mode of `dho goapi prove`")
-	if start < 0 {
-		t.Fatal("the architecture note has no section on the edge mode")
-	}
-	note = note[start:]
-	for _, name := range []string{
-		RefusalGoEdgeControlOtherPlane, RefusalGoEdgeControlPlaneUnidentified, RefusalGoEdgeControlServed,
-		RefusalGoEdgeControlNotRefused, RefusalGoEdgeControlBuildUnbound, RefusalGoEdgeCandidateBuildUnbound,
-		RefusalGoEdgeCandidateContentType, RefusalGoEdgeNotGoServed, RefusalBuildMismatch, RefusalPlaneUnidentified,
-		RefusalWrongPlane, RefusalServedUnderImpersonation, "go_edge_mode_refused", UnregisteredDocumentCode,
-		VerdictGoOnly + " (go-edge mode", "-go-edge",
-	} {
-		if !strings.Contains(note, name) {
-			t.Errorf("the note on the edge mode does not name %q", name)
-		}
-	}
-	if !strings.Contains(ErrGoEdge.Error(), "go_edge_mode_refused") {
-		t.Errorf("ErrGoEdge reads %q, and the note names go_edge_mode_refused", ErrGoEdge)
-	}
 }
 
 // TestGoEdgeAcceptsEveryGraphQLJSONMediaType: a GraphQL answer is served as

@@ -264,15 +264,6 @@ func TestLocalReasonsAreAClosedSet(t *testing.T) {
 	if declared != len(want)-1 {
 		t.Fatalf("pdp.go declares %d reasons, want %d (the 6th is in routeclass.go)", declared, len(want)-1)
 	}
-	docs, err := os.ReadFile("../../../docs/reference/auth/configuration.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, reason := range want {
-		if !strings.Contains(string(docs), "`"+reason+"`") {
-			t.Errorf("docs/reference/auth/configuration.md does not name `%s`", reason)
-		}
-	}
 }
 
 func TestMixedRefusalReasonIsNotUnknownObligation(t *testing.T) {

@@ -25,7 +25,9 @@ type platformActionSite struct {
 	count                          int
 }
 
-func (s platformActionSite) key() string { return astcensus.Key(s.file, s.function, decidesBy+s.action) }
+func (s platformActionSite) key() string {
+	return astcensus.Key(s.file, s.function, decidesBy+s.action)
+}
 
 // readsTheTargetsFlag are mix rows that also read a flag, but the flag of the
 // one they act on (a fact about the target), never the caller's power.

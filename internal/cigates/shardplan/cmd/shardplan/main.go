@@ -17,6 +17,8 @@
 //	shardplan integration-check [flags] < packages    the checks of plan_integration_shards and plan_integration_split_units
 //	shardplan integration-plan [flags] < packages     the split units, placement and print of plan_integration_shards
 //	shardplan integration-matrix [flags]              emit_integration_shard_matrix and load_affected_selection
+//	shardplan job-timeout -min N -cap C -start S -now T -ci 0|1   job_go_test_timeout of ci/check_go.sh
+//	shardplan auth-race-timeout -weights F -packages LIST         auth_race_timeout_min of ci/check_go.sh
 //
 // A table flag names a file; a missing file reads as empty, as awk's getline reads it. The program imports the standard
 // library and shardplan only (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
@@ -38,7 +40,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|weights-effective|test-plan|test-split-rows|test-unweighted-slow|split-manifest|split-plan|run-guard|g2-compare|integration-check|integration-plan|integration-matrix [flags]"
+const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|weights-effective|test-plan|test-split-rows|test-unweighted-slow|split-manifest|split-plan|run-guard|g2-compare|integration-check|integration-plan|integration-matrix|job-timeout|auth-race-timeout [flags]"
 
 // readTable is the table a flag names: its text, or empty when the file cannot be read.
 func readTable(path string) shardplan.Table {
@@ -104,6 +106,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runIntegrationPlan(fs, args[1:], stdin, stdout, stderr)
 	case "integration-matrix":
 		return runIntegrationMatrix(fs, args[1:], stdout, stderr)
+	case "job-timeout":
+		return runJobTimeout(fs, args[1:], stdout, stderr)
+	case "auth-race-timeout":
+		return runAuthRaceTimeout(fs, args[1:], stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "shardplan: unknown verb %q\n%s\n", verb, usage)
 	return 2
@@ -443,4 +449,45 @@ func runRunGuard(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int 
 		text[i] = string(b)
 	}
 	return emit(shardplan.RunGuard(text[0], text[1]), stdout, stderr)
+}
+
+// runJobTimeout prints JobTimeout's -timeout, or its refusal line with exit 2.
+func runJobTimeout(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
+	constMin := fs.String("min", "", "the constant -timeout of the call, in minutes")
+	capMin := fs.String("cap", "", "the job cap in minutes (CHECK_GO_JOB_CAP_MIN); empty: no cap")
+	start := fs.String("start", "", "the job start in epoch seconds (CHECK_GO_JOB_START)")
+	now := fs.Int64("now", 0, "the time now in epoch seconds")
+	ci := fs.String("ci", "", "1 in CI (GITHUB_ACTIONS=true), where no cap refuses; else 0")
+	if !parse(fs, args, stderr) || !zeroOrOne("shardplan job-timeout", "-ci", *ci, stderr) {
+		return 2
+	}
+	tmo, err := shardplan.JobTimeout(*constMin, *capMin, *start, *now, *ci == "1")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	fmt.Fprintln(stdout, tmo)
+	return 0
+}
+
+// runAuthRaceTimeout prints AuthRaceTimeoutMin's minutes for the rows of -weights, or its refusal as die of check_go.sh prints
+// it, with exit 2.
+func runAuthRaceTimeout(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
+	weights := fs.String("weights", "", "the race weight rows (key<TAB>seconds), as race_weights_rows prints them")
+	packages := fs.String("packages", "", "the AUTH_PACKAGES entries, space separated")
+	if !parse(fs, args, stderr) {
+		return 2
+	}
+	rows, err := os.ReadFile(*weights)
+	if err != nil {
+		fmt.Fprintln(stderr, "shardplan auth-race-timeout:", err)
+		return 2
+	}
+	m, err := shardplan.AuthRaceTimeoutMin(strings.NewReader(string(rows)), strings.Fields(*packages))
+	if err != nil {
+		fmt.Fprintln(stderr, "ERROR:", err)
+		return 2
+	}
+	fmt.Fprintln(stdout, m)
+	return 0
 }

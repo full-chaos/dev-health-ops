@@ -1,6 +1,7 @@
 package syncadmin
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -24,10 +25,10 @@ import (
 // row statement itself. The lock call must come BEFORE that statement or call
 // in the owner's body.
 var datasetWriterLockOwners = map[string]struct{ owner, via string }{
-	"internal/api/syncadmin.applySelectionChange":       {"internal/api/syncadmin.updateSyncConfigTx", "saveSelection"},
-	"internal/api/syncadmin.createPlannerManagedConfig": {"internal/api/syncadmin.createPlannerManagedConfig", ""},
-	"internal/api/syncadmin.repairPagerDutyDatasets":    {"internal/api/syncadmin.createPlannerManagedConfig", "repairPagerDutyOperationalIntegration"},
-	"internal/api/integrationsadmin.applyDataset":       {"internal/api/integrationsadmin.updateDatasets", "applyDataset"},
+	"internal/api/syncadmin.applySelectionChange":          {"internal/api/syncadmin.handlers.updateSyncConfigTx", "saveSelection"},
+	"internal/api/syncadmin.createPlannerManagedConfig":    {"internal/api/syncadmin.createPlannerManagedConfig", ""},
+	"internal/api/syncadmin.repairPagerDutyDatasets":       {"internal/api/syncadmin.createPlannerManagedConfig", "repairPagerDutyOperationalIntegration"},
+	"internal/api/integrationsadmin.handlers.applyDataset": {"internal/api/integrationsadmin.handlers.updateDatasets", "applyDataset"},
 }
 
 // datasetWriterLockExempt are the writers that do not take the lock, each
@@ -52,10 +53,12 @@ func callName(call *ast.CallExpr) string {
 }
 
 // findFunction parses the non-test files of the package directory of
-// "<dir>.<name>" and returns the declaration of the function (or method).
+// "<dir>.<Recv.Name or Name>" and returns the declaration of the function (or
+// method) whose astcensus.FuncName is the part after the directory.
 func findFunction(t *testing.T, repoRoot, key string) *ast.FuncDecl {
 	t.Helper()
-	cut := strings.LastIndex(key, ".")
+	slash := strings.LastIndex(key, "/")
+	cut := slash + 1 + strings.Index(key[slash+1:], ".")
 	dir, name := key[:cut], key[cut+1:]
 	files, err := filepath.Glob(filepath.Join(repoRoot, filepath.FromSlash(dir), "*.go"))
 	if err != nil || len(files) == 0 {
@@ -70,7 +73,7 @@ func findFunction(t *testing.T, repoRoot, key string) *ast.FuncDecl {
 			t.Fatalf("parse %s: %v", path, err)
 		}
 		for _, declaration := range parsed.Decls {
-			if function, ok := declaration.(*ast.FuncDecl); ok && function.Name.Name == name && function.Body != nil {
+			if function, ok := declaration.(*ast.FuncDecl); ok && astcensus.FuncName(function) == name && function.Body != nil {
 				return function
 			}
 		}
@@ -105,14 +108,18 @@ func positions(function *ast.FuncDecl, via string) (lock, write token.Pos) {
 	return lock, write
 }
 
-// lockCensusNames is the "<dir>.<function>" name of each row of the writer
-// census: the key of datasetWriterLockOwners and datasetWriterLockExempt.
+// lockCensusNames is the "<dir>.<Recv.Name or Name>" name of each row of the
+// writer census: the key of datasetWriterLockOwners and
+// datasetWriterLockExempt. Two rows that reduce to one name are refused: one
+// writer would go unchecked.
 func lockCensusNames(rows map[string]astcensus.Row) (map[string]bool, error) {
 	names := map[string]bool{}
 	for key := range rows {
 		rel, _, _ := strings.Cut(key, " ")
-		function := functionOfKey(key)
-		names[path.Dir(rel)+"."+function[strings.LastIndex(function, ".")+1:]] = true
+		names[path.Dir(rel)+"."+functionOfKey(key)] = true
+	}
+	if len(names) != len(rows) {
+		return nil, fmt.Errorf("the writer census has %d rows that reduce to %d names: a writer would go unchecked", len(rows), len(names))
 	}
 	return names, nil
 }

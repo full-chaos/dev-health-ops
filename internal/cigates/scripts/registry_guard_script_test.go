@@ -275,7 +275,7 @@ func contains(l []string, s string) bool {
 	return false
 }
 
-// The verb line `ci/check_go.sh venue-oracle-registry` (what ci/merge-tree-vet.sh runs) passes on the real tree, fails with
+// The verb line `ci/check_go.sh venue-oracle-registry` passes on the real tree, fails with
 // exit 1 on an unregistered venue test, and refuses an argument with exit 2.
 func TestRegistryCheckVerbLine(t *testing.T) {
 	t.Parallel()

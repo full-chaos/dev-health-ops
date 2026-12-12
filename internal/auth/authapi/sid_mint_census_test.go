@@ -130,6 +130,61 @@ func TestGrantCensusNamesAPlantedGrant(t *testing.T) {
 	}
 }
 
+func TestGrantCensusNamesAnElidedGrantLiteral(t *testing.T) {
+	root := t.TempDir()
+	rel := grantCensusDir + "/elided.go"
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := `package authapi
+
+func elidedSlice(id uuid.UUID) []Grant { return []Grant{{SessionID: id}, {PrincipalID: id}} }
+
+func elidedArray(id uuid.UUID) [2]Grant { return [2]Grant{{SessionID: id}, {PrincipalID: id}} }
+
+func elidedEllipsis(id uuid.UUID) [2]Grant { return [...]Grant{{SessionID: id}, {PrincipalID: id}} }
+
+func elidedMapValue(id uuid.UUID) map[string]Grant {
+	return map[string]Grant{"a": {SessionID: id}, "b": {PrincipalID: id}}
+}
+
+func elidedMapKey(id uuid.UUID) map[Grant]int { return map[Grant]int{{SessionID: id}: 1, {PrincipalID: id}: 2} }
+
+func elidedPointer(id uuid.UUID) []*Grant { return []*Grant{{SessionID: id}, {PrincipalID: id}} }
+
+func elidedNested(id uuid.UUID) [][]Grant { return [][]Grant{{{SessionID: id}, {PrincipalID: id}}} }
+
+func otherSlice(id uuid.UUID) []Other { return []Other{{SessionID: id}} }
+
+func otherMapValue(id uuid.UUID) map[Grant]Other { return map[Grant]Other{{PrincipalID: id}: {SessionID: id}} }
+`
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := grantRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, fn := range []string{
+		"elidedSlice", "elidedArray", "elidedEllipsis", "elidedMapValue", "elidedMapKey", "elidedPointer", "elidedNested",
+	} {
+		want = append(want,
+			astcensus.Key(rel, fn, grantNamesSession)+": found 1, no row",
+			astcensus.Key(rel, fn, grantWithoutSession)+": found 1, no row",
+		)
+	}
+	// The Grant key of otherMapValue counts; its Other value does not.
+	want = append(want, astcensus.Key(rel, "otherMapValue", grantWithoutSession)+": found 1, no row")
+	slices.Sort(want)
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
+}
+
 func TestIssuerRefusesAGrantWithoutASession(t *testing.T) {
 	signer, _, _ := fileSigner(t)
 	issuer := newEdDSAIssuer(t, signer, testAudience)

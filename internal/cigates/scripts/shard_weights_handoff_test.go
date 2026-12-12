@@ -173,7 +173,7 @@ func TestShardWeightsHandoffUnpackOfABundleWithASecondTableExitsOne(t *testing.T
 	dir := t.TempDir()
 	var gz bytes.Buffer
 	w := gzip.NewWriter(&gz)
-	if _, err := w.Write([]byte("@@table test-packages.tsv\n" + handoffTables["test-packages.tsv"] + "@@table test-tests.tsv\n" + handoffTables["test-tests.tsv"])); err != nil {
+	if _, err := w.Write([]byte("@@table v1/test-packages.tsv\n" + handoffTables["test-packages.tsv"] + "@@table v1/test-tests.tsv\n" + handoffTables["test-tests.tsv"])); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Close(); err != nil {
@@ -254,5 +254,88 @@ func TestShardWeightsHandoffPackHandsOverATableOfTheRealSize(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "unpacked")
 	if u := runHandoff(t, unpackEnv(bundleDir, o), "unpack", out); u.code != 0 {
 		t.Errorf("unpack of the large bundle: exit %d, stderr %q", u.code, u.stderr)
+	}
+}
+
+// CHAOS-15209 S3c PR3b: the v2 test tables (the validated shares) travel as a pair beside v1/test-packages.tsv; an artifact with one of
+// them hands over neither, and a bundle with one of them fails the leg.
+var handoffV2 = map[string]string{
+	"test-shares.tsv":     "# header\ns\tTestA\t9\t0\t9.00\n",
+	"test-validation.tsv": "# header\ns\tyes\t3\t0\t1.00\n",
+}
+
+func handoffArtifactWithV2(t *testing.T, v2 map[string]string) string {
+	t.Helper()
+	src := handoffArtifact(t, "", nil)
+	if err := os.MkdirAll(filepath.Join(src, "v2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range v2 {
+		if err := os.WriteFile(filepath.Join(src, "v2", name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return src
+}
+
+func TestShardWeightsHandoffPacksTheV2TestTablesAsAPair(t *testing.T) {
+	t.Parallel()
+	r, o, bundleDir := pack(t, handoffArtifactWithV2(t, handoffV2), "0")
+	if r.code != 0 || len(o["sha256"]) != 64 {
+		t.Fatalf("pack: exit %d, outputs %v, stderr %q", r.code, o, r.stderr)
+	}
+	out := filepath.Join(t.TempDir(), "unpacked")
+	if u := runHandoff(t, unpackEnv(bundleDir, o), "unpack", out); u.code != 0 {
+		t.Fatalf("unpack: exit %d, stderr %q", u.code, u.stderr)
+	}
+	for name, want := range map[string]string{"v1/test-packages.tsv": handoffTables["test-packages.tsv"], "v2/test-shares.tsv": handoffV2["test-shares.tsv"], "v2/test-validation.tsv": handoffV2["test-validation.tsv"]} {
+		if got, err := os.ReadFile(filepath.Join(out, name)); err != nil || string(got) != want {
+			t.Errorf("%s: %q (%v), want %q", name, got, err, want)
+		}
+	}
+	for _, name := range []string{"v1/test-tests.tsv", "v1/race-tests.tsv", "v2/race-shares.tsv"} {
+		if _, err := os.Stat(filepath.Join(out, name)); err == nil {
+			t.Errorf("%s was handed to the legs", name)
+		}
+	}
+}
+
+func TestShardWeightsHandoffPacksNeitherV2TableWhenTheArtifactHasOne(t *testing.T) {
+	t.Parallel()
+	r, o, bundleDir := pack(t, handoffArtifactWithV2(t, map[string]string{"test-shares.tsv": handoffV2["test-shares.tsv"]}), "0")
+	if r.code != 0 || len(o["sha256"]) != 64 || !strings.Contains(r.stdout+r.stderr, "::warning") {
+		t.Fatalf("pack: exit %d, outputs %v, stdout %q, stderr %q; want the package table and a ::warning::", r.code, o, r.stdout, r.stderr)
+	}
+	out := filepath.Join(t.TempDir(), "unpacked")
+	if u := runHandoff(t, unpackEnv(bundleDir, o), "unpack", out); u.code != 0 {
+		t.Fatalf("unpack: exit %d, stderr %q", u.code, u.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(out, "v2")); err == nil {
+		t.Errorf("a v2 directory was handed over from half a pair")
+	}
+}
+
+func TestShardWeightsHandoffUnpackRefusesOneV2TableWithoutTheOther(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	if _, err := w.Write([]byte("@@table v1/test-packages.tsv\n" + handoffTables["test-packages.tsv"] + "@@table v2/test-shares.tsv\n" + handoffV2["test-shares.tsv"])); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "shard-weights.gz"), gz.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(gz.Bytes())
+	out := filepath.Join(t.TempDir(), "unpacked")
+	u := runHandoff(t, []string{"DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR=" + dir, "DEV_HEALTH_SHARD_WEIGHTS_SHA256=" + hex.EncodeToString(sum[:]), "DEV_HEALTH_SHARD_WEIGHTS_RECEIPT=shard-weights x 1"}, "unpack", out)
+	if u.code != 1 || !strings.Contains(u.stderr, "both v2 test tables or neither") {
+		t.Errorf("exit %d, stderr %q; want exit 1 and the pair rule", u.code, u.stderr)
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Errorf("the refused bundle left %s", out)
 	}
 }

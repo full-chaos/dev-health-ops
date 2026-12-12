@@ -31,6 +31,8 @@ type Rule struct {
 	KeepTestdata bool
 	// KeepTests reads _test.go files too.
 	KeepTests bool
+	// ImportsOnly parses only the package clause and imports.
+	ImportsOnly bool
 }
 
 // Row is one accepted site: the exact count and the reason it is accepted.

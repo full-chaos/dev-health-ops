@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/auth/contracts"
@@ -39,18 +40,40 @@ func skipNonModuleDir(rel string) bool {
 }
 
 func matchNewReference(f *ast.File, stack []ast.Node) []string {
-	selector, ok := stack[len(stack)-1].(*ast.SelectorExpr)
-	if !ok || selector.Sel.Name != "New" {
-		return nil
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.ImportSpec:
+		if n.Name != nil && n.Name.Name == "." && importsACRMint(n) {
+			return []string{referencesNew}
+		}
+	case *ast.SelectorExpr:
+		x, ok := n.X.(*ast.Ident)
+		if ok && n.Sel.Name == "New" && slices.Contains(acrmintNames(f), x.Name) {
+			return []string{referencesNew}
+		}
 	}
-	x, ok := selector.X.(*ast.Ident)
-	if !ok {
-		return nil
+	return nil
+}
+
+// acrmintNames is every name the file can call the package by; a dot import is a reference by itself.
+func acrmintNames(f *ast.File) []string {
+	var names []string
+	for _, spec := range f.Imports {
+		if !importsACRMint(spec) {
+			continue
+		}
+		switch {
+		case spec.Name == nil:
+			names = append(names, path.Base(acrmintImportPath))
+		case spec.Name.Name != "_" && spec.Name.Name != ".":
+			names = append(names, spec.Name.Name)
+		}
 	}
-	if local := astcensus.ImportName(f, acrmintImportPath); local == "" || x.Name != local {
-		return nil
-	}
-	return []string{referencesNew}
+	return names
+}
+
+func importsACRMint(spec *ast.ImportSpec) bool {
+	got, err := strconv.Unquote(spec.Path.Value)
+	return err == nil && got == acrmintImportPath
 }
 
 func plantModule(t *testing.T, files map[string]string) string {

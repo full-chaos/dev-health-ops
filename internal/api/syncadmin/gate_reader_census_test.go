@@ -1,6 +1,7 @@
 package syncadmin
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -203,11 +204,11 @@ type targetWriterCaller struct {
 // storedTargetWriterCallers is every Go function of the production tree that
 // calls a function of storedTargetWriters, with the list it hands over.
 var storedTargetWriterCallers = map[string]targetWriterCaller{
-	"internal/api/syncadmin.createSyncConfigTx":       {false, "the create: the submitted list, for the config the request creates"},
-	"internal/api/syncadmin.batchCreateSyncConfigsTx": {false, "the batch create: the submitted list, for the config the request creates"},
-	"internal/api/syncadmin.updateSyncConfigTx": {false, "the save: for the config of the request, the list its gate read (the submitted targets " +
+	"internal/api/syncadmin.handlers.createSyncConfigTx":       {false, "the create: the submitted list, for the config the request creates"},
+	"internal/api/syncadmin.handlers.batchCreateSyncConfigsTx": {false, "the batch create: the submitted list, for the config the request creates"},
+	"internal/api/syncadmin.handlers.updateSyncConfigTx": {false, "the save: for the config of the request, the list its gate read (the submitted targets " +
 		"that were stored or that the save adds when its rows own the selection, else the submitted list)"},
-	"internal/api/syncadmin.cascadeToChildren": {true, "the save of a parent: for each child, the list the save stored on the parent"},
+	"internal/api/syncadmin.handlers.cascadeToChildren": {true, "the save of a parent: for each child, the list the save stored on the parent"},
 }
 
 // submittedListField is the field of the decoded request body that holds the
@@ -215,7 +216,8 @@ var storedTargetWriterCallers = map[string]targetWriterCaller{
 const submittedListField = "syncTargets"
 
 type gateCensus struct {
-	// calls: every function -> the names of every function it calls.
+	// calls: every function ("<dir>.<Recv.Name or Name>") -> the names of
+	// every function it calls.
 	calls map[string]map[string]bool
 	// fields: function -> the names of every field or method it selects.
 	fields map[string]map[string]bool
@@ -258,7 +260,7 @@ func scanGateCensus(t *testing.T, repoRoot string, roots ...string) gateCensus {
 					}
 					return true
 				})
-				qualified := filepath.ToSlash(relative) + "." + function.Name.Name
+				qualified := filepath.ToSlash(relative) + "." + astcensus.FuncName(function)
 				census.calls[qualified] = called
 				census.fields[qualified] = selected
 			}
@@ -315,6 +317,26 @@ func functionOfKey(key string) string {
 	return function
 }
 
+// writerCalleeNames is the bare name of each production writer of rows: a call
+// is matched by its bare name (callName), so two production writers of one
+// bare name are refused: a caller of one would count as a caller of the other.
+func writerCalleeNames(rows map[string]astcensus.Row) (map[string]bool, error) {
+	names := map[string]bool{}
+	production := 0
+	for key := range rows {
+		// A test seed is no production writer: its callers are tests.
+		if !strings.HasPrefix(key, "internal/testsupport/") {
+			production++
+			function := functionOfKey(key)
+			names[function[strings.LastIndex(function, ".")+1:]] = true
+		}
+	}
+	if len(names) != production {
+		return nil, fmt.Errorf("%d production writers reduce to %d bare names: a caller of one would count as a caller of the other", production, len(names))
+	}
+	return names, nil
+}
+
 // TestEveryWriterOfTheStoredTargetListIsNamed: the functions that write
 // sync_configurations.sync_targets, and the functions that hand them a list,
 // are exactly the named sets; the one that writes to another config never
@@ -327,13 +349,9 @@ func TestEveryWriterOfTheStoredTargetListIsNamed(t *testing.T) {
 	}
 	astcensus.Check(t, root, storedTargetWriterRule, storedTargetWriters)
 	census := gateCensusOfTheTree(t)
-	writerNames := map[string]bool{}
-	for key := range storedTargetWriters {
-		// A test seed is no production writer: its callers are tests.
-		if !strings.HasPrefix(key, "internal/testsupport/") {
-			function := functionOfKey(key)
-			writerNames[function[strings.LastIndex(function, ".")+1:]] = true
-		}
+	writerNames, err := writerCalleeNames(storedTargetWriters)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if len(writerNames) == 0 {
 		t.Fatal("no production writer is named: the caller check below measured nothing")
@@ -365,7 +383,7 @@ func TestEveryWriterOfTheStoredTargetListIsNamed(t *testing.T) {
 			"A new caller is named here with the list it hands over; one that writes a list to a config other than the one "+
 			"the request names must write the list the save stored, never the submitted list (CHAOS-8816).", got, want)
 	}
-	if toAnotherConfig == 0 || !census.fields["internal/api/syncadmin.updateSyncConfigTx"][submittedListField] {
+	if toAnotherConfig == 0 || !census.fields["internal/api/syncadmin.handlers.updateSyncConfigTx"][submittedListField] {
 		t.Fatal("no named caller writes to another config, or the save does not read the submitted list by the field " +
 			submittedListField + ": the check below measured nothing")
 	}
@@ -374,6 +392,48 @@ func TestEveryWriterOfTheStoredTargetListIsNamed(t *testing.T) {
 			t.Errorf("%s writes a list to another config (%s) and reads the submitted list of the request: "+
 				"an item the request names only because a dataset row is on would become the child's selection", name, caller.source)
 		}
+	}
+}
+
+// TestGateCensusScanKeepsTheReceiver: two methods of one name in one package
+// are two functions of the census, each with its own calls.
+func TestGateCensusScanKeepsTheReceiver(t *testing.T) {
+	root := plantTree(t, map[string]string{
+		"internal/x/a.go": "package x\n\ntype A struct{}\n\nfunc (A) save() { writeConfigChanges() }\n",
+		"internal/x/b.go": "package x\n\ntype B struct{}\n\nfunc (*B) save() {}\n",
+	})
+	census := scanGateCensus(t, root, "internal")
+	got := []string{}
+	for name := range census.calls {
+		got = append(got, name)
+	}
+	sort.Strings(got)
+	if want := []string{"internal/x.A.save", "internal/x.B.save"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("functions:\n got  %v\n want %v", got, want)
+	}
+	if !census.calls["internal/x.A.save"]["writeConfigChanges"] {
+		t.Error("the census lost the call of A.save")
+	}
+}
+
+// TestWriterCalleeNamesRefuseACollapse: a call is matched by its bare name, so
+// two production writers of one bare name are refused; a test seed does not
+// count.
+func TestWriterCalleeNamesRefuseACollapse(t *testing.T) {
+	rows := map[string]astcensus.Row{
+		astcensus.Key("internal/x/a.go", "A.save", storedTargetWriteKind): {Count: 1, Why: "planted"},
+		astcensus.Key("internal/x/b.go", "B.save", storedTargetWriteKind): {Count: 1, Why: "planted"},
+	}
+	if names, err := writerCalleeNames(rows); err == nil {
+		t.Fatalf("want an error for %d rows that reduce to %d name, got nil", len(rows), len(names))
+	}
+	seeded := map[string]astcensus.Row{
+		astcensus.Key("internal/x/a.go", "A.save", storedTargetWriteKind):           {Count: 1, Why: "planted"},
+		astcensus.Key("internal/testsupport/y/y.go", "save", storedTargetWriteKind): {Count: 1, Why: "planted seed"},
+	}
+	names, err := writerCalleeNames(seeded)
+	if err != nil || !reflect.DeepEqual(names, map[string]bool{"save": true}) {
+		t.Fatalf("one writer and a test seed of the same name: got %v, %v; want map[save:true], nil", names, err)
 	}
 }
 

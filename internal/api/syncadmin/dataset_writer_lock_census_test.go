@@ -1,16 +1,20 @@
 package syncadmin
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
@@ -21,10 +25,10 @@ import (
 // row statement itself. The lock call must come BEFORE that statement or call
 // in the owner's body.
 var datasetWriterLockOwners = map[string]struct{ owner, via string }{
-	"internal/api/syncadmin.applySelectionChange":       {"internal/api/syncadmin.updateSyncConfigTx", "saveSelection"},
-	"internal/api/syncadmin.createPlannerManagedConfig": {"internal/api/syncadmin.createPlannerManagedConfig", ""},
-	"internal/api/syncadmin.repairPagerDutyDatasets":    {"internal/api/syncadmin.createPlannerManagedConfig", "repairPagerDutyOperationalIntegration"},
-	"internal/api/integrationsadmin.applyDataset":       {"internal/api/integrationsadmin.updateDatasets", "applyDataset"},
+	"internal/api/syncadmin.applySelectionChange":          {"internal/api/syncadmin.handlers.updateSyncConfigTx", "saveSelection"},
+	"internal/api/syncadmin.createPlannerManagedConfig":    {"internal/api/syncadmin.createPlannerManagedConfig", ""},
+	"internal/api/syncadmin.repairPagerDutyDatasets":       {"internal/api/syncadmin.createPlannerManagedConfig", "repairPagerDutyOperationalIntegration"},
+	"internal/api/integrationsadmin.handlers.applyDataset": {"internal/api/integrationsadmin.handlers.updateDatasets", "applyDataset"},
 }
 
 // datasetWriterLockExempt are the writers that do not take the lock, each
@@ -49,10 +53,12 @@ func callName(call *ast.CallExpr) string {
 }
 
 // findFunction parses the non-test files of the package directory of
-// "<dir>.<name>" and returns the declaration of the function (or method).
+// "<dir>.<Recv.Name or Name>" and returns the declaration of the function (or
+// method) whose astcensus.FuncName is the part after the directory.
 func findFunction(t *testing.T, repoRoot, key string) *ast.FuncDecl {
 	t.Helper()
-	cut := strings.LastIndex(key, ".")
+	slash := strings.LastIndex(key, "/")
+	cut := slash + 1 + strings.Index(key[slash+1:], ".")
 	dir, name := key[:cut], key[cut+1:]
 	files, err := filepath.Glob(filepath.Join(repoRoot, filepath.FromSlash(dir), "*.go"))
 	if err != nil || len(files) == 0 {
@@ -67,7 +73,7 @@ func findFunction(t *testing.T, repoRoot, key string) *ast.FuncDecl {
 			t.Fatalf("parse %s: %v", path, err)
 		}
 		for _, declaration := range parsed.Decls {
-			if function, ok := declaration.(*ast.FuncDecl); ok && function.Name.Name == name && function.Body != nil {
+			if function, ok := declaration.(*ast.FuncDecl); ok && astcensus.FuncName(function) == name && function.Body != nil {
 				return function
 			}
 		}
@@ -102,6 +108,22 @@ func positions(function *ast.FuncDecl, via string) (lock, write token.Pos) {
 	return lock, write
 }
 
+// lockCensusNames is the "<dir>.<Recv.Name or Name>" name of each row of the
+// writer census: the key of datasetWriterLockOwners and
+// datasetWriterLockExempt. Two rows that reduce to one name are refused: one
+// writer would go unchecked.
+func lockCensusNames(rows map[string]astcensus.Row) (map[string]bool, error) {
+	names := map[string]bool{}
+	for key := range rows {
+		rel, _, _ := strings.Cut(key, " ")
+		names[path.Dir(rel)+"."+functionOfKey(key)] = true
+	}
+	if len(names) != len(rows) {
+		return nil, fmt.Errorf("the writer census has %d rows that reduce to %d names: a writer would go unchecked", len(rows), len(names))
+	}
+	return names, nil
+}
+
 // TestEveryDatasetWriterTakesTheSelectionLockFirst: each writer in the census
 // is either exempt with a proof, or reached through an owner that takes the
 // selection lock before the write. A function or call that is not found
@@ -131,11 +153,9 @@ func TestEveryDatasetWriterTakesTheSelectionLockFirst(t *testing.T) {
 			t.Errorf("exempt writer %s has no proof", writer)
 		}
 	}
-	namedSet := map[string]bool{}
-	for key := range datasetStateWriters {
-		rel, _, _ := strings.Cut(key, " ")
-		function := functionOfKey(key)
-		namedSet[path.Dir(rel)+"."+function[strings.LastIndex(function, ".")+1:]] = true
+	namedSet, err := lockCensusNames(datasetStateWriters)
+	if err != nil {
+		t.Fatal(err)
 	}
 	var named []string
 	joined := 0
@@ -158,5 +178,70 @@ func TestEveryDatasetWriterTakesTheSelectionLockFirst(t *testing.T) {
 	function := findFunction(t, repoRoot, "internal/api/syncadmin.lockConfigSelections")
 	if lock, _ := positions(function, ""); lock == 0 {
 		t.Error("lockConfigSelections does not take the shared selection lock")
+	}
+}
+
+// plantTree writes files (repo-relative path -> source) in a temp tree and
+// returns its root.
+func plantTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, source := range files {
+		target := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// TestLockCensusNamesKeepTheReceiver: two methods of one name in one package
+// and a function of that name are three writers, each joined by its own name.
+func TestLockCensusNamesKeepTheReceiver(t *testing.T) {
+	rows := map[string]astcensus.Row{
+		astcensus.Key("internal/x/a.go", "A.apply", datasetSetKind): {Count: 1, Why: "planted"},
+		astcensus.Key("internal/x/b.go", "B.apply", datasetSetKind): {Count: 1, Why: "planted"},
+		astcensus.Key("internal/x/c.go", "apply", datasetSetKind):   {Count: 1, Why: "planted"},
+	}
+	names, err := lockCensusNames(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for name := range names {
+		got = append(got, name)
+	}
+	sort.Strings(got)
+	want := []string{"internal/x.A.apply", "internal/x.B.apply", "internal/x.apply"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("names:\n got  %v\n want %v", got, want)
+	}
+}
+
+// TestLockCensusNamesRefuseACollapse: two rows that reduce to one name would
+// leave one writer unchecked, so the join refuses them.
+func TestLockCensusNamesRefuseACollapse(t *testing.T) {
+	rows := map[string]astcensus.Row{
+		astcensus.Key("internal/x/a.go", "apply", datasetSetKind): {Count: 1, Why: "planted"},
+		astcensus.Key("internal/x/b.go", "apply", datasetSetKind): {Count: 1, Why: "planted"},
+	}
+	if names, err := lockCensusNames(rows); err == nil {
+		t.Fatalf("want an error for %d rows that reduce to %d name, got nil", len(rows), len(names))
+	}
+}
+
+// TestFindFunctionMatchesTheReceiver: a key with a receiver finds that method,
+// and a key with none finds the function, not a method of the same name.
+func TestFindFunctionMatchesTheReceiver(t *testing.T) {
+	root := plantTree(t, map[string]string{
+		"internal/x/x.go": "package x\n\ntype A struct{}\n\nfunc (A) apply() {}\n\ntype B struct{}\n\nfunc (*B) apply() {}\n\nfunc apply() {}\n",
+	})
+	for _, key := range []string{"internal/x.apply", "internal/x.A.apply", "internal/x.B.apply"} {
+		if got := astcensus.FuncName(findFunction(t, root, key)); "internal/x."+got != key {
+			t.Errorf("findFunction(%q) returned %s", key, got)
+		}
 	}
 }

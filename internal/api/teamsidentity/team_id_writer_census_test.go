@@ -360,3 +360,29 @@ func TestTeamIDCensusFlagsAPlantedWriter(t *testing.T) {
 		}
 	}
 }
+
+func plantedDynamicProblems(t *testing.T, source string) []string {
+	t.Helper()
+	root := writeCensusTree(t, map[string]string{"internal/h/h.go": source})
+	rule := teamIDDynamicRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return problems
+}
+
+func TestTeamIDDynamicCensusIgnoresChainEndHead(t *testing.T) {
+	source := "package h\n\nfunc g(p string) string {\n\treturn p + \"INSERT INTO \"\n}\n"
+	if problems := plantedDynamicProblems(t, source); len(problems) != 0 {
+		t.Errorf("a head at the end of a chain gave %q, want none", problems)
+	}
+}
+
+func TestTeamIDDynamicCensusIgnoresRawBacktickHead(t *testing.T) {
+	source := "package h\n\nfunc g(table string) string {\n\treturn `INSERT INTO ` + table\n}\n"
+	if problems := plantedDynamicProblems(t, source); len(problems) != 0 {
+		t.Errorf("a raw backtick head gave %q, want none", problems)
+	}
+}

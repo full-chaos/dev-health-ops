@@ -139,8 +139,8 @@ func TestUsersNotOwnedCensusNamesAPlantedBranch(t *testing.T) {
 	}
 }
 
-// matchOwnedSwitchCounter finds a call of WarnInvalidOwnedSwitches, with its count argument and switch names in the
-// kind, and a name of the counter: its literal value or an IgnoredMetric or OwnedSwitchIgnoredMetric identifier.
+// matchOwnedSwitchCounter finds a reference to WarnInvalidOwnedSwitches, called or held as a value, with its count
+// argument and switch names in the kind, and a name of the counter: its literal value or an IgnoredMetric or OwnedSwitchIgnoredMetric identifier.
 func matchOwnedSwitchCounter(f *ast.File, stack []ast.Node) []string {
 	switch n := stack[len(stack)-1].(type) {
 	case *ast.BasicLit:
@@ -151,35 +151,67 @@ func matchOwnedSwitchCounter(f *ast.File, stack []ast.Node) []string {
 		if n != f.Name && (n.Name == "IgnoredMetric" || n.Name == "OwnedSwitchIgnoredMetric") {
 			return []string{namesIgnoredMetric}
 		}
-	case *ast.CallExpr:
-		name := ""
-		switch fun := n.Fun.(type) {
-		case *ast.SelectorExpr:
-			name = fun.Sel.Name
-		case *ast.Ident:
-			name = fun.Name
+		if n.Name == "WarnInvalidOwnedSwitches" && !isNameNotReference(stack, n) {
+			return []string{warnInvalidKind(calleeOf(stack))}
 		}
-		if name != "WarnInvalidOwnedSwitches" {
-			return nil
+	case *ast.SelectorExpr:
+		if n.Sel.Name == "WarnInvalidOwnedSwitches" {
+			return []string{warnInvalidKind(calleeOf(stack))}
 		}
-		count := "?"
-		if len(n.Args) > 2 {
-			if id, ok := n.Args[2].(*ast.Ident); ok {
-				count = id.Name
-			}
-		}
-		var names []string
-		for _, arg := range n.Args[min(3, len(n.Args)):] {
-			sel, ok := arg.(*ast.SelectorExpr)
-			if !ok {
-				names = append(names, "?")
-				continue
-			}
-			names = append(names, sel.Sel.Name)
-		}
-		return []string{callsWarnInvalid + "count=" + count + " names=" + strings.Join(names, ",")}
 	}
 	return nil
+}
+
+// warnInvalidKind is the kind of a reference to WarnInvalidOwnedSwitches: its call with the count and the names, or a
+// value (nil call), whose arguments are unknown.
+func warnInvalidKind(call *ast.CallExpr) string {
+	if call == nil {
+		return callsWarnInvalid + "count=? names=? (not called)"
+	}
+	count := "?"
+	if len(call.Args) > 2 {
+		if id, ok := call.Args[2].(*ast.Ident); ok {
+			count = id.Name
+		}
+	}
+	var names []string
+	for _, arg := range call.Args[min(3, len(call.Args)):] {
+		sel, ok := arg.(*ast.SelectorExpr)
+		if !ok {
+			names = append(names, "?")
+			continue
+		}
+		names = append(names, sel.Sel.Name)
+	}
+	return callsWarnInvalid + "count=" + count + " names=" + strings.Join(names, ",")
+}
+
+// calleeOf is the call whose callee is the node on top of stack, nil when the node is held as a value.
+func calleeOf(stack []ast.Node) *ast.CallExpr {
+	if len(stack) < 2 {
+		return nil
+	}
+	if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok && call.Fun == stack[len(stack)-1] {
+		return call
+	}
+	return nil
+}
+
+// isNameNotReference is true for an identifier that is a declared name, the Sel of a selector or a keyed field.
+func isNameNotReference(stack []ast.Node, id *ast.Ident) bool {
+	switch p := stack[len(stack)-2].(type) {
+	case *ast.SelectorExpr:
+		return p.Sel == id
+	case *ast.FuncDecl:
+		return p.Name == id
+	case *ast.Field:
+		return slices.Contains(p.Names, id)
+	case *ast.ValueSpec:
+		return slices.Contains(p.Names, id)
+	case *ast.KeyValueExpr:
+		return p.Key == id
+	}
+	return false
 }
 
 // ownedSwitchCounterSites are the only calls of authconfig.WarnInvalidOwnedSwitches, with the count argument and the

@@ -19,7 +19,7 @@ import (
 const importPath = "github.com/full-chaos/dev-health-ops/internal/queryapi/pepgate"
 
 // scopeRule counts the production calls of any pepgate function (Organization, Allowlist and Legacy are the listed
-// ones) outside the pepgate package.
+// ones), and a reference to one of its exported functions held as a value, outside the pepgate package.
 var scopeRule = astcensus.Rule{
 	Dirs:     []string{"internal", "cmd"},
 	Skip:     func(rel string) bool { return strings.HasPrefix(rel, "internal/queryapi/pepgate/") },
@@ -52,23 +52,55 @@ var packageFuncs = sync.OnceValue(func() map[string]bool {
 	return funcs
 })
 
-func matchScopeCall(f *ast.File, stack []ast.Node) []string {
-	call, ok := stack[len(stack)-1].(*ast.CallExpr)
-	if !ok {
-		return nil
+// isCallee reports whether the node on top of stack is the callee of a call, through parentheses.
+func isCallee(stack []ast.Node) bool {
+	use := stack[len(stack)-1]
+	for i := len(stack) - 2; i >= 0; i-- {
+		switch p := stack[i].(type) {
+		case *ast.ParenExpr:
+			use = p
+			continue
+		case *ast.CallExpr:
+			return p.Fun == use
+		}
+		return false
 	}
-	switch fun := ast.Unparen(call.Fun).(type) {
+	return false
+}
+
+// isNameNotReference is true for an identifier that is a declared name, the Sel of a selector or a keyed field.
+func isNameNotReference(stack []ast.Node, id *ast.Ident) bool {
+	switch p := stack[len(stack)-2].(type) {
 	case *ast.SelectorExpr:
-		pkg, ok := ast.Unparen(fun.X).(*ast.Ident)
+		return p.Sel == id
+	case *ast.FuncDecl:
+		return p.Name == id
+	case *ast.Field:
+		return slices.Contains(p.Names, id)
+	case *ast.ValueSpec:
+		return slices.Contains(p.Names, id)
+	case *ast.KeyValueExpr:
+		return p.Key == id
+	}
+	return false
+}
+
+// matchScopeCall counts each reference once: a selector of an import name (any name when called, an exported function
+// name when held as a value), or a bare function name of a dot import (called or held as a value). A type or a constant
+// of the package (Scope, KindNone) is no site.
+func matchScopeCall(f *ast.File, stack []ast.Node) []string {
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.SelectorExpr:
+		pkg, ok := ast.Unparen(n.X).(*ast.Ident)
 		if !ok {
 			return nil
 		}
-		if names, _ := astcensus.ImportNames(f, importPath); slices.Contains(names, pkg.Name) {
-			return []string{"call pepgate." + fun.Sel.Name}
+		if names, _ := astcensus.ImportNames(f, importPath); slices.Contains(names, pkg.Name) && (isCallee(stack) || packageFuncs()[n.Sel.Name]) {
+			return []string{"call pepgate." + n.Sel.Name}
 		}
 	case *ast.Ident:
-		if _, dot := astcensus.ImportNames(f, importPath); dot && packageFuncs()[fun.Name] {
-			return []string{"call pepgate." + fun.Name}
+		if _, dot := astcensus.ImportNames(f, importPath); dot && packageFuncs()[n.Name] && !isNameNotReference(stack, n) {
+			return []string{"call pepgate." + n.Name}
 		}
 	}
 	return nil

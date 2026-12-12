@@ -31,17 +31,25 @@ func matchHS256Verify(_ *ast.File, stack []ast.Node) []string {
 		if n.Name.Name == "CheckClaims" {
 			return []string{declaresCheckClaims}
 		}
-	case *ast.CallExpr:
-		selector, ok := n.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return nil
-		}
-		switch name := selector.Sel.Name; {
+	case *ast.SelectorExpr:
+		call := calleeOf(stack)
+		switch name := n.Sel.Name; {
 		case name == "CheckClaims":
 			return []string{callsCheckClaims}
-		case name == "WithValidMethods" && namesHS256(n):
+		case name == "WithValidMethods" && (call == nil || namesHS256(call)):
 			return []string{acceptsHS256}
 		}
+	}
+	return nil
+}
+
+// calleeOf is the call whose callee is the node on top of stack, nil when the node is held as a value.
+func calleeOf(stack []ast.Node) *ast.CallExpr {
+	if len(stack) < 2 {
+		return nil
+	}
+	if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok && call.Fun == stack[len(stack)-1] {
+		return call
 	}
 	return nil
 }

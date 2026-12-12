@@ -19,12 +19,23 @@ var queryReadRule = astcensus.Rule{
 }
 
 func matchQueryRead(_ *ast.File, stack []ast.Node) []string {
-	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	sel, ok := stack[len(stack)-1].(*ast.SelectorExpr)
 	if !ok {
 		return nil
 	}
-	if kind := queryReadKind(call); kind != "" {
+	if kind := queryReadKind(sel, calleeOf(stack)); kind != "" {
 		return []string{kind}
+	}
+	return nil
+}
+
+// calleeOf is the call whose callee is the node on top of stack, nil when the node is held as a value.
+func calleeOf(stack []ast.Node) *ast.CallExpr {
+	if len(stack) < 2 {
+		return nil
+	}
+	if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok && call.Fun == stack[len(stack)-1] {
+		return call
 	}
 	return nil
 }
@@ -88,20 +99,23 @@ func TestQueryReadCensusNamesAPlantedRead(t *testing.T) {
 	}
 }
 
-func queryReadKind(call *ast.CallExpr) string {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return ""
-	}
+// queryReadKind is the kind of a selector, called (call is its call) or held as a value (call is nil). A value carries
+// no arguments, so it counts: a method value of URL.Query or url.ParseQuery is a read the census cannot clear.
+func queryReadKind(sel *ast.SelectorExpr, call *ast.CallExpr) string {
 	switch sel.Sel.Name {
 	case "Query":
-		if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "URL" && len(call.Args) == 0 {
+		if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "URL" && (call == nil || len(call.Args) == 0) {
 			return "URL.Query()"
 		}
 	case "ParseQuery":
-		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "url" && len(call.Args) == 1 {
-			if arg, ok := call.Args[0].(*ast.SelectorExpr); ok && arg.Sel.Name == "RawQuery" {
+		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "url" {
+			if call == nil {
 				return "ParseQuery(RawQuery)"
+			}
+			if len(call.Args) == 1 {
+				if arg, ok := call.Args[0].(*ast.SelectorExpr); ok && arg.Sel.Name == "RawQuery" {
+					return "ParseQuery(RawQuery)"
+				}
 			}
 		}
 	case "ParseForm", "ParseMultipartForm", "FormValue", "PostFormValue":

@@ -268,6 +268,9 @@ func writeRowProblems(rows []writeRow) []string {
 		if row.proof == "fixture" && !strings.HasPrefix(row.file, "internal/testsupport/") {
 			problems = append(problems, row.key()+": only internal/testsupport may be proven by \"fixture\"")
 		}
+		if row.value == unparsedWrite {
+			problems = append(problems, row.key()+": a row cannot accept a write the probe cannot parse")
+		}
 	}
 	slices.Sort(problems)
 	return problems

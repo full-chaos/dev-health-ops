@@ -22,7 +22,7 @@ import (
 
 // plannedWallCap: the highest modelled wall a test shard may plan. CHAOS-13800: 600 at 13 legs, as whole runs measure up to 1.6x
 // slower than their medians (600 x 1.5 = 900, check_go.sh's cap). CHAOS-14341: the rows are main-push medians in both directions
-// (a go.sum change run measured like the others), so the model is a main-push leg's wall: max 523 at 13 legs. The floor is one test:
+// (a go.sum change run measured like the others), so the model is a main-push leg's wall: max 568 at 13 legs. The floor is one test:
 // chartgates TestWorkerSecretKeysGuardsRealTree (row 440) alone in its part, 455 modelled.
 const plannedWallCap = 600
 

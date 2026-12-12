@@ -31,10 +31,11 @@ var refusesEveryRedirect = map[string]string{
 var originFields = map[string]bool{"Host": true, "Scheme": true, "Hostname": true, "Port": true}
 
 func originSelector(e ast.Expr) bool {
+	e = ast.Unparen(e)
 	if call, ok := e.(*ast.CallExpr); ok {
 		e = call.Fun
 	}
-	sel, ok := e.(*ast.SelectorExpr)
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
 	return ok && originFields[sel.Sel.Name]
 }
 

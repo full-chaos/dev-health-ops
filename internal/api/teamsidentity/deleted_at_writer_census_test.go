@@ -169,7 +169,7 @@ func matchDeletedAt(f *ast.File, stack []ast.Node) []string {
 		if !isDeletedCopyName(node.Sel.Name) {
 			return nil
 		}
-		pkg, ok := node.X.(*ast.Ident)
+		pkg, ok := ast.Unparen(node.X).(*ast.Ident)
 		if !ok {
 			return nil
 		}
@@ -223,7 +223,7 @@ func teamsColumnListKinds(list *ast.CompositeLit) []string {
 	if !ok || array.Len != nil || len(list.Elts) < 2 {
 		return nil
 	}
-	if elem, ok := array.Elt.(*ast.Ident); !ok || elem.Name != "string" {
+	if elem, ok := ast.Unparen(array.Elt).(*ast.Ident); !ok || elem.Name != "string" {
 		return nil
 	}
 	columns := make([]string, len(list.Elts))

@@ -224,7 +224,7 @@ func TestWriterCensusNamesAPlantedSourceType(t *testing.T) {
 }
 
 func isPRorCommit(expr ast.Expr) bool {
-	switch v := expr.(type) {
+	switch v := ast.Unparen(expr).(type) {
 	case *ast.SelectorExpr:
 		return v.Sel.Name == "NodeTypePR" || v.Sel.Name == "NodeTypeCommit"
 	case *ast.Ident:

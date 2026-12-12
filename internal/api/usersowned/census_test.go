@@ -46,9 +46,9 @@ func matchEmitter(_ *ast.File, stack []ast.Node) []string {
 		}
 		return kinds
 	case *ast.CallExpr:
-		switch fun := n.Fun.(type) {
+		switch fun := ast.Unparen(n.Fun).(type) {
 		case *ast.SelectorExpr:
-			if x, ok := fun.X.(*ast.Ident); ok && x.Name == "usersowned" && fun.Sel.Name == "Write" {
+			if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && x.Name == "usersowned" && fun.Sel.Name == "Write" {
 				return []string{"call usersowned.Write"}
 			}
 		case *ast.Ident:

@@ -40,9 +40,9 @@ func matchProviderSelection(_ *ast.File, stack []ast.Node) []string {
 	switch n := stack[len(stack)-1].(type) {
 	case *ast.CallExpr:
 		kind := ""
-		switch fn := n.Fun.(type) {
+		switch fn := ast.Unparen(n.Fun).(type) {
 		case *ast.SelectorExpr:
-			if pkg, ok := fn.X.(*ast.Ident); ok {
+			if pkg, ok := ast.Unparen(fn.X).(*ast.Ident); ok {
 				kind = pkg.Name + "." + fn.Sel.Name
 			}
 		case *ast.Ident:

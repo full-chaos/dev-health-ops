@@ -30,11 +30,11 @@ func matchScopeCall(f *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return nil
 	}
-	pkg, ok := sel.X.(*ast.Ident)
+	pkg, ok := ast.Unparen(sel.X).(*ast.Ident)
 	if !ok {
 		return nil
 	}

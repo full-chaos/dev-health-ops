@@ -119,7 +119,7 @@ func (c *gateCensus) collect(rel string, file *ast.File) {
 }
 
 func stringLiteral(e ast.Expr) (string, bool) {
-	lit, ok := e.(*ast.BasicLit)
+	lit, ok := ast.Unparen(e).(*ast.BasicLit)
 	if !ok || lit.Kind != token.STRING {
 		return "", false
 	}
@@ -161,13 +161,13 @@ func newFileScope(dir string, f *ast.File) fileScope {
 // OrgHasFeature, ProcessHasFeature, LoadState/Decide, FeatureFlagState, a three-argument .Decide(ctx, org, key) on a
 // store, and the wrappers over them: the admin requireFeature and gatedOrg and the sso gate.
 func gateFamily(scope fileScope, call *ast.CallExpr) string {
-	switch fun := call.Fun.(type) {
+	switch fun := ast.Unparen(call.Fun).(type) {
 	case *ast.Ident:
 		if scope.dir == licensingDir {
 			return licensingGate(fun.Name)
 		}
 	case *ast.SelectorExpr:
-		if x, ok := fun.X.(*ast.Ident); ok && scope.imports[x.Name] == licensingDir {
+		if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && scope.imports[x.Name] == licensingDir {
 			return licensingGate(fun.Sel.Name)
 		}
 		switch {
@@ -249,11 +249,11 @@ func declaredNames(root ast.Node) map[string]bool {
 // isStoreCall is a method call named in storeCallNames; a call qualified by an imported package name (httpapi.Query) is
 // not one unless the function declares that name. A dot import is not resolved.
 func isStoreCall(scope fileScope, declared map[string]bool, call *ast.CallExpr) bool {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok || !slices.Contains(storeCallNames, sel.Sel.Name) {
 		return false
 	}
-	if recv, ok := sel.X.(*ast.Ident); ok && scope.packages[recv.Name] && !declared[recv.Name] {
+	if recv, ok := ast.Unparen(sel.X).(*ast.Ident); ok && scope.packages[recv.Name] && !declared[recv.Name] {
 		return false
 	}
 	return true
@@ -290,17 +290,17 @@ func (c *gateCensus) useClass(scope fileScope, use ast.Node, parent ast.Node) st
 
 // resolve is the registry key a node names: a string literal in the key set that is a direct call argument, or a
 // reference to a pass-1 const wherever it stands.
-func (c *gateCensus) resolve(scope fileScope, n ast.Node, parent ast.Node) (string, bool) {
+func (c *gateCensus) resolve(scope fileScope, n ast.Node, use ast.Node, parent ast.Node) (string, bool) {
 	switch x := n.(type) {
 	case *ast.BasicLit:
 		call, isArg := parent.(*ast.CallExpr)
-		if !isArg || !slices.Contains(call.Args, ast.Expr(x)) {
+		if !isArg || !slices.ContainsFunc(call.Args, func(arg ast.Expr) bool { return arg == use }) {
 			return "", false
 		}
 		value, ok := stringLiteral(x)
 		return value, ok && c.keys[value]
 	case *ast.SelectorExpr:
-		if pkg, ok := x.X.(*ast.Ident); ok {
+		if pkg, ok := ast.Unparen(x.X).(*ast.Ident); ok {
 			if dir, imported := scope.imports[pkg.Name]; imported {
 				value, found := c.consts[dir][x.Sel.Name]
 				return value, found
@@ -366,9 +366,14 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 			return true
 		}
 		stack = append(stack, n)
-		var parent ast.Node
-		if len(stack) > 1 {
-			parent = stack[len(stack)-2]
+		use, parent := n, ast.Node(nil)
+		for i := len(stack) - 2; i >= 0; i-- {
+			if paren, ok := stack[i].(*ast.ParenExpr); ok {
+				use = paren
+				continue
+			}
+			parent = stack[i]
+			break
 		}
 		if call, ok := n.(*ast.CallExpr); ok {
 			if family := gateFamily(scope, call); family != "" {
@@ -382,11 +387,11 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 				stores = append(stores, call.Pos())
 			}
 		}
-		key, ok := c.resolve(scope, n, parent)
+		key, ok := c.resolve(scope, n, use, parent)
 		if !ok {
 			return true
 		}
-		class := c.useClass(scope, n, parent)
+		class := c.useClass(scope, use, parent)
 		c.stats[astcensus.Key(c.rel, fn, class+":"+key)]++
 		switch {
 		case class == "use":

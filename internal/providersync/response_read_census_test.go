@@ -281,7 +281,7 @@ func isGraphQLSentinel(expr ast.Expr) bool {
 }
 
 func calleeName(call *ast.CallExpr) string {
-	switch fun := call.Fun.(type) {
+	switch fun := ast.Unparen(call.Fun).(type) {
 	case *ast.Ident:
 		return fun.Name
 	case *ast.SelectorExpr:
@@ -322,7 +322,7 @@ func returnsNonLiteralError(block *ast.BlockStmt) bool {
 	found := false
 	ast.Inspect(block, func(node ast.Node) bool {
 		if ret, ok := node.(*ast.ReturnStmt); ok && len(ret.Results) > 0 {
-			switch last := ret.Results[len(ret.Results)-1].(type) {
+			switch last := ast.Unparen(ret.Results[len(ret.Results)-1]).(type) {
 			case *ast.Ident:
 				found = found || (last.Name != "nil" && last.Name != "true" && last.Name != "false")
 			case *ast.SelectorExpr, *ast.CallExpr:
@@ -411,7 +411,27 @@ func graphQLScan(t *testing.T, root string, dirs []string) ([]string, map[string
 }
 
 func graphQLErrorsPinProblems(dirs []string, counts map[string]int) []string {
-	return nil
+	var out []string
+	for _, dir := range dirs {
+		if _, ok := responseReadDirFloors[dir]; !ok {
+			out = append(out, dir+": no floor")
+		}
+	}
+	floorDirs := make([]string, 0, len(responseReadDirFloors))
+	for dir := range responseReadDirFloors {
+		floorDirs = append(floorDirs, dir)
+	}
+	sort.Strings(floorDirs)
+	for _, dir := range floorDirs {
+		if !slicesContains(dirs, dir) {
+			out = append(out, dir+": not a dir of the GraphQL errors census")
+			continue
+		}
+		if counts[dir] < responseReadDirFloors[dir] {
+			out = append(out, fmt.Sprintf("%s: scanned %d files, want at least %d", dir, counts[dir], responseReadDirFloors[dir]))
+		}
+	}
+	return out
 }
 
 // A GraphQL `errors` array in a 2xx fails with a route. Every such return goes

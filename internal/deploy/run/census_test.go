@@ -98,11 +98,11 @@ func matchCensusSite(f *ast.File, stack []ast.Node) []string {
 			kinds = append(kinds, "import os/exec")
 		}
 	case *ast.CallExpr:
-		sel, ok := x.Fun.(*ast.SelectorExpr)
+		sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr)
 		if !ok {
 			return nil
 		}
-		id, ok := sel.X.(*ast.Ident)
+		id, ok := ast.Unparen(sel.X).(*ast.Ident)
 		if !ok || local[id.Name] != "os/exec" {
 			return nil
 		}
@@ -111,12 +111,12 @@ func matchCensusSite(f *ast.File, stack []ast.Node) []string {
 			if len(x.Args) <= i {
 				return []string{"exec name not a literal"}
 			}
-			if lit, ok := x.Args[i].(*ast.BasicLit); !ok || lit.Kind != token.STRING {
+			if lit, ok := ast.Unparen(x.Args[i]).(*ast.BasicLit); !ok || lit.Kind != token.STRING {
 				kinds = append(kinds, "exec name not a literal")
 			}
 		}
 	case *ast.SelectorExpr:
-		id, ok := x.X.(*ast.Ident)
+		id, ok := ast.Unparen(x.X).(*ast.Ident)
 		if !ok {
 			return nil
 		}

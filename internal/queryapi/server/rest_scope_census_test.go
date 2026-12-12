@@ -69,7 +69,7 @@ func matchRESTScopeOrgID(_ *ast.File, stack []ast.Node) []string {
 	if !ok || sel.Sel.Name != "OrgID" {
 		return nil
 	}
-	if x, ok := sel.X.(*ast.Ident); !ok || x.Name != "claims" {
+	if x, ok := ast.Unparen(sel.X).(*ast.Ident); !ok || x.Name != "claims" {
 		return nil
 	}
 	if target := restScopeTarget(stack); target != "" {
@@ -145,7 +145,7 @@ func restScopeTarget(stack []ast.Node) string {
 }
 
 func restScopeCallee(fun ast.Expr) string {
-	switch f := fun.(type) {
+	switch f := ast.Unparen(fun).(type) {
 	case *ast.Ident:
 		return f.Name
 	case *ast.SelectorExpr:

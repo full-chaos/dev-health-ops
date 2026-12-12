@@ -848,7 +848,8 @@ func (p *planner) writeWalls(count, size int) {
 		}
 	}
 	for s := 1; s <= count; s++ {
-		p.out.WriteString(itoa(s) + "\t" + strconv.FormatFloat(wall2(cl[s], rl[s], sl[s], 0)/2, 'f', -1, 64) + "\n")
+		w := wall2(cl[s], rl[s], sl[s], 0) / 2
+		p.out.WriteString(itoa(s) + "\t" + strconv.FormatFloat(w, 'f', -1, 64) + "\n")
 	}
 }
 

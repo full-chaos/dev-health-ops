@@ -142,7 +142,8 @@ func TestPlan(c TestPlanConfig, in string) Result {
 	}
 	if c.Walls {
 		for i, w := range walls {
-			out.WriteString(itoa(i+1) + "\t" + NumString(math.Ceil(w)) + "\n")
+			leg := i + 1
+			out.WriteString(itoa(leg) + "\t" + NumString(math.Ceil(w)) + "\n")
 		}
 		return Result{Stdout: out.String(), Stderr: errs.String()}
 	}

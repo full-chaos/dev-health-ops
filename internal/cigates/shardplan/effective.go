@@ -67,7 +67,10 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 	parsed := map[string]map[string]weightsRow{}
 	for _, s := range []src{{TestPackagesTable, false, false}, {TestTestsTable, true, false}, {RaceTestsTable, true, true}} {
 		text := c.Artifact[s.name]
-		if (text == "" || c.Shares && s.name == TestTestsTable) && s.tests {
+		if s.tests && c.Shares && s.name == TestTestsTable {
+			continue
+		}
+		if text == "" && s.tests {
 			continue
 		}
 		if text == "" {

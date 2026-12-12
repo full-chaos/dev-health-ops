@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,7 @@ var emitterRule = astcensus.Rule{
 	Match:    matchEmitter,
 }
 
+// matchEmitter counts each reference once, called or held as a value (f := usersowned.Write).
 func matchEmitter(_ *ast.File, stack []ast.Node) []string {
 	switch n := stack[len(stack)-1].(type) {
 	case *ast.BasicLit:
@@ -45,19 +47,33 @@ func matchEmitter(_ *ast.File, stack []ast.Node) []string {
 			}
 		}
 		return kinds
-	case *ast.CallExpr:
-		switch fun := ast.Unparen(n.Fun).(type) {
-		case *ast.SelectorExpr:
-			if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && x.Name == "usersowned" && fun.Sel.Name == "Write" {
-				return []string{"call usersowned.Write"}
-			}
-		case *ast.Ident:
-			if fun.Name == "writeUsersOwned" {
-				return []string{"call writeUsersOwned"}
-			}
+	case *ast.SelectorExpr:
+		if x, ok := ast.Unparen(n.X).(*ast.Ident); ok && x.Name == "usersowned" && n.Sel.Name == "Write" {
+			return []string{"call usersowned.Write"}
+		}
+	case *ast.Ident:
+		if n.Name == "writeUsersOwned" && !isNameNotReference(stack, n) {
+			return []string{"call writeUsersOwned"}
 		}
 	}
 	return nil
+}
+
+// isNameNotReference is true for an identifier that is a declared name, the Sel of a selector or a keyed field.
+func isNameNotReference(stack []ast.Node, id *ast.Ident) bool {
+	switch p := stack[len(stack)-2].(type) {
+	case *ast.SelectorExpr:
+		return p.Sel == id
+	case *ast.FuncDecl:
+		return p.Name == id
+	case *ast.Field:
+		return slices.Contains(p.Names, id)
+	case *ast.ValueSpec:
+		return slices.Contains(p.Names, id)
+	case *ast.KeyValueExpr:
+		return p.Key == id
+	}
+	return false
 }
 
 // emitterRows are the only production sites that hold a users-switch reason code (users_not_owned, operation_moved) or

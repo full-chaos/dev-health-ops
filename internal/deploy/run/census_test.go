@@ -28,7 +28,7 @@ import (
 // ; & | ( ) { } < > $, backtick, quotes and backslash, so the pair is found after
 // ";", "&&", "|", "$(", "(" or quotes; a quoted lone shell name is refused too; (4) no dot import of os, os/exec or
 // syscall; (5) every exec.Command / exec.CommandContext call names its binary
-// with a string literal (the closed set of run.go). NOT pinned: a shell name with no -c style flag
+// with a string literal (the closed set of run.go); a bare reference to either is a site too. NOT pinned: a shell name with no -c style flag
 // right after it in a mixed literal (such as "sh run.sh"); test files;
 // reflect/unsafe/linkname/cgo calls; a shell name built from parts at run
 // time. A site is reported by file, function and kind; the one row is the
@@ -74,6 +74,29 @@ var censusRows = map[string]astcensus.Row{
 	},
 }
 
+var execNameArg = map[string]int{"Command": 0, "CommandContext": 1}
+
+// literalExecName reports whether the selector on top of stack is the callee of a call whose argument i is a string
+// literal. A reference that is no callee names no binary, so it is not a literal.
+func literalExecName(stack []ast.Node, i int) bool {
+	use := stack[len(stack)-1]
+	for p := len(stack) - 2; p >= 0; p-- {
+		switch parent := stack[p].(type) {
+		case *ast.ParenExpr:
+			use = parent
+			continue
+		case *ast.CallExpr:
+			if parent.Fun != use || len(parent.Args) <= i {
+				return false
+			}
+			lit, ok := ast.Unparen(parent.Args[i]).(*ast.BasicLit)
+			return ok && lit.Kind == token.STRING
+		}
+		return false
+	}
+	return false
+}
+
 func matchCensusSite(f *ast.File, stack []ast.Node) []string {
 	local := map[string]string{}
 	for _, im := range f.Imports {
@@ -97,24 +120,6 @@ func matchCensusSite(f *ast.File, stack []ast.Node) []string {
 		if path == "os/exec" {
 			kinds = append(kinds, "import os/exec")
 		}
-	case *ast.CallExpr:
-		sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr)
-		if !ok {
-			return nil
-		}
-		id, ok := ast.Unparen(sel.X).(*ast.Ident)
-		if !ok || local[id.Name] != "os/exec" {
-			return nil
-		}
-		at := map[string]int{"Command": 0, "CommandContext": 1}
-		if i, ok := at[sel.Sel.Name]; ok {
-			if len(x.Args) <= i {
-				return []string{"exec name not a literal"}
-			}
-			if lit, ok := ast.Unparen(x.Args[i]).(*ast.BasicLit); !ok || lit.Kind != token.STRING {
-				kinds = append(kinds, "exec name not a literal")
-			}
-		}
 	case *ast.SelectorExpr:
 		id, ok := ast.Unparen(x.X).(*ast.Ident)
 		if !ok {
@@ -126,6 +131,9 @@ func matchCensusSite(f *ast.File, stack []ast.Node) []string {
 		}
 		if slices.Contains(startFuncs[pkg], x.Sel.Name) {
 			kinds = append(kinds, "process start "+pkg+"."+x.Sel.Name)
+		}
+		if i, ok := execNameArg[x.Sel.Name]; ok && pkg == "os/exec" && !literalExecName(stack, i) {
+			kinds = append(kinds, "exec name not a literal")
 		}
 	case *ast.BasicLit:
 		if x.Kind != token.STRING {

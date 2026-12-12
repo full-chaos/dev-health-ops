@@ -246,11 +246,11 @@ func declaredNames(root ast.Node) map[string]bool {
 	return names
 }
 
-// isStoreCall is a method call named in storeCallNames; a call qualified by an imported package name (httpapi.Query) is
-// not one unless the function declares that name. A dot import is not resolved.
-func isStoreCall(scope fileScope, declared map[string]bool, call *ast.CallExpr) bool {
-	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-	if !ok || !slices.Contains(storeCallNames, sel.Sel.Name) {
+// isStoreRef is a selector named in storeCallNames, called or held as a value (q := db.Query); one qualified by an
+// imported package name (httpapi.Query) is not one unless the function declares that name. A dot import is not
+// resolved.
+func isStoreRef(scope fileScope, declared map[string]bool, sel *ast.SelectorExpr) bool {
+	if !slices.Contains(storeCallNames, sel.Sel.Name) {
 		return false
 	}
 	if recv, ok := ast.Unparen(sel.X).(*ast.Ident); ok && scope.packages[recv.Name] && !declared[recv.Name] {
@@ -383,9 +383,10 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 						c.problemList = append(c.problemList, fmt.Sprintf("%s %s: %s call passes %q, which is not a registry key", c.rel, fn, family, value))
 					}
 				}
-			} else if isStoreCall(scope, declared, call) {
-				stores = append(stores, call.Pos())
 			}
+		}
+		if sel, ok := n.(*ast.SelectorExpr); ok && isStoreRef(scope, declared, sel) {
+			stores = append(stores, sel.Pos())
 		}
 		key, ok := c.resolve(scope, n, use, parent)
 		if !ok {

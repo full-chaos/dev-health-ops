@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,19 +37,17 @@ var providerSelectionRule = astcensus.Rule{
 	Match:        matchProviderSelection,
 }
 
+// matchProviderSelection counts each reference once, called or held as a value (f := categorize.NewTypeSafeClient).
 func matchProviderSelection(_ *ast.File, stack []ast.Node) []string {
 	switch n := stack[len(stack)-1].(type) {
-	case *ast.CallExpr:
-		kind := ""
-		switch fn := ast.Unparen(n.Fun).(type) {
-		case *ast.SelectorExpr:
-			if pkg, ok := ast.Unparen(fn.X).(*ast.Ident); ok {
-				kind = pkg.Name + "." + fn.Sel.Name
+	case *ast.SelectorExpr:
+		if pkg, ok := ast.Unparen(n.X).(*ast.Ident); ok {
+			if kind := pkg.Name + "." + n.Sel.Name; providerSelectionNames[kind] {
+				return []string{kind}
 			}
-		case *ast.Ident:
-			kind = "-." + fn.Name
 		}
-		if providerSelectionNames[kind] {
+	case *ast.Ident:
+		if kind := "-." + n.Name; providerSelectionNames[kind] && !isNameNotReference(stack, n) {
 			return []string{kind}
 		}
 	case *ast.BasicLit:
@@ -59,6 +58,23 @@ func matchProviderSelection(_ *ast.File, stack []ast.Node) []string {
 		}
 	}
 	return nil
+}
+
+// isNameNotReference is true for an identifier that is a declared name, the Sel of a selector or a keyed field.
+func isNameNotReference(stack []ast.Node, id *ast.Ident) bool {
+	switch p := stack[len(stack)-2].(type) {
+	case *ast.SelectorExpr:
+		return p.Sel == id
+	case *ast.FuncDecl:
+		return p.Name == id
+	case *ast.Field:
+		return slices.Contains(p.Names, id)
+	case *ast.ValueSpec:
+		return slices.Contains(p.Names, id)
+	case *ast.KeyValueExpr:
+		return p.Key == id
+	}
+	return false
 }
 
 var providerSelectionRows = map[string]astcensus.Row{

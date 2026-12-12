@@ -501,10 +501,11 @@ func proseCore(text string, start, end int, keepMarks, cross bool) (int, int, in
 			i += w
 			continue
 		}
-		if at := proseMatchingOpener(stack, kind, size, closing, stopAt); at >= 0 {
+		at, stopped := proseMatchingOpener(text, stack, kind, size, closing, stopAt, i+size, end)
+		if at >= 0 {
 			pairs = append(pairs, prosePair{stack[at].start, stack[at].end, i, i + size})
 			stack = stack[:at]
-		} else if !closing {
+		} else if !closing && !stopped {
 			stack = append(stack, proseOpener{kind, i, i + size})
 		}
 		i += size
@@ -536,23 +537,29 @@ func proseCore(text string, start, end int, keepMarks, cross bool) (int, int, in
 }
 
 // proseMatchingOpener: a closer never reaches past an open quote or a directional opener at or after stopAt;
-// a toggle pairs with its own run.
-func proseMatchingOpener(stack []proseOpener, kind, size int, closing bool, stopAt int) int {
+// a toggle pairs with its own run. A closer that meets a toggle opener at or after stopAt whose own
+// closer follows before end is stopped: it is a value byte, not an opener.
+func proseMatchingOpener(
+	text string, stack []proseOpener, kind, size int, closing bool, stopAt, next, end int,
+) (int, bool) {
 	toggle := proseMarks[kind].toggle
 	if !closing && !toggle {
-		return -1
+		return -1, false
 	}
 	for k := len(stack) - 1; k >= 0; k-- {
 		o := stack[k]
 		if o.kind == kind && (!toggle || o.end-o.start == size) {
-			return k
+			return k, false
 		}
 		other := proseMarks[o.kind].toggle
+		if other && o.start >= stopAt && strings.Contains(text[next:end], proseMarks[o.kind].close) {
+			return -1, true
+		}
 		if (!toggle && other) || (!other && o.start >= stopAt) {
-			return -1
+			return -1, false
 		}
 	}
-	return -1
+	return -1, false
 }
 
 // proseMarkAt: a run of one toggle char is one mark ("**"); an apostrophe (' or ’) inside a word is no mark.

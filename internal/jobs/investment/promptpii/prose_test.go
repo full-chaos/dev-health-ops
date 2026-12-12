@@ -45,6 +45,9 @@ func TestProseCloserStopsAtAValueOpener(t *testing.T) {
 		{"curly closer crosses a curly opener", "“The password is ‘abcd1234”tail5678’”", "“The password is ‘[REDACTED]’”", Counts{Credentials: 1}},
 		{"straight closer crosses a curly opener", "\"The password is ‘abcd1234\"tail5678’\"", "\"The password is [REDACTED]", Counts{Credentials: 1}},
 		{"nested curly pair", "the password is ‘abcd1234’ ok", "the password is ‘[REDACTED]’ ok", Counts{Credentials: 1}},
+		{"straight closer crosses a backquote", "\"The password is `abcd1234\"tail5678`\"", "\"The password is `[REDACTED]`\"", Counts{Credentials: 1}},
+		{"straight closer crosses a single quote", "\"The password is 'abcd1234\"tail5678'\"", "\"The password is '[REDACTED]'\"", Counts{Credentials: 1}},
+		{"straight closer crosses a star", "\"The password is *abcd1234\"tail5678*\"", "\"The password is *[REDACTED]*\"", Counts{Credentials: 1}},
 	})
 }
 

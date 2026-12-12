@@ -12,6 +12,9 @@
 //	shardplan test-unweighted-slow [flags] PLAN LOG ci/go_test_unweighted_slow.awk
 //	shardplan split-manifest -target T -manifest F  load_*_test_shard_manifest of ci/check_go.sh
 //	shardplan split-plan [flags] < tests          plan_providersync_test_shards / plan_split_test_shards
+//	shardplan integration-check [flags] < packages    the checks of plan_integration_shards and plan_integration_split_units
+//	shardplan integration-plan [flags] < packages     the split units, placement and print of plan_integration_shards
+//	shardplan integration-matrix [flags]              emit_integration_shard_matrix and load_affected_selection
 //
 // A table flag names a file; a missing file reads as empty, as awk's getline reads it. The program imports the standard
 // library and shardplan only (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
@@ -33,7 +36,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|weights-effective|test-plan|test-split-rows|test-unweighted-slow|split-manifest|split-plan [flags]"
+const usage = "usage: shardplan plan|cut|providersync|missing-rows|unweighted-slow|weights-merge|weights-effective|test-plan|test-split-rows|test-unweighted-slow|split-manifest|split-plan|integration-check|integration-plan|integration-matrix [flags]"
 
 // readTable is the table a flag names: its text, or empty when the file cannot be read.
 func readTable(path string) shardplan.Table {
@@ -89,6 +92,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runSplitManifest(fs, args[1:], stdout, stderr)
 	case "split-plan":
 		return runSplitPlan(fs, args[1:], stdin, stdout, stderr)
+	case "integration-check":
+		return runIntegrationCheck(fs, args[1:], stdin, stdout, stderr)
+	case "integration-plan":
+		return runIntegrationPlan(fs, args[1:], stdin, stdout, stderr)
+	case "integration-matrix":
+		return runIntegrationMatrix(fs, args[1:], stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "shardplan: unknown verb %q\n%s\n", verb, usage)
 	return 2

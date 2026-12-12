@@ -32,12 +32,19 @@ func matchResponseBodyTouch(_ *ast.File, stack []ast.Node) []string {
 	if !ok || body.Sel.Name != "Body" {
 		return nil
 	}
-	ident, ok := body.X.(*ast.Ident)
+	ident, ok := ast.Unparen(body.X).(*ast.Ident)
 	if !ok || !responseNames[ident.Name] {
 		return nil
 	}
-	if len(stack) >= 2 {
-		if parent, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && parent.Sel.Name == "Close" && parent.X == body {
+	up := len(stack) - 2
+	for up >= 0 {
+		if _, paren := stack[up].(*ast.ParenExpr); !paren {
+			break
+		}
+		up--
+	}
+	if up >= 0 {
+		if parent, ok := stack[up].(*ast.SelectorExpr); ok && parent.Sel.Name == "Close" && ast.Unparen(parent.X) == body {
 			return nil
 		}
 	}

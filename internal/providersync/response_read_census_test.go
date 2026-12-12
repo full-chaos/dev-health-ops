@@ -44,15 +44,15 @@ func matchBodyRead(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	selector, ok := call.Fun.(*ast.SelectorExpr)
+	selector, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return nil
 	}
-	pkg, ok := selector.X.(*ast.Ident)
+	pkg, ok := ast.Unparen(selector.X).(*ast.Ident)
 	if !ok || !((pkg.Name == "io" && selector.Sel.Name == "ReadAll") || (pkg.Name == "json" && selector.Sel.Name == "NewDecoder") || (pkg.Name == "io" && selector.Sel.Name == "Copy")) {
 		return nil
 	}
-	if pkg.Name == "io" && selector.Sel.Name == "Copy" && len(call.Args) > 0 && isIODiscard(call.Args[0]) {
+	if pkg.Name == "io" && selector.Sel.Name == "Copy" && len(call.Args) > 0 && isIODiscard(ast.Unparen(call.Args[0])) {
 		return nil // a drain into io.Discard reads no payload
 	}
 	reads := false
@@ -69,11 +69,11 @@ func matchBodyRead(_ *ast.File, stack []ast.Node) []string {
 }
 
 func isIODiscard(expr ast.Expr) bool {
-	selector, ok := expr.(*ast.SelectorExpr)
+	selector, ok := ast.Unparen(expr).(*ast.SelectorExpr)
 	if !ok || selector.Sel.Name != "Discard" {
 		return false
 	}
-	pkg, ok := selector.X.(*ast.Ident)
+	pkg, ok := ast.Unparen(selector.X).(*ast.Ident)
 	return ok && pkg.Name == "io"
 }
 
@@ -184,7 +184,29 @@ var responseReadDirFloors = map[string]int{
 }
 
 func pinProblems(root string, rule astcensus.Rule) []string {
-	return nil
+	dirs := make([]string, 0, len(responseReadDirFloors))
+	for dir := range responseReadDirFloors {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	var out []string
+	for _, dir := range dirs {
+		if !slicesContains(rule.Dirs, dir) {
+			out = append(out, dir+": not a dir of the census rule")
+			continue
+		}
+		one := rule
+		one.Dirs = []string{dir}
+		_, files, err := astcensus.Scan(root, one)
+		if err != nil {
+			out = append(out, dir+": "+err.Error())
+			continue
+		}
+		if files < responseReadDirFloors[dir] {
+			out = append(out, fmt.Sprintf("%s: scanned %d files, want at least %d", dir, files, responseReadDirFloors[dir]))
+		}
+	}
+	return out
 }
 
 func TestResponseReadCensusReadsEachListedDir(t *testing.T) {

@@ -31,8 +31,8 @@ func matchDoCall(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Do" {
-		return []string{"call " + types.ExprString(sel.X) + ".Do"}
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "Do" {
+		return []string{"call " + types.ExprString(ast.Unparen(sel.X)) + ".Do"}
 	}
 	return nil
 }

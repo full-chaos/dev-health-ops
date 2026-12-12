@@ -1,6 +1,7 @@
 package syncadmin
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -203,11 +204,11 @@ type targetWriterCaller struct {
 // storedTargetWriterCallers is every Go function of the production tree that
 // calls a function of storedTargetWriters, with the list it hands over.
 var storedTargetWriterCallers = map[string]targetWriterCaller{
-	"internal/api/syncadmin.createSyncConfigTx":       {false, "the create: the submitted list, for the config the request creates"},
-	"internal/api/syncadmin.batchCreateSyncConfigsTx": {false, "the batch create: the submitted list, for the config the request creates"},
-	"internal/api/syncadmin.updateSyncConfigTx": {false, "the save: for the config of the request, the list its gate read (the submitted targets " +
+	"internal/api/syncadmin.handlers.createSyncConfigTx":       {false, "the create: the submitted list, for the config the request creates"},
+	"internal/api/syncadmin.handlers.batchCreateSyncConfigsTx": {false, "the batch create: the submitted list, for the config the request creates"},
+	"internal/api/syncadmin.handlers.updateSyncConfigTx": {false, "the save: for the config of the request, the list its gate read (the submitted targets " +
 		"that were stored or that the save adds when its rows own the selection, else the submitted list)"},
-	"internal/api/syncadmin.cascadeToChildren": {true, "the save of a parent: for each child, the list the save stored on the parent"},
+	"internal/api/syncadmin.handlers.cascadeToChildren": {true, "the save of a parent: for each child, the list the save stored on the parent"},
 }
 
 // submittedListField is the field of the decoded request body that holds the
@@ -215,7 +216,8 @@ var storedTargetWriterCallers = map[string]targetWriterCaller{
 const submittedListField = "syncTargets"
 
 type gateCensus struct {
-	// calls: every function -> the names of every function it calls.
+	// calls: every function ("<dir>.<Recv.Name or Name>") -> the names of
+	// every function it calls.
 	calls map[string]map[string]bool
 	// fields: function -> the names of every field or method it selects.
 	fields map[string]map[string]bool
@@ -258,7 +260,7 @@ func scanGateCensus(t *testing.T, repoRoot string, roots ...string) gateCensus {
 					}
 					return true
 				})
-				qualified := filepath.ToSlash(relative) + "." + function.Name.Name
+				qualified := filepath.ToSlash(relative) + "." + astcensus.FuncName(function)
 				census.calls[qualified] = called
 				census.fields[qualified] = selected
 			}
@@ -316,15 +318,21 @@ func functionOfKey(key string) string {
 }
 
 // writerCalleeNames is the bare name of each production writer of rows: a call
-// is matched by its bare name (callName).
+// is matched by its bare name (callName), so two production writers of one
+// bare name are refused: a caller of one would count as a caller of the other.
 func writerCalleeNames(rows map[string]astcensus.Row) (map[string]bool, error) {
 	names := map[string]bool{}
+	production := 0
 	for key := range rows {
 		// A test seed is no production writer: its callers are tests.
 		if !strings.HasPrefix(key, "internal/testsupport/") {
+			production++
 			function := functionOfKey(key)
 			names[function[strings.LastIndex(function, ".")+1:]] = true
 		}
+	}
+	if len(names) != production {
+		return nil, fmt.Errorf("%d production writers reduce to %d bare names: a caller of one would count as a caller of the other", production, len(names))
 	}
 	return names, nil
 }
@@ -375,7 +383,7 @@ func TestEveryWriterOfTheStoredTargetListIsNamed(t *testing.T) {
 			"A new caller is named here with the list it hands over; one that writes a list to a config other than the one "+
 			"the request names must write the list the save stored, never the submitted list (CHAOS-8816).", got, want)
 	}
-	if toAnotherConfig == 0 || !census.fields["internal/api/syncadmin.updateSyncConfigTx"][submittedListField] {
+	if toAnotherConfig == 0 || !census.fields["internal/api/syncadmin.handlers.updateSyncConfigTx"][submittedListField] {
 		t.Fatal("no named caller writes to another config, or the save does not read the submitted list by the field " +
 			submittedListField + ": the check below measured nothing")
 	}

@@ -1,0 +1,83 @@
+package promptpii
+
+import "testing"
+
+type proseRow struct {
+	name   string
+	in     string
+	want   string
+	counts Counts
+}
+
+func checkProseRows(t *testing.T, rows []proseRow) {
+	t.Helper()
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewFilter()
+			if got := f.Text(tc.in); got != tc.want || f.Counts() != tc.counts {
+				t.Fatalf("Text(%q) = %q %+v, want %q %+v", tc.in, got, f.Counts(), tc.want, tc.counts)
+			}
+			again := NewFilter()
+			if twice := again.Text(tc.want); twice != tc.want || again.Counts().Total() != 0 {
+				t.Fatalf("not idempotent: %q -> %q (counts %+v)", tc.want, twice, again.Counts())
+			}
+		})
+	}
+}
+
+func TestProseTrailingMarkCountsTowardTheMinimum(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"outer straight quote", "The note says \"the password is abc1234! until Monday\"", "The note says \"the password is [REDACTED] until Monday\"", Counts{Credentials: 1}},
+		{"outer curly quote", "The note says “the password is abc1234! until Monday”", "The note says “the password is [REDACTED] until Monday”", Counts{Credentials: 1}},
+		{"outer parentheses", "The note says (the password is abc1234! until Monday)", "The note says (the password is [REDACTED] until Monday)", Counts{Credentials: 1}},
+		{"outer star run", "The note says *the password is abc1234! until Monday*", "The note says *the password is [REDACTED] until Monday*", Counts{Credentials: 1}},
+		{"no wrapper", "the password is abc1234! until Monday", "the password is [REDACTED] until Monday", Counts{Credentials: 1}},
+		{"exempt date keeps its period", "The token was reset on 2026-10-13.", "The token was reset on 2026-10-13.", Counts{}},
+		{"exempt time keeps its period", "The token expires at 12:30.", "The token expires at 12:30.", Counts{}},
+		{"exempt version keeps its period", "The token is set to v1.2.", "The token is set to v1.2.", Counts{}},
+		{"exempt grouped number keeps its period", "the secret is 1,234.", "the secret is 1,234.", Counts{}},
+		{"too short even with the mark", "the password is abc123.", "the password is abc123.", Counts{}},
+	})
+}
+
+func TestProseCloserStopsAtAValueOpener(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"curly closer crosses a curly opener", "“The password is ‘abcd1234”tail5678’”", "“The password is ‘[REDACTED]’”", Counts{Credentials: 1}},
+		{"straight closer crosses a curly opener", "\"The password is ‘abcd1234\"tail5678’\"", "\"The password is [REDACTED]", Counts{Credentials: 1}},
+		{"nested curly pair", "the password is ‘abcd1234’ ok", "the password is ‘[REDACTED]’ ok", Counts{Credentials: 1}},
+	})
+}
+
+func TestProseRejectedValueKeepsLaterWords(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"label covers the first value", "The password is service2-token: set to abcd1234", "The password is service2-token: [REDACTED] to [REDACTED]", Counts{Credentials: 2}},
+		{"chosen value is itself a credential word", "The secret is key9_token: now set to efgh5678", "The secret is [REDACTED]: now set to [REDACTED]", Counts{Credentials: 2}},
+	})
+}
+
+func TestProseWrapperTouchesTheLabelEdit(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"double quotes", "the token: is:\"abcd1234\"", "the token: [REDACTED]", Counts{Credentials: 1}},
+		{"single quotes", "the token: is:'abcd1234'", "the token: [REDACTED]", Counts{Credentials: 1}},
+		{"parentheses", "the token: is:(abcd1234)", "the token: [REDACTED]", Counts{Credentials: 1}},
+	})
+}
+
+func TestProseTouchMergeKeepsTheGrownBounds(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"phone crosses the value end", "the token: is:,+15551234 567", "the token: [REDACTED]", Counts{Credentials: 1}},
+		{"email crosses a cut closer", "'the token: is:\"abcd1234'x@example.com", "'the token: [REDACTED]", Counts{Credentials: 1}},
+	})
+}
+
+func TestProseLongerValueFallsBackToTheShorterCut(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"label glued after the crossed closer", "“The password is (abcd1234”token=zz99", "“The password is [REDACTED]”token=[REDACTED]", Counts{Credentials: 2}},
+	})
+}
+
+func TestProseNamedLimits(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"over: a short value keeps its trailing sentence mark", "the password is abc1234.", "the password is [REDACTED]", Counts{Credentials: 1}},
+	})
+}

@@ -73,9 +73,13 @@ var proseMarks = []proseMark{{"(", ")", false}, {"<", ">", false}, {"“", "”"
 // prosePart is a run of a White_Space word, cut at zero-width chars and after ":".
 type prosePart struct{ start, end, wordStart int }
 
+// proseSpan is a value to render; wstart, wend are its bounds before the wrapper is peeled.
+// alt is the shorter cut a closer crossing a value opener gives, tried when the value is dropped.
 type proseSpan struct {
-	start, end int
-	counted    bool
+	start, end   int
+	wstart, wend int
+	counted      bool
+	alt          *proseSpan
 }
 
 type proseOpener struct{ kind, start, end int }
@@ -90,7 +94,7 @@ func wordSet(words ...string) map[string]bool {
 	return set
 }
 
-// proseCandidates returns each prose credential value of text; a rejected value does not hide the words in it.
+// proseCandidates returns each prose credential value of text; no value hides the credential words in it.
 func proseCandidates(text string, cutAllowed bool) []proseSpan {
 	if !mayHoldProseCredential(strings.ToLower(text)) {
 		return nil
@@ -109,17 +113,31 @@ func proseCandidates(text string, cutAllowed bool) []proseSpan {
 		if n := strings.IndexFunc(text[start:], unicode.IsSpace); n >= 0 {
 			end = start + n
 		}
-		coreStart, coreEnd := proseCore(text, start, end)
-		counted, ok := proseValueChosen(text[coreStart:coreEnd], cutAllowed)
+		v, ok := proseValue(text, start, end, cutAllowed, false)
+		short, shortOK := proseValue(text, start, end, cutAllowed, true)
+		switch {
+		case ok && shortOK && short != v:
+			v.alt = &short
+		case !ok && shortOK:
+			v, ok = short, true
+		}
 		if !ok {
 			continue
 		}
-		found = append(found, proseSpan{coreStart, coreEnd, counted})
-		for i+1 < len(parts) && parts[i+1].start < end {
-			i++
-		}
+		found = append(found, v)
 	}
 	return found
+}
+
+// proseValue cuts and decides one value; a value too short once its trailing marks are cut keeps them.
+func proseValue(text string, start, end int, cutAllowed, cross bool) (proseSpan, bool) {
+	coreStart, coreEnd, wStart, wEnd := proseCore(text, start, end, false, cross)
+	counted, ok := proseValueChosen(text[coreStart:coreEnd], cutAllowed)
+	if !ok && proseCutShort(text[coreStart:coreEnd]) {
+		coreStart, coreEnd, wStart, wEnd = proseCore(text, start, end, true, cross)
+		counted, ok = proseValueChosen(text[coreStart:coreEnd], cutAllowed)
+	}
+	return proseSpan{start: coreStart, end: coreEnd, wstart: wStart, wend: wEnd, counted: counted}, ok
 }
 
 // decideProse drops a value a labeled match covers or a pass span holds whole; spans it holds,
@@ -128,42 +146,57 @@ func decideProse(found []proseSpan, spans []piiSpan, extents [][2]int) ([]proseS
 	dropped := make([]bool, len(spans))
 	var chosen []proseSpan
 	for _, v := range found {
-		if intersectsAny(v, extents) {
-			continue
+		grown, merged, ok := proseGrow(v, spans, extents, dropped, chosen)
+		if !ok && v.alt != nil {
+			grown, merged, ok = proseGrow(*v.alt, spans, extents, dropped, chosen)
 		}
-		var merged []int
-		held := false
-		for grown := true; grown && !held; {
-			grown = false
-			for i, s := range spans {
-				if dropped[i] || s.class == classCredential || slices.Contains(merged, i) || s.end <= v.start || v.end <= s.start {
-					continue
-				}
-				if s.start <= v.start && v.end <= s.end {
-					held = true
-					break
-				}
-				merged = append(merged, i)
-				if s.start < v.start || s.end > v.end {
-					v.start, v.end, grown = min(v.start, s.start), max(v.end, s.end), true
-				}
-			}
-		}
-		for i, s := range spans {
-			if !held && !dropped[i] && s.class == classCredential && (s.end == v.start || v.end == s.start) {
-				merged = append(merged, i)
-				v.start, v.end = min(v.start, s.start), max(v.end, s.end)
-			}
-		}
-		if held || overlapsChosen(v, chosen) {
+		if !ok {
 			continue
 		}
 		for _, i := range merged {
 			dropped[i] = true
 		}
-		chosen = append(chosen, v)
+		chosen = append(chosen, grown)
 	}
 	return chosen, dropped
+}
+
+// proseGrow grows v over the spans it overlaps or (a credential) touches; ok is false when v is dropped.
+func proseGrow(
+	v proseSpan, spans []piiSpan, extents [][2]int, dropped []bool, chosen []proseSpan,
+) (proseSpan, []int, bool) {
+	if intersectsAny(v, extents) {
+		return v, nil, false
+	}
+	var merged []int
+	held := false
+	for grown := true; grown && !held; {
+		grown = false
+		for i, s := range spans {
+			if dropped[i] || s.class == classCredential || slices.Contains(merged, i) || s.end <= v.start || v.end <= s.start {
+				continue
+			}
+			if s.start <= v.start && v.end <= s.end {
+				held = true
+				break
+			}
+			merged = append(merged, i)
+			if s.start < v.start || s.end > v.end {
+				v.start, v.end, grown = min(v.start, s.start), max(v.end, s.end), true
+			}
+		}
+	}
+	for i, s := range spans {
+		touches := s.end == v.wstart || s.end == v.start || v.wend == s.start || v.end == s.start
+		if !held && !dropped[i] && s.class == classCredential && touches {
+			merged = append(merged, i)
+			v.start, v.end = min(v.start, v.wstart, s.start), max(v.end, v.wend, s.end)
+		}
+	}
+	if held || overlapsChosen(v, chosen) {
+		return v, nil, false
+	}
+	return v, merged, true
 }
 
 func overlapsChosen(v proseSpan, chosen []proseSpan) bool {
@@ -409,9 +442,29 @@ func proseValueStart(text string, parts []prosePart, j int) int {
 	return -1
 }
 
+// proseCutShort: a value too short only once its trailing sentence marks are cut keeps them.
+// Named limit: such a value is then redacted with its mark ("the password is abc1234." -> "the password is [REDACTED]").
+func proseCutShort(core string) bool {
+	if len(core) >= proseValueMinBytes || strings.IndexFunc(core, unicode.IsDigit) < 0 {
+		return false
+	}
+	for _, exempt := range proseExemptions {
+		if exempt.MatchString(core) {
+			return false
+		}
+	}
+	return true
+}
+
 // proseCore: a closer of an opener before the value ends it; marks inside a pair stay value bytes.
-func proseCore(text string, start, end int) (int, int) {
+// It returns the peeled value and its bounds before the peel; keepMarks keeps trailing sentence marks;
+// cross lets a closer cross a directional opener the value opened (the shorter cut).
+func proseCore(text string, start, end int, keepMarks, cross bool) (int, int, int, int) {
 	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
+	stopAt := start
+	if cross {
+		stopAt = end
+	}
 	var stack []proseOpener
 	var pairs []prosePair
 	for i := lineStart; i < end; {
@@ -421,7 +474,7 @@ func proseCore(text string, start, end int) (int, int) {
 			i += w
 			continue
 		}
-		if at := proseMatchingOpener(stack, kind, size, closing); at >= 0 {
+		if at := proseMatchingOpener(stack, kind, size, closing, stopAt); at >= 0 {
 			pairs = append(pairs, prosePair{stack[at].start, stack[at].end, i, i + size})
 			stack = stack[:at]
 		} else if !closing {
@@ -433,7 +486,7 @@ func proseCore(text string, start, end int) (int, int) {
 	for _, o := range stack {
 		openInValue = openInValue || o.start >= start
 	}
-	if !openInValue {
+	if !openInValue && !keepMarks {
 		end = start + len(strings.TrimRight(text[start:end], proseSentenceEnd))
 	}
 	for _, p := range pairs {
@@ -442,6 +495,7 @@ func proseCore(text string, start, end int) (int, int) {
 			break
 		}
 	}
+	wStart, wEnd := start, end
 	for peeled := true; peeled; {
 		peeled = false
 		for _, p := range pairs {
@@ -451,11 +505,12 @@ func proseCore(text string, start, end int) (int, int) {
 			}
 		}
 	}
-	return start, end
+	return start, end, wStart, wEnd
 }
 
-// proseMatchingOpener: a closer never reaches past an open quote; a toggle pairs with its own run.
-func proseMatchingOpener(stack []proseOpener, kind, size int, closing bool) int {
+// proseMatchingOpener: a closer never reaches past an open quote or a directional opener at or after stopAt;
+// a toggle pairs with its own run.
+func proseMatchingOpener(stack []proseOpener, kind, size int, closing bool, stopAt int) int {
 	toggle := proseMarks[kind].toggle
 	if !closing && !toggle {
 		return -1
@@ -465,7 +520,8 @@ func proseMatchingOpener(stack []proseOpener, kind, size int, closing bool) int 
 		if o.kind == kind && (!toggle || o.end-o.start == size) {
 			return k
 		}
-		if !toggle && proseMarks[o.kind].toggle {
+		other := proseMarks[o.kind].toggle
+		if (!toggle && other) || (!other && o.start >= stopAt) {
 			return -1
 		}
 	}

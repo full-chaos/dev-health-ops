@@ -31,6 +31,8 @@ const ssoDir = "internal/api/sso"
 // The feature-key gate census: a function that names a registry feature key (a literal or a package-level const holding
 // one) must call a licensing gate before its first store call, or be a listed row.
 
+var versioned = regexp.MustCompile("^v[0-9]+$")
+
 var featureConstName = regexp.MustCompile("(?i)feature(key)?$")
 
 var storeCallNames = []string{"Query", "QueryRow", "Exec", "Begin", "BeginTx", "SendBatch", "CopyFrom"}
@@ -128,22 +130,29 @@ func stringLiteral(e ast.Expr) (string, bool) {
 // fileScope is what a gate call and a const reference resolve against: the file's package dir and its imports of
 // packages of this module (local name to repo-relative dir).
 type fileScope struct {
-	dir     string
-	imports map[string]string
+	dir      string
+	imports  map[string]string
+	packages map[string]bool
 }
 
 func newFileScope(dir string, f *ast.File) fileScope {
-	scope := fileScope{dir: dir, imports: map[string]string{}}
+	scope := fileScope{dir: dir, imports: map[string]string{}, packages: map[string]bool{}}
 	for _, spec := range f.Imports {
 		got, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || !strings.HasPrefix(got, modulePath+"/") {
+		if err != nil {
 			continue
 		}
 		name := path.Base(got)
+		if versioned.MatchString(name) {
+			name = path.Base(path.Dir(got))
+		}
 		if spec.Name != nil {
 			name = spec.Name.Name
 		}
-		scope.imports[name] = strings.TrimPrefix(got, modulePath+"/")
+		scope.packages[name] = true
+		if strings.HasPrefix(got, modulePath+"/") {
+			scope.imports[name] = strings.TrimPrefix(got, modulePath+"/")
+		}
 	}
 	return scope
 }
@@ -185,14 +194,17 @@ func licensingGate(name string) string {
 	return ""
 }
 
-func isStoreCall(call *ast.CallExpr) bool {
-	switch fun := call.Fun.(type) {
-	case *ast.Ident:
-		return slices.Contains(storeCallNames, fun.Name)
-	case *ast.SelectorExpr:
-		return slices.Contains(storeCallNames, fun.Sel.Name)
+// isStoreCall is a method call named in storeCallNames; a call qualified by an imported package name (httpapi.Query) is
+// not one. A dot import is not resolved.
+func isStoreCall(scope fileScope, call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || !slices.Contains(storeCallNames, sel.Sel.Name) {
+		return false
 	}
-	return false
+	if recv, ok := sel.X.(*ast.Ident); ok && scope.packages[recv.Name] {
+		return false
+	}
+	return true
 }
 
 func isFeatureLabelKey(e ast.Expr) bool {
@@ -294,6 +306,7 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 	scope := newFileScope(c.dir, f)
 	var uses, gateArgs []string
 	var gates, stores []token.Pos
+	var gateFamilies []string
 	var stack []ast.Node
 	ast.Inspect(root, func(n ast.Node) bool {
 		if n == nil {
@@ -308,12 +321,13 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 		if call, ok := n.(*ast.CallExpr); ok {
 			if family := gateFamily(scope, call); family != "" {
 				gates = append(gates, call.Pos())
+				gateFamilies = append(gateFamilies, family)
 				for _, arg := range call.Args {
 					if value, ok := stringLiteral(arg); ok && !c.keys[value] {
 						c.problemList = append(c.problemList, fmt.Sprintf("%s %s: %s call passes %q, which is not a registry key", c.rel, fn, family, value))
 					}
 				}
-			} else if isStoreCall(call) {
+			} else if isStoreCall(scope, call) {
 				stores = append(stores, call.Pos())
 			}
 		}
@@ -331,8 +345,8 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 		}
 		return true
 	})
-	if len(uses) == 0 {
-		return gateArgs
+	if len(uses) == 0 && len(gateArgs) == 0 {
+		return nil
 	}
 	c.uses += len(uses)
 	firstStore := token.Pos(0)
@@ -343,9 +357,14 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 	}
 	for _, pos := range gates {
 		if firstStore == 0 || pos < firstStore {
-			c.gated++
+			if len(uses) > 0 {
+				c.gated++
+			}
 			return gateArgs
 		}
+	}
+	if len(gateArgs) > 0 {
+		gateArgs = append(gateArgs, "order:"+gateFamilies[0])
 	}
 	return append(gateArgs, uses...)
 }
@@ -451,7 +470,8 @@ func TestGateCensusPlantsAreSeen(t *testing.T) {
 		got := plantProblems(t, map[string]string{"internal/x/x.go": src}, rows)
 		wantProblems(t, got,
 			astcensus.Key("internal/x/x.go", "Ungated", "plant_alpha")+": found 1, no row",
-			astcensus.Key("internal/x/x.go", "StoreFirst", "plant_alpha")+": found 1, no row")
+			astcensus.Key("internal/x/x.go", "StoreFirst", "plant_alpha")+": found 1, no row",
+			astcensus.Key("internal/x/x.go", "StoreFirst", "order:OrgHasFeature")+": found 1, no row")
 	})
 	t.Run("a const named like a feature key with a non-registry value and a gate literal outside the registry are findings", func(t *testing.T) {
 		src := "package x\n\nimport \"" + licensingImport + "\"\n\nconst fooFeature = \"not_a_feature\"\n\n" +
@@ -515,6 +535,32 @@ func TestGateCensusPlantsAreSeen(t *testing.T) {
 		if strings.Contains(strings.Join(got, "\n"), rowOf("First")) {
 			t.Errorf("problems = %q, name the intact function's row", got)
 		}
+	})
+	t.Run("a function whose only key occurrence is a gate argument is order-checked", func(t *testing.T) {
+		rel := "internal/x/x.go"
+		src := plantHeader +
+			"func StoreFirst(ctx Ctx, db DB, org string) {\n\tdb.QueryRow(ctx, \"select\")\n\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n}\n\n" +
+			"func GatedFirst(ctx Ctx, db DB, org string) {\n\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n\tdb.QueryRow(ctx, \"select\")\n}\n"
+		gateRow := astcensus.Row{Count: 1, Why: "the gate call"}
+		rows := map[string]astcensus.Row{
+			astcensus.Key(rel, "StoreFirst", "gate:OrgHasFeature:plant_alpha"): gateRow,
+			astcensus.Key(rel, "GatedFirst", "gate:OrgHasFeature:plant_alpha"): gateRow,
+		}
+		got := plantProblems(t, map[string]string{rel: src}, rows)
+		wantProblems(t, got, astcensus.Key(rel, "StoreFirst", "order:OrgHasFeature")+": found 1, no row")
+	})
+	t.Run("a package-qualified Query before the gate is no store call and a method Query is", func(t *testing.T) {
+		rel := "internal/x/x.go"
+		src := "package x\n\nimport (\n\t\"example.test/httpapi\"\n\t\"" + licensingImport + "\"\n)\n\nconst plantFeature = \"plant_alpha\"\n\n" +
+			"func PkgQuery(ctx Ctx, db DB, org string, r R) {\n\thttpapi.Query(r)\n\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n}\n\n" +
+			"func MethodQuery(ctx Ctx, db DB, org string, r R) {\n\tdb.Query(r)\n\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n}\n"
+		gateRow := astcensus.Row{Count: 1, Why: "the gate call"}
+		rows := map[string]astcensus.Row{
+			astcensus.Key(rel, "PkgQuery", "gate:OrgHasFeature:plant_alpha"):    gateRow,
+			astcensus.Key(rel, "MethodQuery", "gate:OrgHasFeature:plant_alpha"): gateRow,
+		}
+		got := plantProblems(t, map[string]string{rel: src}, rows)
+		wantProblems(t, got, astcensus.Key(rel, "MethodQuery", "order:OrgHasFeature")+": found 1, no row")
 	})
 	t.Run("a walk under its floors is a finding", func(t *testing.T) {
 		root := t.TempDir()
@@ -642,6 +688,12 @@ func TestGateCensusCountsOnlyConstRefsAndCallArgLiterals(t *testing.T) {
 	})
 }
 
+const whyOrderTokenLookup = "the QueryRow is the token lookup that finds the org the gate needs; bumpLastUsed writes last_used before the gate (CHAOS-15384)"
+
+const whyOrderRowLock = "the FOR UPDATE row lock is taken before the licensing read on purpose: the decision is made under the lock"
+
+const whyOrderOrgLookup = "the QueryRow finds the org that FeatureFlagState needs"
+
 const whyGateCall = "the gate call: a removed or moved gate call leaves this row stale"
 
 const whyScheduledJobsName = "the literal is the scheduled_jobs table name in an error label or a proof case, not the feature key"
@@ -674,6 +726,10 @@ func addRows(rows map[string]astcensus.Row, rel, fn, why string, keys ...string)
 // without a licensing gate before its first store call, one row per file, function and kind with its count and reason.
 func gateRows() map[string]astcensus.Row {
 	rows := map[string]astcensus.Row{}
+	addRows(rows, "internal/api/externalingest/auth.go", "Deps.requireIngestScope", whyOrderTokenLookup, "order:Store.Decide")
+	addRows(rows, "internal/apiservice/admin/llmsettings.go", "handlers.byoLLMAccessOrg", whyOrderOrgLookup, "order:FeatureFlagState")
+	addRows(rows, "internal/scheduler/sync/materializer.go", "canonicalIncidentDecisionForUpdateViaLicensing", whyOrderRowLock,
+		"order:LoadState/Decide")
 	addRows(rows, "internal/api/externalingest/auth.go", "Deps.requireIngestScope", whyGateCall,
 		"gate:Store.Decide:customer_push_ingest")
 	addRows(rows, "internal/api/externalingest/handlers.go", "Deps.handleAcceptBatch", whyGateCall,

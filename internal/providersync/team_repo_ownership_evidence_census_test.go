@@ -194,7 +194,7 @@ func matchTeamRepoOwnershipRemoval(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	if teamRepoOwnershipRemoveStatic.MatchString(text) || (teamRepoOwnershipRemoveDynamic.MatchString(text) && teamRepoOwnershipRemoveVerb.MatchString(text)) {
+	if teamRepoOwnershipRemoveStatic.MatchString(text) || (teamRepoOwnershipRemoveDynamic.MatchString(text) && teamRepoOwnershipChainRemoves(stack)) {
 		return []string{teamRepoOwnershipRemoveKind}
 	}
 	if strings.HasPrefix(lit.Value, `"`) && teamRepoOwnershipRemoveHead.MatchString(text) && teamRepoOwnershipEndsLeftOperand(stack) &&
@@ -204,18 +204,19 @@ func matchTeamRepoOwnershipRemoval(_ *ast.File, stack []ast.Node) []string {
 	return nil
 }
 
-// An ALTER TABLE head removes rows only when a literal of its + chain holds the DELETE.
+// An ALTER TABLE head or "%s" form removes rows only when a literal of the expression it is built in holds the
+// verb: its + chain, its parentheses and the calls it is an argument of, up to the statement. A function literal
+// is not read, nor the body of an if.
 func teamRepoOwnershipChainRemoves(stack []ast.Node) bool {
 	top := len(stack) - 1
-	for top > 0 {
-		sum, ok := stack[top-1].(*ast.BinaryExpr)
-		if !ok || sum.Op != token.ADD {
-			break
-		}
+	for top > 0 && teamRepoOwnershipBuildsOperand(stack[top-1], stack[top]) {
 		top--
 	}
 	removes := false
 	ast.Inspect(stack[top], func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
 		if lit, ok := n.(*ast.BasicLit); ok {
 			if text, ok := teamRepoOwnershipString(lit); ok && teamRepoOwnershipRemoveVerb.MatchString(text) {
 				removes = true
@@ -224,6 +225,19 @@ func teamRepoOwnershipChainRemoves(stack []ast.Node) bool {
 		return !removes
 	})
 	return removes
+}
+
+// The parent builds one statement text with child: a + of it, parentheses round it, or a call it is an argument of.
+func teamRepoOwnershipBuildsOperand(parent, child ast.Node) bool {
+	switch p := parent.(type) {
+	case *ast.BinaryExpr:
+		return p.Op == token.ADD
+	case *ast.ParenExpr:
+		return true
+	case *ast.CallExpr:
+		return p.Fun != child
+	}
+	return false
 }
 
 func teamRepoOwnershipWriterFiles(found map[string]int) []string {

@@ -350,13 +350,17 @@ func ParseIntegrationState(text string) (IntegrationState, error) {
 			n, err := strconv.ParseInt(s, 10, 64)
 			return n, err == nil
 		}
+		idx := func(s string) (int, bool) {
+			n, err := strconv.Atoi(s)
+			return n, err == nil
+		}
 		switch {
 		case f[0] == "shards" && len(f) == 2:
-			n, ok := num(f[1])
+			n, ok := idx(f[1])
 			if !ok {
 				return st, bad
 			}
-			st.Count = int(n)
+			st.Count = n
 		case f[0] == "target" && len(f) == 3:
 			st.Targets[f[1]] = f[2]
 		case f[0] == "weight" && len(f) == 3:
@@ -366,18 +370,18 @@ func ParseIntegrationState(text string) (IntegrationState, error) {
 			}
 			st.Weights[f[1]] = n
 		case f[0] == "by" && len(f) == 3:
-			n, ok := num(f[2])
+			n, ok := idx(f[2])
 			if !ok {
 				return st, bad
 			}
-			st.ByKey[f[1]] = int(n)
+			st.ByKey[f[1]] = n
 		case f[0] == "nonprovider" && len(f) == 3:
-			s, ok1 := num(f[1])
-			n, ok2 := num(f[2])
+			s, ok1 := idx(f[1])
+			n, ok2 := idx(f[2])
 			if !ok1 || !ok2 {
 				return st, bad
 			}
-			st.NonProvider[int(s)] = int(n)
+			st.NonProvider[s] = n
 		case f[0] == "split" && len(f) == 3:
 			n, ok := num(f[2])
 			if !ok {
@@ -385,7 +389,7 @@ func ParseIntegrationState(text string) (IntegrationState, error) {
 			}
 			st.SplitParts[f[1]] = n
 		case f[0] == "name" && len(f) == 4:
-			n, ok := num(f[3])
+			n, ok := idx(f[3])
 			if !ok {
 				return st, bad
 			}
@@ -393,17 +397,17 @@ func ParseIntegrationState(text string) (IntegrationState, error) {
 			if st.UnitShard[f[1]] == nil {
 				st.UnitShard[f[1]] = map[string]int{}
 			}
-			st.UnitShard[f[1]][f[2]] = int(n)
+			st.UnitShard[f[1]][f[2]] = n
 		case f[0] == "shardsof" && len(f) == 3:
 			for _, w := range strings.Fields(f[2]) {
-				n, ok := num(w)
+				n, ok := idx(w)
 				if !ok {
 					return st, bad
 				}
-				st.SplitShards[f[1]] = append(st.SplitShards[f[1]], int(n))
+				st.SplitShards[f[1]] = append(st.SplitShards[f[1]], n)
 			}
 		case f[0] == "splitweight" && len(f) == 4:
-			s, ok1 := num(f[2])
+			s, ok1 := idx(f[2])
 			n, ok2 := num(f[3])
 			if !ok1 || !ok2 {
 				return st, bad
@@ -411,7 +415,7 @@ func ParseIntegrationState(text string) (IntegrationState, error) {
 			if st.SplitWeight[f[1]] == nil {
 				st.SplitWeight[f[1]] = map[int]int64{}
 			}
-			st.SplitWeight[f[1]][int(s)] = n
+			st.SplitWeight[f[1]][s] = n
 		default:
 			return st, bad
 		}
@@ -453,7 +457,10 @@ func (r integrationRow) partText() string {
 // discovers and checks module by module; the caller discovers every module first.
 func IntegrationPlan(s IntegrationSetup, names map[string][]string) (Result, IntegrationState) {
 	m := s.Manifest
-	count := int(m.Shards)
+	count, err := strconv.Atoi(strconv.FormatInt(m.Shards, 10))
+	if err != nil {
+		return dieResult("", integrationManifestHead+"declares more shards than runnable packages"), newIntegrationState()
+	}
 	st := newIntegrationState()
 	st.Count, st.Weights, st.Targets, st.SplitParts = count, m.Weights, s.Targets, m.SplitParts
 	denied := map[string]bool{}
@@ -523,7 +530,7 @@ func IntegrationPlan(s IntegrationSetup, names map[string][]string) (Result, Int
 		partOf[key] = map[string]int{}
 		for _, name := range order {
 			best := 1
-			for part := 2; part <= int(parts); part++ {
+			for part := 2; int64(part) <= parts; part++ {
 				if total[part] < total[best] {
 					best = part
 				}
@@ -533,7 +540,7 @@ func IntegrationPlan(s IntegrationSetup, names map[string][]string) (Result, Int
 		}
 		out.WriteString("integration split package " + key + ": " + n(len(list)) + " test(s) in " + strconv.FormatInt(parts, 10) + " part(s), " +
 			n(len(list)-unmeasured) + " measured, weight " + strconv.FormatInt(weight, 10) + "s, unmeasured test weight " + strconv.FormatInt(share, 10) + "s\n")
-		for part := 1; part <= int(parts); part++ {
+		for part := 1; int64(part) <= parts; part++ {
 			rows = append(rows, integrationRow{total[part], key, part})
 		}
 	}

@@ -115,7 +115,11 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 		}
 	}
 	out[EffectiveTestSplitWeights] = c.TestSplitWeights.Text
-	if testRows != nil && len(testSplit) > 0 {
+	overlayTests := testRows != nil
+	if c.Shares {
+		overlayTests = len(testSplit) > 0
+	}
+	if overlayTests {
 		out[EffectiveTestSplitWeights] = overlay(c.TestSplitWeights, 2, testRows, false, testSplit)
 	}
 	out[EffectiveRaceSplitWeights] = c.RaceSplitWeights.Text
@@ -134,17 +138,12 @@ func WeightsEffective(c EffectiveConfig) (map[string]string, Result) {
 // shares plan a package only when its validation row has a streak of ValidationMinStreak and an age of ValidationMaxAge
 // at most, its share weights sum to SharesSumLow .. SharesSumHigh of its package weight (the artifact row, else the
 // committed row), and every committed split row of SharesCoverSeconds or more names a test that has a share. The first
-// check that fails is the reason. It returns the share rows and the packages they plan; a v2 table that is present and
-// does not read is an error (exit 2).
+// check that fails is the reason. Every v2 table that is present is read first: a row that does not read is an error
+// (exit 2), also when the other table is missing; then a table that is missing or has no row (WeightsMerge always writes
+// its header) makes every package no-v2. It returns the share rows and the packages they plan.
 func (c EffectiveConfig) pickShares(pkgRows map[string]weightsRow, sources map[string]string) (map[string]weightsRow, map[string]bool, Result) {
 	picked := map[string]bool{}
 	sharesText, checksText := c.V2[TestSharesTable], c.V2[TestValidationTable]
-	if sharesText == "" || checksText == "" {
-		for key := range sources {
-			sources[key] = "committed\tno-v2"
-		}
-		return nil, picked, Result{}
-	}
 	badWeight := 0
 	for _, f := range rows(Table{Path: TestSharesTable, Text: sharesText}) {
 		if len(f) > 2 && (!allDigits(f[2]) || Num(f[2]) < 1) {
@@ -163,6 +162,12 @@ func (c EffectiveConfig) pickShares(pkgRows map[string]weightsRow, sources map[s
 	checks, bad := parseValidationTable(checksText)
 	if bad > 0 {
 		return nil, nil, Result{Stderr: effectivePrefix + itoa(bad) + " row(s) of " + TestValidationTable + " do not parse\n", Code: 2}
+	}
+	if len(shares) == 0 || len(checks) == 0 {
+		for key := range sources {
+			sources[key] = "committed\tno-v2"
+		}
+		return nil, picked, Result{}
 	}
 	sum := map[string]int{}
 	for k, r := range shares {

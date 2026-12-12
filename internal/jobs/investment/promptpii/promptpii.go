@@ -10,7 +10,10 @@
 // an address; a real address whose dotless host is a release channel or version
 // (alice@latest) cannot be told from a pin and stays; a credential written in
 // prose with no label is matched only through the closed lists of prose.go and
-// only when its value holds a digit (the password is hunterpass stays).
+// only when its value holds a digit (the password is hunterpass stays); a URL
+// after a credential word stays only when it holds the URL characters of
+// prose.go alone, which leave out "," and ";" (the token is
+// https://example.com/search?ids=123,456 is redacted whole).
 package promptpii
 
 import (

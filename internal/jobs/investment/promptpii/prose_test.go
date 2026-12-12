@@ -142,5 +142,6 @@ func TestTextCountsAnUnsettledTextAtThePassCap(t *testing.T) {
 func TestProseNamedLimits(t *testing.T) {
 	checkProseRows(t, []proseRow{
 		{"over: a short value keeps its trailing sentence mark", "the password is abc1234.", "the password is [REDACTED]", Counts{Credentials: 1}},
+		{"over: a URL with a comma in its query", "the token is shown here: https://example.com/search?ids=123,456", "the token is shown here: [REDACTED]", Counts{Credentials: 1}},
 	})
 }

@@ -3,10 +3,11 @@ package venueplan
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 )
 
-const usage = "usage: venueplan plan --weights PATH COUNT | venueplan slice --weights PATH SHARD COUNT (rows \"<package dir>\\t<test>\" on stdin) | venueplan registry|rows|triggers --root DIR"
+const usage = "usage: venueplan plan --weights PATH COUNT | venueplan slice --weights PATH SHARD COUNT (rows \"<package dir>\\t<test>\" on stdin) | venueplan registry|rows|triggers --root DIR | venueplan skips --json LOG --ledger FILE NAME... | venueplan known-summary (KNOWN lines on stdin)"
 
 // registryVerbs are the verbs over the venue-oracles registry of the tree at --root.
 var registryVerbs = map[string]func(root string, stdout, stderr io.Writer) int{
@@ -17,9 +18,26 @@ var registryVerbs = map[string]func(root string, stdout, stderr io.Writer) int{
 
 // Run is the venueplan command: "plan" prints the whole plan of COUNT legs, "slice" the rows of leg SHARD of COUNT (the
 // rows come on stdin); "registry" checks the venue-oracles registry against the tree, "rows" prints its rows and
-// "triggers" its trigger rows. It returns the exit code: 0 done, 1 a refusal or the rows could not be read or written,
-// 2 a usage error.
+// "triggers" its trigger rows; "skips" judges the skips of venue oracle tests in a go test -json log and "known-summary"
+// sums the KNOWN lines on stdin. It returns the exit code: 0 done, 1 a refusal or the rows could not be read or
+// written, 2 a usage error.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	switch firstArg(args) {
+	case "skips":
+		return runSkips(args[1:], stdout, stderr)
+	case "known-summary":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		in, err := io.ReadAll(stdin)
+		if err != nil {
+			fmt.Fprintf(stderr, "ERROR: venueplan: cannot read the KNOWN lines: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, KnownSummary(string(in)))
+		return 0
+	}
 	if verb := registryVerbs[firstArg(args)]; verb != nil {
 		if len(args) != 3 || args[1] != "--root" || args[2] == "" {
 			fmt.Fprintln(stderr, usage)
@@ -79,6 +97,26 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "ERROR: venueplan: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// runSkips is "skips --json LOG --ledger FILE NAME...": KNOWN lines on stdout, ERROR lines on stderr, 1 when any skip
+// is refused.
+func runSkips(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 5 || args[0] != "--json" || args[2] != "--ledger" || slices.Contains(args[4:], "") {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	known, refusals := Skips(args[1], args[3], args[4:])
+	for _, line := range known {
+		fmt.Fprintln(stdout, line)
+	}
+	for _, line := range refusals {
+		fmt.Fprintln(stderr, line)
+	}
+	if len(refusals) != 0 {
 		return 1
 	}
 	return 0

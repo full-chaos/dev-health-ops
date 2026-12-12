@@ -293,6 +293,8 @@ func TestSkipsJudgeEachSkipOfTheNamedTests(t *testing.T) {
 		{name: "a word character after the ticket", log: row("KNOWN-DIVERGENCE CHAOS-7é python=3 go=2"), refusals: strings.Replace(noAnswers, "%s", "3", 1)},
 		{name: "a dash after the ticket", log: row("KNOWN-DIVERGENCE CHAOS-7-b python=3 go=2"), known: "KNOWN CHAOS-7 TestVenueX/row_a python=3 go=2"},
 		{name: "a tab in an answer", log: row("KNOWN-DIVERGENCE CHAOS-7 python=4\t04 go=401"), known: "KNOWN CHAOS-7 TestVenueX/row_a python=4\\t04 go=401"},
+		{name: "the top test and an empty ledger row", log: logOf(skipLines("TestVenueX", knownMsg)), ledger: "CHAOS-7\tTestVenueX\t\tx\n",
+			refusals: "ERROR: venue oracle TestVenueX reported a KNOWN-DIVERGENCE CHAOS-7 skip that the ledger LEDGER does not hold (ticket, test, row)"},
 		{name: "a numeric row", log: logOf(skipLines("TestVenueX/1", knownMsg)), ledger: "CHAOS-7\tTestVenueX\t1.0\tx\n", known: "KNOWN CHAOS-7 TestVenueX/1 python=404 go=401"},
 		{name: "the ledger missing", log: row(knownMsg), ledger: "-",
 			refusals: "ERROR: venue oracle TestVenueX/row_a reported a KNOWN-DIVERGENCE CHAOS-7 skip, but the ledger LEDGER is missing or unreadable"},
@@ -307,8 +309,8 @@ func TestSkipsJudgeEachSkipOfTheNamedTests(t *testing.T) {
 	}
 }
 
-// A planted KNOWN-DIVERGENCE ledger row is what lets the skip it names pass: without it, commented out, under another
-// ticket or test, or as the test's own row (an empty row), the same skip is refused.
+// A planted KNOWN-DIVERGENCE ledger row is what lets the skip it names pass: without it, commented out, or under another
+// ticket, test or row, the same skip is refused.
 func TestSkipsPassAPlantedKnownDivergenceRowOnly(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -323,7 +325,7 @@ func TestSkipsPassAPlantedKnownDivergenceRowOnly(t *testing.T) {
 		{name: "commented out", plant: "#CHAOS-1\tTestVenueP\tplanted_row\tthe planted reason\n"},
 		{name: "another ticket", plant: "CHAOS-2\tTestVenueP\tplanted_row\tthe planted reason\n"},
 		{name: "another test", plant: "CHAOS-1\tTestVenueQ\tplanted_row\tthe planted reason\n"},
-		{name: "the test's own row", plant: "CHAOS-1\tTestVenueP\t\tthe planted reason\n"},
+		{name: "another row", plant: "CHAOS-1\tTestVenueP\tother_row\tthe planted reason\n"},
 	} {
 		ledger := filepath.Join(dir, strings.ReplaceAll(c.name, " ", "_")+".tsv")
 		writeFile(t, ledger, knownTable+c.plant)

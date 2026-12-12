@@ -1058,14 +1058,15 @@ func functionBody(t *testing.T, script, name string) string {
 }
 
 // recordedGoRun runs check_go.sh with a stand-in `go` that records every `go run` call and every `go list -test -json` of the
-// whole module (its arguments, one line each; the list prints no package) and delegates every other subcommand to the
-// real go. env replaces the plan-reads and GitHub event variables of the caller.
-func recordedGoRun(work, script string, env []string, verb ...string) ([]string, cmdResult, error) {
+// whole module (its arguments, NUL-delimited, each call led by its argument count; the list prints no package) and delegates
+// every other subcommand to the real go. env replaces the plan-reads and GitHub event variables of the caller. It returns
+// each call as one argument vector.
+func recordedGoRun(work, script string, env []string, verb ...string) ([][]string, cmdResult, error) {
 	return recordedGoRunIn(filepath.Dir(filepath.Dir(script)), work, script, env, verb...)
 }
 
 // recordedGoRunIn is recordedGoRun with check_go.sh started from dir.
-func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([]string, cmdResult, error) {
+func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([][]string, cmdResult, error) {
 	realGo, err := exec.LookPath("go")
 	if err != nil {
 		return nil, cmdResult{}, fmt.Errorf("go is required: ci/check_go.sh refuses to run without it")
@@ -1075,7 +1076,7 @@ func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([]
 		return nil, cmdResult{}, err
 	}
 	fake := "#!/usr/bin/env bash\nif [ \"$1\" != \"run\" ] && [ \"$*\" != \"list -mod=readonly -test -json ./...\" ] && [ \"$*\" != \"list -mod=readonly -tags=integration -test -json ./...\" ]; then exec \"" + realGo + "\" \"$@\"; fi\n" +
-		"printf '%s\\n' \"$*\" >> \"${FAKE_GO_LOG}\"\nexit 0\n"
+		"printf '%s\\0' \"$#\" \"$@\" >> \"${FAKE_GO_LOG}\"\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fake), 0o755); err != nil {
 		return nil, cmdResult{}, err
 	}
@@ -1093,13 +1094,25 @@ func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([]
 	if err != nil {
 		return nil, res, err
 	}
-	var lines []string
-	for _, l := range strings.Split(string(raw), "\n") {
-		if l != "" {
-			lines = append(lines, l)
+	toks := strings.Split(string(raw), "\x00")
+	var calls [][]string
+	for i := 0; i+1 < len(toks); {
+		n, err := strconv.Atoi(toks[i])
+		if err != nil || i+1+n >= len(toks) {
+			return nil, res, fmt.Errorf("the go stand-in log is torn at token %d: %q", i, toks[i])
 		}
+		calls = append(calls, toks[i+1:i+1+n])
+		i += 1 + n
 	}
-	return lines, res, nil
+	return calls, res, nil
+}
+
+func joinCalls(calls [][]string) []string {
+	lines := make([]string, len(calls))
+	for i, c := range calls {
+		lines[i] = strings.Join(c, " ")
+	}
+	return lines
 }
 
 // CHAOS-15209: on a push to main of a GitHub-hosted plan-reads leg (PLAN_READS_STORE_OUT set), the one plan-reads run
@@ -1107,41 +1120,83 @@ func recordedGoRunIn(dir, work, script string, env []string, verb ...string) ([]
 // go-quality.yml upload step publishes as the reach-store artifact. No other run writes one.
 func TestPlanReadsWritesTheReachStoreOnTheMainPushOnly(t *testing.T) {
 	script := scriptPath(t, "ci/check_go.sh")
-	const prefix = "run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "
+	const cache = "PLAN_READS_STORE_OUT=@"
 	for _, c := range []struct {
 		name  string
 		env   []string
 		store bool
 	}{
-		{"main_push", []string{"PLAN_READS_STORE_OUT=@", "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/main"}, true},
-		{"pull_request", []string{"PLAN_READS_STORE_OUT=@", "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/pull/1/merge"}, false},
-		{"merge_group", []string{"PLAN_READS_STORE_OUT=@", "GITHUB_EVENT_NAME=merge_group", "GITHUB_REF=refs/heads/gh-readonly-queue/main/pr-1-x"}, false},
-		{"push_to_another_branch", []string{"PLAN_READS_STORE_OUT=@", "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/feature"}, false},
+		{"main_push", []string{cache, "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/main"}, true},
+		{"pull_request", []string{cache, "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/pull/1/merge"}, false},
+		{"merge_group", []string{cache, "GITHUB_EVENT_NAME=merge_group", "GITHUB_REF=refs/heads/gh-readonly-queue/main/pr-1-x"}, false},
+		{"push_to_another_branch", []string{cache, "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/feature"}, false},
 		{"self_hosted_main_push", []string{"GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/main"}, false},
+		// The main ref and the cache held; only the event varies.
+		{"event_unset_on_the_main_ref", []string{cache, "GITHUB_REF=refs/heads/main"}, false},
+		{"event_empty_on_the_main_ref", []string{cache, "GITHUB_EVENT_NAME=", "GITHUB_REF=refs/heads/main"}, false},
+		{"pull_request_event_on_the_main_ref", []string{cache, "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=refs/heads/main"}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			work := t.TempDir()
-			store := filepath.Join(work, "plan-reads-reach")
-			env := make([]string, 0, len(c.env))
-			for _, kv := range c.env {
-				env = append(env, strings.Replace(kv, "@", store, 1))
-			}
-			lines, res, err := recordedGoRun(work, script, env, "ci-leg", "plan-reads")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if res.code != 0 || len(lines) != 1 || !strings.HasPrefix(lines[0], prefix) {
-				t.Fatalf("ci-leg plan-reads exited %d with go run calls %q, want one plan-reads run: %s", res.code, lines, failureTail(res))
-			}
-			want := 0
-			if c.store {
-				want = 1
-			}
-			if got := strings.Count(lines[0], " --reach-store-out "); got != want || c.store && !strings.HasSuffix(lines[0], " --reach-store-out "+store) {
-				t.Errorf("plan-reads run %q: want %d --reach-store-out %s", lines[0], want, store)
+			if d := planReadsStoreDefect(t, script, c.env, c.store); d != "" {
+				t.Error(d)
 			}
 		})
 	}
+	const anchor = `extra=(--reach-store-out "${PLAN_READS_STORE_OUT}")`
+	mainPush := []string{cache, "GITHUB_EVENT_NAME=push", "GITHUB_REF=refs/heads/main"}
+	for _, pl := range []struct {
+		name, old, repl string
+		env             []string
+		store           bool
+	}{
+		{"a double dash before the flag", anchor, `extra=(-- --reach-store-out "${PLAN_READS_STORE_OUT}")`, mainPush, true},
+		{"a second equals-form flag", anchor, `extra=("--reach-store-out=${PLAN_READS_STORE_OUT}" --reach-store-out "${PLAN_READS_STORE_OUT}")`, mainPush, true},
+		{"the event test deleted", ` && [ "${GITHUB_EVENT_NAME:-}" = push ]`, "", []string{cache, "GITHUB_REF=refs/heads/main"}, false},
+	} {
+		t.Run("plant/"+pl.name, func(t *testing.T) {
+			planted := plantedCheckGo(t, script, pl.old, pl.repl)
+			if d := planReadsStoreDefect(t, planted, pl.env, pl.store); d == "" {
+				t.Fatalf("plant %q not caught: the cell passed on the planted ci/check_go.sh", pl.name)
+			}
+		})
+	}
+}
+
+// plantedCheckGo is mutatedCopy of script with ROOT kept at the repository: the copy sits in a temp dir, and the script
+// derives ROOT from its own path, so a second mutation pins ROOT to the real tree (the go stand-in runs nothing there).
+func plantedCheckGo(t *testing.T, script, old, repl string) string {
+	t.Helper()
+	const rootLine = `ROOT="$(cd -- "${SCRIPT_DIR}/.." >/dev/null 2>&1 && pwd -P)"`
+	return mutatedCopy(t, mutatedCopy(t, script, old, repl), rootLine, "ROOT="+strconv.Quote(rootOf(t)))
+}
+
+// planReadsStoreDefect runs the plan-reads leg of script under env (@ stands for the store directory) and returns what
+// differs from the run wanted: the one plan-reads call, with --reach-store-out only when store is set; "" when it matches.
+func planReadsStoreDefect(t *testing.T, script string, env []string, store bool) string {
+	t.Helper()
+	const prefix = "run -mod=readonly -trimpath ./cmd/cigate plan-reads --root "
+	work := t.TempDir()
+	dir := filepath.Join(work, "plan-reads-reach")
+	full := make([]string, 0, len(env))
+	for _, kv := range env {
+		full = append(full, strings.Replace(kv, "@", dir, 1))
+	}
+	calls, res, err := recordedGoRun(work, script, full, "ci-leg", "plan-reads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := joinCalls(calls)
+	if res.code != 0 || len(lines) != 1 || !strings.HasPrefix(lines[0], prefix) {
+		return fmt.Sprintf("ci-leg plan-reads exited %d with go run calls %q, want one plan-reads run: %s", res.code, lines, failureTail(res))
+	}
+	want := 0
+	if store {
+		want = 1
+	}
+	if got := strings.Count(lines[0], " --reach-store-out "); got != want || store && !strings.HasSuffix(lines[0], " --reach-store-out "+dir) {
+		return fmt.Sprintf("plan-reads run %q: want %d --reach-store-out %s", lines[0], want, dir)
+	}
+	return ""
 }
 
 // CHAOS-15209: on a pull request whose plan-reads leg fetched a reach store (PLAN_READS_STORE, PLAN_READS_STORE_SHA and
@@ -1174,7 +1229,8 @@ func TestPlanReadsAssertsTheFetchedStoreOnPullRequestsOnly(t *testing.T) {
 			for _, kv := range c.env {
 				env = append(env, strings.Replace(kv, "@", dir, 1))
 			}
-			lines, res, err := recordedGoRun(work, script, env, "ci-leg", "plan-reads")
+			calls, res, err := recordedGoRun(work, script, env, "ci-leg", "plan-reads")
+			lines := joinCalls(calls)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1222,7 +1278,8 @@ func TestPlanReadsAssertsTheFetchedStoreOnPullRequestsOnly(t *testing.T) {
 		for _, kv := range append(append([]string{}, store...), pr...) {
 			env = append(env, strings.Replace(kv, "@", filepath.Join(work, "reach-store"), 1))
 		}
-		lines, res, err := recordedGoRunIn(work, work, script, env, "ci-leg", "plan-reads")
+		calls, res, err := recordedGoRunIn(work, work, script, env, "ci-leg", "plan-reads")
+		lines := joinCalls(calls)
 		if err != nil {
 			t.Fatal(err)
 		}

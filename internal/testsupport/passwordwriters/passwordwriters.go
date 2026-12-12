@@ -67,51 +67,75 @@ func Match(sql string) (table Table, kind Kind, ok bool) {
 	return "", "", false
 }
 
-// FileSites returns the sites of one parsed file; rel is the slash-separated path
-// a Site carries. A string literal outside a + join is matched alone; each outermost + join that
-// holds a string literal is matched as one text (its literal operands are matched alone only when the joined text is not a site, so a
-// runtime prefix such as `q + "UPDATE users SET password_hash = $1"` is still seen), a non-literal part
-// read as RuntimePart. The caller walks the files (the read stays in its test).
+// FileSites returns the sites of one parsed file, in source order; rel is the slash-separated path a Site carries.
+// Each node is judged by SiteAt. The caller walks the files (the read stays in its test).
 func FileSites(fset *token.FileSet, file *ast.File, rel string) []Site {
 	var sites []Site
-	add := func(pos token.Pos, sql string) {
-		if table, kind, ok := Match(sql); ok {
-			sites = append(sites, Site{File: rel, Line: fset.Position(pos).Line, Table: table, Kind: kind, SQL: sql})
+	var stack []ast.Node
+	ast.Inspect(file, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
 		}
-	}
-	var visit func(n ast.Node) bool
-	visit = func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.BasicLit:
-			if x.Kind == token.STRING {
-				if sql, err := strconv.Unquote(x.Value); err == nil {
-					add(x.Pos(), sql)
-				}
-			}
-		case *ast.BinaryExpr:
-			if x.Op != token.ADD {
-				return true
-			}
-			matchedJoin := false
-			if sql, joined := join(x); joined {
-				before := len(sites)
-				add(x.Pos(), sql)
-				matchedJoin = len(sites) > before
-			}
-			var operands []ast.Expr
-			flatten(x, &operands)
-			for _, o := range operands {
-				if lit, ok := o.(*ast.BasicLit); ok && lit.Kind == token.STRING && matchedJoin {
-					continue
-				}
-				ast.Inspect(o, visit)
-			}
-			return false
+		stack = append(stack, n)
+		if site, ok := SiteAt(stack); ok {
+			site.File, site.Line = rel, fset.Position(n.Pos()).Line
+			sites = append(sites, site)
 		}
 		return true
-	}
-	ast.Inspect(file, visit)
+	})
 	return sites
+}
+
+// SiteAt judges stack[len(stack)-1], stack being the path of nodes from the file down to it; File and Line are left
+// empty. Each outermost + join that holds a string literal is matched as one text, a non-literal part read as
+// RuntimePart. A string literal is matched alone when it is no operand of a + join, or when the outermost join holding
+// it is not a site, so a runtime prefix such as `q + "UPDATE users SET password_hash = $1"` is still seen.
+func SiteAt(stack []ast.Node) (Site, bool) {
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.BinaryExpr:
+		if n.Op == token.ADD && enclosingJoin(stack) == nil {
+			if sql, joined := join(n); joined {
+				return siteOf(sql)
+			}
+		}
+	case *ast.BasicLit:
+		if n.Kind != token.STRING {
+			return Site{}, false
+		}
+		if outer := enclosingJoin(stack); outer != nil {
+			if sql, joined := join(outer); joined {
+				if _, ok := siteOf(sql); ok {
+					return Site{}, false
+				}
+			}
+		}
+		if sql, err := strconv.Unquote(n.Value); err == nil {
+			return siteOf(sql)
+		}
+	}
+	return Site{}, false
+}
+
+func siteOf(sql string) (Site, bool) {
+	table, kind, ok := Match(sql)
+	if !ok {
+		return Site{}, false
+	}
+	return Site{Table: table, Kind: kind, SQL: sql}, true
+}
+
+// enclosingJoin is the outermost + join that holds stack[len(stack)-1] as an operand (through parentheses), or nil.
+func enclosingJoin(stack []ast.Node) *ast.BinaryExpr {
+	var outer *ast.BinaryExpr
+	for i := len(stack) - 2; i >= 0; i-- {
+		if b, ok := stack[i].(*ast.BinaryExpr); ok && b.Op == token.ADD {
+			outer = b
+		} else if _, ok := stack[i].(*ast.ParenExpr); !ok {
+			break
+		}
+	}
+	return outer
 }
 
 func flatten(e ast.Expr, out *[]ast.Expr) {

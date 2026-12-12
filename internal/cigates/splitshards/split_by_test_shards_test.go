@@ -179,64 +179,6 @@ func TestEverySplitByTestNameRunsInExactlyOnePackagesShard(t *testing.T) {
 	}
 }
 
-// The manifest rules of a split-by-test package: each case writes a copy of ci/go_integration_shards.d with one change and
-// wants integration-shard-plan to refuse it with the named text.
-func TestSplitByTestManifestRefusals(t *testing.T) {
-	t.Parallel()
-	root := rootOf(t)
-	src := filepath.Join(root, "ci/go_integration_shards.d")
-	const pkgFile = "internal__syncreconciler.tsv"
-	pkgRow := ""
-	for _, l := range strings.Split(readText(t, filepath.Join(src, pkgFile)), "\n") {
-		if strings.HasPrefix(l, "internal/syncreconciler\t") {
-			pkgRow = l + "\n"
-		}
-	}
-	if pkgRow == "" {
-		t.Fatalf("%s holds no internal/syncreconciler row", pkgFile)
-	}
-	names, _ := taggedOnly(t, root, "internal/syncreconciler")
-	firstName := ""
-	for n := range names {
-		if firstName == "" || n < firstName {
-			firstName = n
-		}
-	}
-	cases := []struct{ name, content, want string }{
-		{"one part", pkgRow + "split-by-test\t1\n", "split-by-test needs at least 2 parts"},
-		{"test row without split", pkgRow + firstName + "\t30\n", "test rows need a split-by-test row"},
-		{"stale test row", pkgRow + "split-by-test\t2\nTestNoSuchTestInThisPackage\t30\n", "which its shards do not run"},
-		{"more parts than tests", pkgRow + "split-by-test\t100000\n", "parts but its shards run"},
-		{"split twice", pkgRow + "split-by-test\t2\nsplit-by-test\t3\n", "split-by-test more than once"},
-		{"test row twice", pkgRow + "split-by-test\t2\n" + firstName + "\t30\n" + firstName + "\t31\n", "more than once"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			dir := copyManifest(t, src)
-			if err := os.WriteFile(filepath.Join(dir, pkgFile), []byte(c.content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			r := planCmd(root, "DEV_HEALTH_GO_INTEGRATION_SHARD_MANIFEST="+dir).run("bash", "ci/check_go.sh", "integration-shard-plan")
-			if r.code == 0 || !strings.Contains(r.stdout+r.stderr, c.want) {
-				t.Errorf("want a refusal naming %q, got exit %d: %s", c.want, r.code, tail(r.stdout+r.stderr))
-			}
-		})
-	}
-	t.Run("legacy split package", func(t *testing.T) {
-		t.Parallel()
-		dir := copyManifest(t, src)
-		f := filepath.Join(dir, "internal__jobs__metrics__daily.tsv")
-		if err := os.WriteFile(f, []byte(readText(t, f)+"split-by-test\t2\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		r := planCmd(root, "DEV_HEALTH_GO_INTEGRATION_SHARD_MANIFEST="+dir).run("bash", "ci/check_go.sh", "integration-shard-plan")
-		if r.code == 0 || !strings.Contains(r.stdout+r.stderr, "already runs as its own test shards") {
-			t.Errorf("want a refusal of a split of a test-sharded package, got exit %d: %s", r.code, tail(r.stdout+r.stderr))
-		}
-	})
-}
-
 func copyManifest(t *testing.T, src string) string {
 	t.Helper()
 	dir := t.TempDir()

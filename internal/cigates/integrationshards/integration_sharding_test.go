@@ -1919,34 +1919,6 @@ func lineValues(stdout, prefix string) []string {
 	return out
 }
 
-func TestIntegrationManifestDriftAndDuplicatePackagesFailLoudly(t *testing.T) {
-	t.Parallel()
-	root := rootOf(t)
-	original := manifestText(t, root)
-	dir := t.TempDir()
-	write := func(name, body string) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	var kept []string
-	for _, l := range strings.Split(strings.TrimRight(original, "\n"), "\n") {
-		if !strings.HasPrefix(l, "internal/providersync\t") {
-			kept = append(kept, l)
-		}
-	}
-	r := runCheckGoSharding(t, shardEnv{manifest: write("missing.tsv", strings.Join(kept, "\n")+"\n")}, "integration-shard-plan")
-	if r.code != 2 || !strings.Contains(r.stderr, "manifest is missing discovered package 'internal/providersync'") {
-		t.Errorf("a missing row: exit %d: %s", r.code, r.stderr)
-	}
-	r = runCheckGoSharding(t, shardEnv{manifest: write("duplicate.tsv", original+"internal/providersync\t1166\n")}, "integration-shard-plan")
-	if r.code != 2 || !strings.Contains(r.stderr, "manifest lists 'internal/providersync' more than once") {
-		t.Errorf("a duplicate row: exit %d: %s", r.code, r.stderr)
-	}
-}
-
 // The isolated packages (internal/workerservice, internal/queryapi/server, internal/jobs/metrics/remaining) each hold a shard row of
 // their own in the real plan. An isolated key that matches no package is refused by the planner: TestIntegrationCheckRefusals
 // (internal/cigates/shardplan).

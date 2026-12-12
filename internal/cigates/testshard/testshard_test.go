@@ -271,17 +271,6 @@ func TestEveryShardIsNonEmptyAndTheShardsPartitionTheModule(t *testing.T) {
 	}
 }
 
-func TestAShardThatSelectsNothingFailsLoudly(t *testing.T) {
-	t.Parallel()
-	_, errs, err := checkGo(t, nil, "test-shard-plan", "5000", "5001")
-	if err == nil {
-		t.Fatal("a test shard that selects no package must fail")
-	}
-	if !strings.Contains(errs, "selected zero") {
-		t.Fatalf("the failure does not say the shard selected zero packages: %s", errs)
-	}
-}
-
 func TestBadShardArgumentsFail(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

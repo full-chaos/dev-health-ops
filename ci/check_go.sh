@@ -1310,6 +1310,13 @@ SHARD_WEIGHTS_READ=""
 TEST_DEFW=1
 GO_TEST_LAX=""
 GO_RACE_LAX=""
+# CHAOS-15209 S3c: when the bundle holds the v2 test shares and a split package passed their checks (weights-effective -shares 1),
+# SHARD_WEIGHTS_SHARES_DIR is the effective directory (its test-split-weights.tsv holds the decimal share rows), GO_TEST_SPLIT_WEIGHTS
+# stays the committed table, and the run guard G2 (shard_weights_g2) decides once per leg, into SHARD_WEIGHTS_G2_FILE, which of the
+# two tables the test plan and the cut read. SHARD_WEIGHTS_DIGEST is the bundle digest the decision file must name.
+SHARD_WEIGHTS_SHARES_DIR=""
+SHARD_WEIGHTS_G2_FILE=""
+SHARD_WEIGHTS_DIGEST=""
 # CHAOS-13664: the test-leg split is chain-aware (shardplan plan -chain 1). check_test_shard runs the split-package jobs one
 # after another beside one go test of the shard's other packages, then the serial package alone, so a leg's wall is about
 # max(chain, rest / 2) + serial (+6..+34 s over the 50 legs of 5 main runs); the split places the chain and the serial package
@@ -1363,7 +1370,8 @@ check_test_shard_args() {
 # CHAOS-15234: the lines, the plan of each module and the zero check are shardplan test-plan; bash lists the modules (go list and the
 # go-quality filter), one "#module<TAB>dir<TAB>module path" line before the packages of each.
 check_test_shard_plan() {
-  local shard="${1:-}" count="${2:-}" module_dir modpath listing frame="" planner
+  local shard="${1:-}" count="${2:-}" module_dir modpath listing frame="" planner tests="${GO_TEST_SPLIT_WEIGHTS}" decimal="" g2
+  local -a plan_args
   check_test_shard_args "${shard}" "${count}"
   shardplan_bin >/dev/null
   planner="${SHARDPLAN_BIN}"
@@ -1375,9 +1383,62 @@ check_test_shard_plan() {
       || die "test shard ${shard}/${count}: the package list or its split (shardplan plan) failed in ${module_dir}"
     frame+="#module"$'\t'"${module_dir}"$'\t'"${modpath}"$'\n'"${listing}"$'\n'
   done
-  printf '%s' "${frame}" | "${planner}" test-plan -shard "${shard}" -count "${count}" -weights "${GO_TEST_WEIGHTS}" -pin "${GO_TEST_PINS}" \
-    -splits "${GO_TEST_SPLITS}" -tests "${GO_TEST_SPLIT_WEIGHTS}" -tapart "${GO_TEST_APART}" -serial "${SERIAL_HEAVY_TEST_PACKAGE}" \
-    -defw "${TEST_DEFW:-1}" -filtered "${QUALITY_FILTER_ACTIVE}" || exit 2
+  plan_args=(-weights "${GO_TEST_WEIGHTS}" -pin "${GO_TEST_PINS}" -splits "${GO_TEST_SPLITS}" -tapart "${GO_TEST_APART}"
+    -serial "${SERIAL_HEAVY_TEST_PACKAGE}" -defw "${TEST_DEFW:-1}" -filtered "${QUALITY_FILTER_ACTIVE}")
+  if [ -n "${SHARD_WEIGHTS_SHARES_DIR:-}" ]; then
+    g2="$(shard_weights_g2 "${count}" "${frame}" "${plan_args[@]}")" || exit 2
+    if [ "${g2%% *}" = shares ]; then
+      tests="${SHARD_WEIGHTS_SHARES_DIR}/test-split-weights.tsv"
+      decimal=1
+    fi
+  fi
+  printf '%s' "${frame}" | "${planner}" test-plan -shard "${shard}" -count "${count}" "${plan_args[@]}" -tests "${tests}" \
+    ${decimal:+-decimal-tests 1} || exit 2
+}
+
+# shard_weights_g2 COUNT FRAME PLAN_ARGS... (CHAOS-15209 S3c, the run guard G2): prints the decision line of the test legs of COUNT
+# legs, `shares|committed <max shares> <max committed> [reason]` (shardplan run-guard over the test-plan -walls of FRAME, with the
+# test plan's PLAN_ARGS, with the share split rows and with the committed ones). The first call of a leg computes it and writes SHARD_WEIGHTS_G2_FILE (a temp file in
+# the same directory, then mv): line 1 `digest <bundle digest> count <COUNT>`, line 2 the decision; every later call, in the
+# leg's shell or a subshell, reads the file. With COUNT empty (a cut, which knows no count) the file must exist. A file of
+# another digest or count, a file without a decision line, a -walls plan that fails or a run-guard that exits 2 fails the leg:
+# a leg never falls back to the committed rows on its own while the other legs of its bundle plan from the shares.
+shard_weights_g2() {
+  local count="$1" frame="${2:-}" file="${SHARD_WEIGHTS_G2_FILE:-}" key head="" line="" walls_shares walls_committed tmp rc=0 table
+  shift
+  [ "$#" -eq 0 ] || shift
+  key="digest ${SHARD_WEIGHTS_DIGEST:-} count ${count}"
+  if [ -e "${file}" ] || [ -z "${count}" ]; then
+    [ -e "${file}" ] || die "shard-weights g2: no decision in ${file} before the cut of a split package"
+    { IFS= read -r head || true; IFS= read -r line || true; } <"${file}"
+    if [ -n "${count}" ]; then
+      [ "${head}" = "${key}" ] || die "shard-weights g2: ${file} holds '${head}', not '${key}': a stale or foreign decision"
+    else
+      case "${head}" in "digest ${SHARD_WEIGHTS_DIGEST} count "*) ;; *) die "shard-weights g2: ${file} holds '${head}', not the digest ${SHARD_WEIGHTS_DIGEST}: a stale or foreign decision" ;; esac
+    fi
+    case "${line}" in
+      "shares "* | "committed "*) printf '%s\n' "${line}" ;;
+      *) die "shard-weights g2: ${file} holds no decision line" ;;
+    esac
+    return 0
+  fi
+  walls_shares="$(printf '%s' "${frame}" | "${SHARDPLAN_BIN}" test-plan -shard 1 -count "${count}" "$@" \
+    -tests "${SHARD_WEIGHTS_SHARES_DIR}/test-split-weights.tsv" -decimal-tests 1 -walls 1)" \
+    || die "shard-weights g2: the -walls plan with the shares failed"
+  walls_committed="$(printf '%s' "${frame}" | "${SHARDPLAN_BIN}" test-plan -shard 1 -count "${count}" "$@" -tests "${GO_TEST_SPLIT_WEIGHTS}" -walls 1)" \
+    || die "shard-weights g2: the -walls plan with the committed rows failed"
+  line="$("${SHARDPLAN_BIN}" run-guard -shares <(printf '%s\n' "${walls_shares}") -committed <(printf '%s\n' "${walls_committed}"))" || rc=$?
+  case "${rc}" in
+    0) table="${SHARD_WEIGHTS_SHARES_DIR}/test-split-weights.tsv" ;;
+    1) table="${GO_TEST_SPLIT_WEIGHTS}" ;;
+    *) die "shard-weights g2: shardplan run-guard exited ${rc}" ;;
+  esac
+  tmp="$(mktemp "${file}.XXXXXX")" || die "shard-weights g2: no temp file beside ${file}"
+  printf '%s\n%s\n' "${key}" "${line}" >"${tmp}" || die "shard-weights g2: ${tmp} could not be written"
+  mv -f "${tmp}" "${file}" || die "shard-weights g2: ${file} could not be written"
+  printf 'shard-weights g2 %s split %s\n' "${line}" "$(sha256sum <"${table}" | cut -c1-12)" >&2
+  [ "${rc}" -eq 0 ] || printf '::warning title=ARTIFACT TEST ROWS NOT USED::%s; the committed split rows plan every test leg\n' "${line}" >&2
+  printf '%s\n' "${line}"
 }
 
 # check_test_shard_wall_guard SHARD COUNT WALL_SECONDS LOGFILE: logs the shard's wall time, warns above
@@ -1627,14 +1688,24 @@ test_split_listed_names() {
 # test `go test -list` no longer reports, or KEY has fewer rows than parts. Callers: the go-quality test legs
 # (ci/go_test_split_weights.tsv, no flag) and the auth race / race-integration legs (their own tables and flags, auth_leg_units).
 test_split_cut_names() {
-  local tests="$1" module_dir="$2" pkg="$3" key="$4" part="$5" parts="$6" names planner lax=""
+  local tests="$1" module_dir="$2" pkg="$3" key="$4" part="$5" parts="$6" names planner lax="" decimal="" g2
   shift 6
   names="$(test_split_listed_names "${module_dir}" "${pkg}" "${parts}" "$@")" || exit 2
   shardplan_bin >/dev/null
   planner="${SHARDPLAN_BIN}"
-  [ "${tests}" != "${GO_TEST_SPLIT_WEIGHTS}" ] || lax="${GO_TEST_LAX}"
+  if [ "${tests}" = "${GO_TEST_SPLIT_WEIGHTS}" ]; then
+    lax="${GO_TEST_LAX}"
+    if [ -n "${SHARD_WEIGHTS_SHARES_DIR:-}" ]; then
+      g2="$(shard_weights_g2 "")" || exit 2
+      if [ "${g2%% *}" = shares ]; then
+        tests="${SHARD_WEIGHTS_SHARES_DIR}/test-split-weights.tsv"
+        lax="${SHARD_WEIGHTS_SHARES_DIR}/test-artifact-tests.tsv"
+        decimal=1
+      fi
+    fi
+  fi
   printf '%s\n' "${names}" | "${planner}" cut -cutkey "${key}" -cutparts "${parts}" -cutpart "${part}" -tests "${tests}" ${lax:+-lax-tests "${lax}"} \
-    || die "split package ${key}: its parts cannot be cut by ${tests#"${ROOT}/"}"
+    ${decimal:+-decimal-tests 1} || die "split package ${key}: its parts cannot be cut by ${tests#"${ROOT}/"}"
 }
 
 # test_shard_split_names PLAN MODULE: one "package<TAB>key<TAB>name" line per test name of the split-package parts of PLAN (the
@@ -5309,8 +5380,12 @@ check_auth() {
 # A table a caller set by environment (GO_TEST_WEIGHTS and the others) is kept.
 shard_weights_init() {
   local dir="${DEV_HEALTH_SHARD_WEIGHTS_DIR:-}" bundle="${DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR:-}" sha="${DEV_HEALTH_SHARD_WEIGHTS_SHA256:-}" receipt="${DEV_HEALTH_SHARD_WEIGHTS_RECEIPT:-}" eff rc=0
+  local g2file="${DEV_HEALTH_SHARD_WEIGHTS_G2_FILE:-}" shares=0
   # The hand-off is read once, here: no go command of the leg (go test runs cells that call this script) may inherit it.
-  unset DEV_HEALTH_SHARD_WEIGHTS_DIR DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR DEV_HEALTH_SHARD_WEIGHTS_SHA256 DEV_HEALTH_SHARD_WEIGHTS_RECEIPT
+  # DEV_HEALTH_SHARD_WEIGHTS_G2_FILE (tests only) names the G2 decision file instead of one in the effective directory.
+  unset DEV_HEALTH_SHARD_WEIGHTS_DIR DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR DEV_HEALTH_SHARD_WEIGHTS_SHA256 DEV_HEALTH_SHARD_WEIGHTS_RECEIPT \
+    DEV_HEALTH_SHARD_WEIGHTS_G2_FILE
+  SHARD_WEIGHTS_DIGEST="${sha:-dir}"
   if [ -z "${dir}" ] && [ -n "${bundle}" ]; then
     dir="$(mktemp -d "${TMPDIR:-/tmp}/dev-health-shard-weights.XXXXXX")" || die "no temp directory for the shard weights"
     rc=0
@@ -5327,16 +5402,25 @@ shard_weights_init() {
     esac
   fi
   [ -n "${dir}" ] || return 0
+  [ ! -d "${dir}/v2" ] || shares=1
   shardplan_bin >/dev/null
   eff="$(mktemp -d "${TMPDIR:-/tmp}/dev-health-shard-weights-effective.XXXXXX")" || die "no temp directory for the effective shard weights"
   "${SHARDPLAN_BIN}" weights-effective -artifact "${dir}" -test-weights "${GO_TEST_WEIGHTS}" -test-split-weights "${GO_TEST_SPLIT_WEIGHTS}" \
-    -race-split-weights "${GO_RACE_SPLIT_WEIGHTS}" -splits "${GO_TEST_SPLITS}" -rsplits "${GO_RACE_SPLITS}" -out "${eff}" >&2 || rc=$?
+    -race-split-weights "${GO_RACE_SPLIT_WEIGHTS}" -splits "${GO_TEST_SPLITS}" -rsplits "${GO_RACE_SPLITS}" -shares "${shares}" -out "${eff}" >&2 || rc=$?
   if [ "${rc}" -ne 0 ]; then
     printf '::warning title=SHARD WEIGHTS UNREADABLE::shardplan weights-effective exited %s; the committed weights plan this leg\n' "${rc}" >&2
     return 0
   fi
   [ "${GO_TEST_WEIGHTS}" != "${ROOT}/ci/go_test_weights.tsv" ] || GO_TEST_WEIGHTS="${eff}/test-weights.tsv"
-  if [ "${GO_TEST_SPLIT_WEIGHTS}" = "${ROOT}/ci/go_test_split_weights.tsv" ]; then
+  if [ "${shares}" -eq 1 ]; then
+    printf '::group::shard-weights split source\n' >&2
+    cat -- "${eff}/split-source.tsv" >&2
+    printf '::endgroup::\n' >&2
+  fi
+  if [ "${shares}" -eq 1 ] && [ "${GO_TEST_SPLIT_WEIGHTS}" = "${ROOT}/ci/go_test_split_weights.tsv" ] && grep -q $'\tartifact\t' "${eff}/split-source.tsv"; then
+    SHARD_WEIGHTS_SHARES_DIR="${eff}"
+    SHARD_WEIGHTS_G2_FILE="${g2file:-${eff}/g2}"
+  elif [ "${GO_TEST_SPLIT_WEIGHTS}" = "${ROOT}/ci/go_test_split_weights.tsv" ]; then
     GO_TEST_SPLIT_WEIGHTS="${eff}/test-split-weights.tsv"
     GO_TEST_LAX="${eff}/test-artifact-tests.tsv"
   fi

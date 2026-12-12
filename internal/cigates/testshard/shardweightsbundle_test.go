@@ -190,9 +190,12 @@ func TestALegWithADigestButNoBundleFailsInsteadOfPlanningFromTheCommittedTables(
 	t.Parallel()
 	sha := strings.Repeat("a", 64)
 	for name, dir := range map[string]string{"an empty bundle directory": t.TempDir(), "no bundle directory": filepath.Join(t.TempDir(), "absent")} {
-		_, errs, err := checkGo(t, bundleEnv(dir, sha), "test-shard-plan", "1", "2")
-		if err == nil || !strings.Contains(errs, "shard-weights bundle missing for digest aaaaaaaaaaaa: re-run the whole workflow, not failed jobs") {
-			t.Errorf("%s: exit err %v, stderr %q: a digest with no bundle must fail the leg and name the digest", name, err, errs)
+		// CHAOS-15209 S3c PR3b: the split list (the cut of the split parts, which reads the shares) fails the same way.
+		for _, cmd := range [][]string{{"test-shard-plan", "1", "2"}, {"test-shard-split-list", "1", "2"}} {
+			_, errs, err := checkGo(t, bundleEnv(dir, sha), cmd...)
+			if err == nil || !strings.Contains(errs, "shard-weights bundle missing for digest aaaaaaaaaaaa: re-run the whole workflow, not failed jobs") {
+				t.Errorf("%s, %s: exit err %v, stderr %q: a digest with no bundle must fail the leg and name the digest", name, cmd[0], err, errs)
+			}
 		}
 	}
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"go/ast"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
@@ -18,12 +19,23 @@ var queryReadRule = astcensus.Rule{
 }
 
 func matchQueryRead(_ *ast.File, stack []ast.Node) []string {
-	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	sel, ok := stack[len(stack)-1].(*ast.SelectorExpr)
 	if !ok {
 		return nil
 	}
-	if kind := queryReadKind(call); kind != "" {
+	if kind := queryReadKind(sel, calleeOf(stack)); kind != "" {
 		return []string{kind}
+	}
+	return nil
+}
+
+// calleeOf is the call whose callee is the node on top of stack, nil when the node is held as a value.
+func calleeOf(stack []ast.Node) *ast.CallExpr {
+	if len(stack) < 2 {
+		return nil
+	}
+	if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok && call.Fun == stack[len(stack)-1] {
+		return call
 	}
 	return nil
 }
@@ -87,24 +99,73 @@ func TestQueryReadCensusNamesAPlantedRead(t *testing.T) {
 	}
 }
 
-func queryReadKind(call *ast.CallExpr) string {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return ""
-	}
+// queryReadKind is the kind of a selector, called (call is its call) or held as a value (call is nil). A value carries
+// no arguments, so it counts: a method value of URL.Query or url.ParseQuery is a read the census cannot clear.
+func queryReadKind(sel *ast.SelectorExpr, call *ast.CallExpr) string {
 	switch sel.Sel.Name {
 	case "Query":
-		if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "URL" && len(call.Args) == 0 {
+		if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "URL" && (call == nil || len(call.Args) == 0) {
 			return "URL.Query()"
 		}
 	case "ParseQuery":
-		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "url" && len(call.Args) == 1 {
-			if arg, ok := call.Args[0].(*ast.SelectorExpr); ok && arg.Sel.Name == "RawQuery" {
+		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "url" {
+			if call == nil {
 				return "ParseQuery(RawQuery)"
+			}
+			if len(call.Args) == 1 {
+				if arg, ok := call.Args[0].(*ast.SelectorExpr); ok && arg.Sel.Name == "RawQuery" {
+					return "ParseQuery(RawQuery)"
+				}
 			}
 		}
 	case "ParseForm", "ParseMultipartForm", "FormValue", "PostFormValue":
 		return sel.Sel.Name
 	}
 	return ""
+}
+
+func TestQueryReadCensusNamesEveryReferenceForm(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"URL.Query method value", "q := r.URL.Query\n\t_ = q()", "URL.Query()", 1},
+		{"URL.Query passed value", "use(r.URL.Query)", "URL.Query()", 1},
+		{"URL.Query call and value", "_ = r.URL.Query()\n\tuse(r.URL.Query)", "URL.Query()", 2},
+		{"ParseQuery method value", "f := url.ParseQuery\n\t_, _ = f(raw)", "ParseQuery(RawQuery)", 1},
+		{"ParseQuery passed value", "use(url.ParseQuery)", "ParseQuery(RawQuery)", 1},
+		{"ParseQuery call and value", "_, _ = url.ParseQuery(r.URL.RawQuery)\n\tuse(url.ParseQuery)", "ParseQuery(RawQuery)", 2},
+		{"ParseForm method value", "f := r.ParseForm\n\t_ = f()", "ParseForm", 1},
+		{"ParseForm call and value", "_ = r.ParseForm()\n\tuse(r.ParseForm)", "ParseForm", 2},
+		{"FormValue passed value", "use(r.FormValue)", "FormValue", 1},
+		{"ParseMultipartForm passed value", "use(r.ParseMultipartForm)", "ParseMultipartForm", 1},
+		{"PostFormValue passed value", "use(r.PostFormValue)", "PostFormValue", 1},
+		{"other Query value control", "use(u.Query)", "", 0},
+		{"other package ParseQuery value control", "use(other.ParseQuery)", "", 0},
+		{"ParseQuery of a variable control", "_, _ = url.ParseQuery(raw)", "", 0},
+		{"unqualified Query control", "_ = Query(r)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantCensusTree(t, map[string]string{
+				"internal/api/a.go": "package a\n\nfunc (h handler) planted() {\n\t" + tc.body + "\n}\n",
+			})
+			rule := queryReadRule
+			rule.Dirs = []string{"internal/api"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.found == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/api/a.go", "handler.planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
 }

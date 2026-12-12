@@ -19,7 +19,7 @@ import (
 const importPath = "github.com/full-chaos/dev-health-ops/internal/queryapi/pepgate"
 
 // scopeRule counts the production calls of any pepgate function (Organization, Allowlist and Legacy are the listed
-// ones) outside the pepgate package.
+// ones), and a reference to one of its exported functions held as a value, outside the pepgate package.
 var scopeRule = astcensus.Rule{
 	Dirs:     []string{"internal", "cmd"},
 	Skip:     func(rel string) bool { return strings.HasPrefix(rel, "internal/queryapi/pepgate/") },
@@ -52,23 +52,55 @@ var packageFuncs = sync.OnceValue(func() map[string]bool {
 	return funcs
 })
 
-func matchScopeCall(f *ast.File, stack []ast.Node) []string {
-	call, ok := stack[len(stack)-1].(*ast.CallExpr)
-	if !ok {
-		return nil
+// isCallee reports whether the node on top of stack is the callee of a call, through parentheses.
+func isCallee(stack []ast.Node) bool {
+	use := stack[len(stack)-1]
+	for i := len(stack) - 2; i >= 0; i-- {
+		switch p := stack[i].(type) {
+		case *ast.ParenExpr:
+			use = p
+			continue
+		case *ast.CallExpr:
+			return p.Fun == use
+		}
+		return false
 	}
-	switch fun := ast.Unparen(call.Fun).(type) {
+	return false
+}
+
+// isNameNotReference is true for an identifier that is a declared name, the Sel of a selector or a keyed field.
+func isNameNotReference(stack []ast.Node, id *ast.Ident) bool {
+	switch p := stack[len(stack)-2].(type) {
 	case *ast.SelectorExpr:
-		pkg, ok := ast.Unparen(fun.X).(*ast.Ident)
+		return p.Sel == id
+	case *ast.FuncDecl:
+		return p.Name == id
+	case *ast.Field:
+		return slices.Contains(p.Names, id)
+	case *ast.ValueSpec:
+		return slices.Contains(p.Names, id)
+	case *ast.KeyValueExpr:
+		return p.Key == id
+	}
+	return false
+}
+
+// matchScopeCall counts each reference once: a selector of an import name (any name when called, an exported function
+// name when held as a value), or a bare function name of a dot import (called or held as a value). A type or a constant
+// of the package (Scope, KindNone) is no site.
+func matchScopeCall(f *ast.File, stack []ast.Node) []string {
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.SelectorExpr:
+		pkg, ok := ast.Unparen(n.X).(*ast.Ident)
 		if !ok {
 			return nil
 		}
-		if names, _ := astcensus.ImportNames(f, importPath); slices.Contains(names, pkg.Name) {
-			return []string{"call pepgate." + fun.Sel.Name}
+		if names, _ := astcensus.ImportNames(f, importPath); slices.Contains(names, pkg.Name) && (isCallee(stack) || packageFuncs()[n.Sel.Name]) {
+			return []string{"call pepgate." + n.Sel.Name}
 		}
 	case *ast.Ident:
-		if _, dot := astcensus.ImportNames(f, importPath); dot && packageFuncs()[fun.Name] {
-			return []string{"call pepgate." + fun.Name}
+		if _, dot := astcensus.ImportNames(f, importPath); dot && packageFuncs()[n.Name] && !isNameNotReference(stack, n) {
+			return []string{"call pepgate." + n.Name}
 		}
 	}
 	return nil
@@ -254,6 +286,64 @@ func TestScopeCensusSeesThroughParentheses(t *testing.T) {
 			key := astcensus.Key("internal/x/x.go", "Planted", "call pepgate.Legacy")
 			if len(problems) != tc.want || (tc.want == 1 && !strings.Contains(problems[0], key)) {
 				t.Fatalf("problems = %q, want %d naming %q", problems, tc.want, key)
+			}
+		})
+	}
+}
+
+func TestScopeCensusNamesEveryReferenceForm(t *testing.T) {
+	const plain = "import \"" + importPath + "\""
+	const dot = "import . \"" + importPath + "\""
+	const second = "import (\n\t\"" + importPath + "\"\n\tscope \"" + importPath + "\"\n)"
+	for _, tc := range []struct {
+		name   string
+		header string
+		body   string
+		kind   string
+		found  int
+	}{
+		{"method value", plain, "f := pepgate.Legacy\n\tf(\"o\")", "call pepgate.Legacy", 1},
+		{"passed value", plain, "use(pepgate.Legacy)", "call pepgate.Legacy", 1},
+		{"call and value in one function", plain, "pepgate.Legacy(\"o\")\n\tuse(pepgate.Legacy)", "call pepgate.Legacy", 2},
+		{"Organization value", plain, "use(pepgate.Organization)", "call pepgate.Organization", 1},
+		{"Allowlist value", plain, "use(pepgate.Allowlist)", "call pepgate.Allowlist", 1},
+		{"second import name value", second, "use(scope.Legacy)", "call pepgate.Legacy", 1},
+		{"unknown name called", plain, "pepgate.Other()", "call pepgate.Other", 1},
+		{"dot import method value", dot, "f := Legacy\n\tf(\"o\")", "call pepgate.Legacy", 1},
+		{"dot import passed value", dot, "use(Organization)", "call pepgate.Organization", 1},
+		{"dot import call and value", dot, "Legacy(\"o\")\n\tuse(Legacy)", "call pepgate.Legacy", 2},
+		{"type reference control", plain, "var _ pepgate.Scope", "", 0},
+		{"constant value control", plain, "_ = pepgate.KindNone\n\tuse(pepgate.KindLegacy)", "", 0},
+		{"method expression control", plain, "use(pepgate.Scope.Restricted)", "", 0},
+		{"other receiver control", plain, "use(other.Legacy)", "", 0},
+		{"dot import type and constant control", dot, "var _ Scope\n\tuse(KindNone)", "", 0},
+		{"dot import local function control", dot, "use(local)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			src := "package x\n\n" + tc.header + "\n\nfunc Planted() {\n\t" + tc.body + "\n}\n"
+			if err := os.WriteFile(filepath.Join(root, "internal", "x", "x.go"), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rule := scopeRule
+			rule.Dirs = []string{"internal/x"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.found == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/x/x.go", "Planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
 			}
 		})
 	}

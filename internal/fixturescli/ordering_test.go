@@ -39,7 +39,6 @@ func TestStampOrderingAddsTheContractTwoColumns(t *testing.T) {
 	if len(table.Columns) != 8 {
 		t.Fatalf("the input table was changed")
 	}
-	// CHAOS-15430: a stamped table comes back as it is, with no error.
 	again, againRows, err := stampOrdering(stamped, rows)
 	if err != nil {
 		t.Fatalf("a stamped table was refused: %v", err)

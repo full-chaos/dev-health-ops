@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
-	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
-	"github.com/google/uuid"
 )
 
 const (
@@ -98,143 +96,47 @@ type pagerDutyNotePayload struct {
 // migrated ClickHouse tables intentionally store only their production
 // projection.
 type pagerDutyIncidentRow struct {
-	OrgID                  string     `json:"org_id"`
-	Provider               string     `json:"provider"`
-	ProviderInstanceID     string     `json:"provider_instance_id"`
-	SourceEntityType       string     `json:"source_entity_type"`
-	ExternalID             string     `json:"external_id"`
-	SourceVersionAt        time.Time  `json:"source_version_at"`
-	SourceRevision         *big.Int   `json:"source_revision"`
-	SourceConflictKey      string     `json:"source_conflict_key"`
-	IngestRevision         *big.Int   `json:"ingest_revision"`
-	OrderingContract       uint8      `json:"ordering_contract"`
-	ID                     string     `json:"id"`
-	SourceID               *uuid.UUID `json:"source_id"`
-	SourceURL              *string    `json:"source_url"`
-	SourceEventAt          *time.Time `json:"source_event_at"`
-	SourceEventID          *string    `json:"source_event_id"`
-	ObservedAt             time.Time  `json:"observed_at"`
-	LastSynced             time.Time  `json:"last_synced"`
-	RawStatus              *string    `json:"raw_status"`
-	RawSeverity            *string    `json:"raw_severity"`
-	RawPriority            *string    `json:"raw_priority"`
-	NormalizedStatus       *string    `json:"normalized_status"`
-	NormalizedSeverity     *string    `json:"normalized_severity"`
-	NormalizedPriority     *string    `json:"normalized_priority"`
-	RelationshipProvenance *string    `json:"relationship_provenance"`
-	RelationshipConfidence *float64   `json:"relationship_confidence"`
-	ServiceID              *string    `json:"service_id"`
-	ServiceExternalID      *string    `json:"service_external_id"`
-	EscalationPolicyID     *string    `json:"escalation_policy_id"`
-	Title                  string     `json:"title"`
-	Description            *string    `json:"description"`
-	StartedAt              *time.Time `json:"started_at"`
-	ResolvedAt             *time.Time `json:"resolved_at"`
-	IsDeleted              bool       `json:"is_deleted"`
-	DeletedAt              *time.Time `json:"deleted_at"`
+	operationalRowMeta
+	ServiceID          *string    `json:"service_id"`
+	ServiceExternalID  *string    `json:"service_external_id"`
+	EscalationPolicyID *string    `json:"escalation_policy_id"`
+	Title              string     `json:"title"`
+	Description        *string    `json:"description"`
+	StartedAt          *time.Time `json:"started_at"`
+	ResolvedAt         *time.Time `json:"resolved_at"`
+	IsDeleted          bool       `json:"is_deleted"`
+	DeletedAt          *time.Time `json:"deleted_at"`
 }
 
 type pagerDutyAlertRow struct {
-	OrgID                  string     `json:"org_id"`
-	Provider               string     `json:"provider"`
-	ProviderInstanceID     string     `json:"provider_instance_id"`
-	SourceEntityType       string     `json:"source_entity_type"`
-	ExternalID             string     `json:"external_id"`
-	SourceVersionAt        time.Time  `json:"source_version_at"`
-	SourceRevision         *big.Int   `json:"source_revision"`
-	SourceConflictKey      string     `json:"source_conflict_key"`
-	IngestRevision         *big.Int   `json:"ingest_revision"`
-	OrderingContract       uint8      `json:"ordering_contract"`
-	ID                     string     `json:"id"`
-	SourceID               *uuid.UUID `json:"source_id"`
-	SourceURL              *string    `json:"source_url"`
-	SourceEventAt          *time.Time `json:"source_event_at"`
-	SourceEventID          *string    `json:"source_event_id"`
-	ObservedAt             time.Time  `json:"observed_at"`
-	LastSynced             time.Time  `json:"last_synced"`
-	RawStatus              *string    `json:"raw_status"`
-	RawSeverity            *string    `json:"raw_severity"`
-	RawPriority            *string    `json:"raw_priority"`
-	NormalizedStatus       *string    `json:"normalized_status"`
-	NormalizedSeverity     *string    `json:"normalized_severity"`
-	NormalizedPriority     *string    `json:"normalized_priority"`
-	RelationshipProvenance *string    `json:"relationship_provenance"`
-	RelationshipConfidence *float64   `json:"relationship_confidence"`
-	ServiceID              *string    `json:"service_id"`
-	IncidentID             *string    `json:"incident_id"`
-	Title                  string     `json:"title"`
-	Description            *string    `json:"description"`
-	TriggeredAt            *time.Time `json:"triggered_at"`
-	AcknowledgedAt         *time.Time `json:"acknowledged_at"`
-	ResolvedAt             *time.Time `json:"resolved_at"`
-	IsDeleted              bool       `json:"is_deleted"`
-	DeletedAt              *time.Time `json:"deleted_at"`
+	operationalRowMeta
+	ServiceID      *string    `json:"service_id"`
+	IncidentID     *string    `json:"incident_id"`
+	Title          string     `json:"title"`
+	Description    *string    `json:"description"`
+	TriggeredAt    *time.Time `json:"triggered_at"`
+	AcknowledgedAt *time.Time `json:"acknowledged_at"`
+	ResolvedAt     *time.Time `json:"resolved_at"`
+	IsDeleted      bool       `json:"is_deleted"`
+	DeletedAt      *time.Time `json:"deleted_at"`
 }
 
 type pagerDutyLogEntryRow struct {
-	OrgID                  string     `json:"org_id"`
-	Provider               string     `json:"provider"`
-	ProviderInstanceID     string     `json:"provider_instance_id"`
-	SourceEntityType       string     `json:"source_entity_type"`
-	ExternalID             string     `json:"external_id"`
-	SourceVersionAt        time.Time  `json:"source_version_at"`
-	SourceRevision         *big.Int   `json:"source_revision"`
-	SourceConflictKey      string     `json:"source_conflict_key"`
-	IngestRevision         *big.Int   `json:"ingest_revision"`
-	OrderingContract       uint8      `json:"ordering_contract"`
-	ID                     string     `json:"id"`
-	SourceID               *uuid.UUID `json:"source_id"`
-	SourceURL              *string    `json:"source_url"`
-	SourceEventAt          *time.Time `json:"source_event_at"`
-	SourceEventID          *string    `json:"source_event_id"`
-	ObservedAt             time.Time  `json:"observed_at"`
-	LastSynced             time.Time  `json:"last_synced"`
-	RawStatus              *string    `json:"raw_status"`
-	RawSeverity            *string    `json:"raw_severity"`
-	RawPriority            *string    `json:"raw_priority"`
-	NormalizedStatus       *string    `json:"normalized_status"`
-	NormalizedSeverity     *string    `json:"normalized_severity"`
-	NormalizedPriority     *string    `json:"normalized_priority"`
-	RelationshipProvenance *string    `json:"relationship_provenance"`
-	RelationshipConfidence *float64   `json:"relationship_confidence"`
-	IncidentID             string     `json:"incident_id"`
-	EventType              string     `json:"event_type"`
-	Body                   *string    `json:"body"`
-	ActorType              *string    `json:"actor_type"`
-	ActorID                *string    `json:"actor_id"`
-	OccurredAt             *time.Time `json:"occurred_at"`
+	operationalRowMeta
+	IncidentID string     `json:"incident_id"`
+	EventType  string     `json:"event_type"`
+	Body       *string    `json:"body"`
+	ActorType  *string    `json:"actor_type"`
+	ActorID    *string    `json:"actor_id"`
+	OccurredAt *time.Time `json:"occurred_at"`
 }
 
 type pagerDutyNoteRow struct {
-	OrgID                  string     `json:"org_id"`
-	Provider               string     `json:"provider"`
-	ProviderInstanceID     string     `json:"provider_instance_id"`
-	SourceEntityType       string     `json:"source_entity_type"`
-	ExternalID             string     `json:"external_id"`
-	SourceVersionAt        time.Time  `json:"source_version_at"`
-	SourceRevision         *big.Int   `json:"source_revision"`
-	SourceConflictKey      string     `json:"source_conflict_key"`
-	IngestRevision         *big.Int   `json:"ingest_revision"`
-	OrderingContract       uint8      `json:"ordering_contract"`
-	ID                     string     `json:"id"`
-	SourceID               *uuid.UUID `json:"source_id"`
-	SourceURL              *string    `json:"source_url"`
-	SourceEventAt          *time.Time `json:"source_event_at"`
-	SourceEventID          *string    `json:"source_event_id"`
-	ObservedAt             time.Time  `json:"observed_at"`
-	LastSynced             time.Time  `json:"last_synced"`
-	RawStatus              *string    `json:"raw_status"`
-	RawSeverity            *string    `json:"raw_severity"`
-	RawPriority            *string    `json:"raw_priority"`
-	NormalizedStatus       *string    `json:"normalized_status"`
-	NormalizedSeverity     *string    `json:"normalized_severity"`
-	NormalizedPriority     *string    `json:"normalized_priority"`
-	RelationshipProvenance *string    `json:"relationship_provenance"`
-	RelationshipConfidence *float64   `json:"relationship_confidence"`
-	IncidentID             string     `json:"incident_id"`
-	Body                   string     `json:"body"`
-	AuthorUserID           *string    `json:"author_user_id"`
-	CreatedAt              *time.Time `json:"created_at"`
+	operationalRowMeta
+	IncidentID   string     `json:"incident_id"`
+	Body         string     `json:"body"`
+	AuthorUserID *string    `json:"author_user_id"`
+	CreatedAt    *time.Time `json:"created_at"`
 }
 
 type pagerDutyIncidentFamilyCountingDoer struct {
@@ -1013,16 +915,19 @@ func normalizePagerDutyIncident(
 		resolvedAt = lastStatusChangeAt
 	}
 	row := pagerDutyIncidentRow{
-		OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
-		SourceEntityType: "incident", ExternalID: externalID, SourceVersionAt: sourceVersionAt,
-		SourceURL: pagerDutyURL(payload.HTMLURL, payload.SelfURL), ObservedAt: normalizedAt,
-		LastSynced: normalizedAt, RawStatus: payload.Status, RawSeverity: payload.Urgency,
-		RawPriority:        pagerDutyReferenceValue(payload.Priority),
-		NormalizedStatus:   pagerDutyNormalizeStatus(payload.Status),
-		NormalizedSeverity: pagerDutyNormalizeIncidentSeverity(payload.Urgency),
-		NormalizedPriority: pagerDutyNormalizeIncidentPriority(payload.Priority),
-		Title:              pagerDutyStringOrFallback(payload.Title, payload.Summary, &payload.ID),
-		SourceEventAt:      createdAt, StartedAt: createdAt, ResolvedAt: resolvedAt,
+		operationalRowMeta: operationalRowMeta{
+			OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
+			SourceEntityType: "incident", ExternalID: externalID, SourceVersionAt: sourceVersionAt,
+			SourceURL: pagerDutyURL(payload.HTMLURL, payload.SelfURL), ObservedAt: normalizedAt,
+			LastSynced: normalizedAt, RawStatus: payload.Status, RawSeverity: payload.Urgency,
+			RawPriority:        pagerDutyReferenceValue(payload.Priority),
+			NormalizedStatus:   pagerDutyNormalizeStatus(payload.Status),
+			NormalizedSeverity: pagerDutyNormalizeIncidentSeverity(payload.Urgency),
+			NormalizedPriority: pagerDutyNormalizeIncidentPriority(payload.Priority),
+			SourceEventAt:      createdAt,
+		},
+		Title:     pagerDutyStringOrFallback(payload.Title, payload.Summary, &payload.ID),
+		StartedAt: createdAt, ResolvedAt: resolvedAt,
 	}
 	if payload.IncidentNumber != nil && *payload.IncidentNumber != 0 {
 		sourceEventID := strconv.Itoa(*payload.IncidentNumber)
@@ -1076,13 +981,15 @@ func normalizePagerDutyAlert(
 		}
 	}
 	row := pagerDutyAlertRow{
-		OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
-		SourceEntityType: "alert", ExternalID: externalID, SourceVersionAt: sourceVersionAt,
-		SourceURL: pagerDutyURL(payload.HTMLURL, payload.SelfURL), ObservedAt: normalizedAt,
-		LastSynced: normalizedAt, RawStatus: payload.Status, RawSeverity: payload.Severity,
-		NormalizedStatus:   pagerDutyNormalizeStatus(payload.Status),
-		NormalizedSeverity: pagerDutyNormalizeAlertSeverity(payload.Severity),
-		IncidentID:         &incidentID, Title: pagerDutyStringOrFallback(payload.Summary, &payload.ID),
+		operationalRowMeta: operationalRowMeta{
+			OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
+			SourceEntityType: "alert", ExternalID: externalID, SourceVersionAt: sourceVersionAt,
+			SourceURL: pagerDutyURL(payload.HTMLURL, payload.SelfURL), ObservedAt: normalizedAt,
+			LastSynced: normalizedAt, RawStatus: payload.Status, RawSeverity: payload.Severity,
+			NormalizedStatus:   pagerDutyNormalizeStatus(payload.Status),
+			NormalizedSeverity: pagerDutyNormalizeAlertSeverity(payload.Severity),
+		},
+		IncidentID: &incidentID, Title: pagerDutyStringOrFallback(payload.Summary, &payload.ID),
 		TriggeredAt: triggeredAt, ResolvedAt: resolvedAt,
 	}
 	if err := fillPagerDutyAlertOrdering(&row); err != nil {
@@ -1115,10 +1022,13 @@ func normalizePagerDutyLogEntry(
 		eventType = *payload.Type
 	}
 	row := pagerDutyLogEntryRow{
-		OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
-		SourceEntityType: "log_entry", ExternalID: externalID, SourceVersionAt: sourceVersionAt,
-		SourceURL: pagerDutyURL(payload.HTMLURL, payload.SelfURL), ObservedAt: normalizedAt,
-		LastSynced: normalizedAt, IncidentID: incidentID, EventType: eventType,
+		operationalRowMeta: operationalRowMeta{
+			OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
+			SourceEntityType: "log_entry", ExternalID: externalID, SourceVersionAt: sourceVersionAt,
+			SourceURL: pagerDutyURL(payload.HTMLURL, payload.SelfURL), ObservedAt: normalizedAt,
+			LastSynced: normalizedAt,
+		},
+		IncidentID: incidentID, EventType: eventType,
 		Body:      pagerDutyFirstPresent(payload.Summary, payload.Message),
 		ActorType: pagerDutyStringPointer("pagerduty"), OccurredAt: occurredAt,
 	}
@@ -1148,10 +1058,13 @@ func normalizePagerDutyNote(
 		return pagerDutyNoteRow{}, err
 	}
 	row := pagerDutyNoteRow{
-		OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
-		SourceEntityType: "note", ExternalID: externalID, SourceVersionAt: sourceVersionAt,
-		SourceURL: pagerDutyURL(payload.HTMLURL, payload.SelfURL), ObservedAt: normalizedAt,
-		LastSynced: normalizedAt, IncidentID: incidentID, Body: pagerDutyStringValue(payload.Content),
+		operationalRowMeta: operationalRowMeta{
+			OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
+			SourceEntityType: "note", ExternalID: externalID, SourceVersionAt: sourceVersionAt,
+			SourceURL: pagerDutyURL(payload.HTMLURL, payload.SelfURL), ObservedAt: normalizedAt,
+			LastSynced: normalizedAt,
+		},
+		IncidentID: incidentID, Body: pagerDutyStringValue(payload.Content),
 		CreatedAt: createdAt,
 	}
 	if payload.User != nil {

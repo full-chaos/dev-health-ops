@@ -8,7 +8,6 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
-	"github.com/google/uuid"
 	"time"
 )
 
@@ -44,40 +43,16 @@ const pagerDutyResponderColumns = "org_id,provider,provider_instance_id,source_e
 // is the ClickHouse column order and it is the field order the conflict-key
 // digest is computed over.
 type pagerDutyResponderRow struct {
-	OrgID                  string     `json:"org_id"`
-	Provider               string     `json:"provider"`
-	ProviderInstanceID     string     `json:"provider_instance_id"`
-	SourceEntityType       string     `json:"source_entity_type"`
-	ExternalID             string     `json:"external_id"`
-	SourceVersionAt        time.Time  `json:"source_version_at"`
-	SourceRevision         *big.Int   `json:"source_revision"`
-	SourceConflictKey      string     `json:"source_conflict_key"`
-	IngestRevision         *big.Int   `json:"ingest_revision"`
-	OrderingContract       uint8      `json:"ordering_contract"`
-	ID                     string     `json:"id"`
-	SourceID               *uuid.UUID `json:"source_id"`
-	SourceURL              *string    `json:"source_url"`
-	SourceEventAt          *time.Time `json:"source_event_at"`
-	SourceEventID          *string    `json:"source_event_id"`
-	ObservedAt             time.Time  `json:"observed_at"`
-	LastSynced             time.Time  `json:"last_synced"`
-	RawStatus              *string    `json:"raw_status"`
-	RawSeverity            *string    `json:"raw_severity"`
-	RawPriority            *string    `json:"raw_priority"`
-	NormalizedStatus       *string    `json:"normalized_status"`
-	NormalizedSeverity     *string    `json:"normalized_severity"`
-	NormalizedPriority     *string    `json:"normalized_priority"`
-	RelationshipProvenance *string    `json:"relationship_provenance"`
-	RelationshipConfidence *float64   `json:"relationship_confidence"`
-	IncidentID             string     `json:"incident_id"`
-	UserID                 *string    `json:"user_id"`
-	ResponderName          *string    `json:"responder_name"`
-	Role                   *string    `json:"role"`
-	ResponderAssignmentID  *string    `json:"responder_assignment_id"`
-	RequestedAt            *time.Time `json:"requested_at"`
-	AssignedAt             *time.Time `json:"assigned_at"`
-	AcknowledgedAt         *time.Time `json:"acknowledged_at"`
-	CompletedAt            *time.Time `json:"completed_at"`
+	operationalRowMeta
+	IncidentID            string     `json:"incident_id"`
+	UserID                *string    `json:"user_id"`
+	ResponderName         *string    `json:"responder_name"`
+	Role                  *string    `json:"role"`
+	ResponderAssignmentID *string    `json:"responder_assignment_id"`
+	RequestedAt           *time.Time `json:"requested_at"`
+	AssignedAt            *time.Time `json:"assigned_at"`
+	AcknowledgedAt        *time.Time `json:"acknowledged_at"`
+	CompletedAt           *time.Time `json:"completed_at"`
 }
 
 func fillPagerDutyResponderOrdering(row *pagerDutyResponderRow) error {

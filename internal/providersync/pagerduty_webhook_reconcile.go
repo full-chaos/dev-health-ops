@@ -467,10 +467,12 @@ func pagerDutyWebhookWriteResponder(
 		return nil, err
 	}
 	row := pagerDutyResponderRow{
-		OrgID: responderClaim.OrgID, Provider: "pagerduty",
-		ProviderInstanceID: providerInstance, SourceEntityType: "responder",
-		ExternalID: event.EventID, SourceVersionAt: occurredAt,
-		SourceEventAt: &occurredAt, ObservedAt: receivedAt, LastSynced: receivedAt,
+		operationalRowMeta: operationalRowMeta{
+			OrgID: responderClaim.OrgID, Provider: "pagerduty",
+			ProviderInstanceID: providerInstance, SourceEntityType: "responder",
+			ExternalID: event.EventID, SourceVersionAt: occurredAt,
+			SourceEventAt: &occurredAt, ObservedAt: receivedAt, LastSynced: receivedAt,
+		},
 		IncidentID: incidentID, ResponderName: responder.Name, Role: responder.Role,
 		ResponderAssignmentID: responder.ID, RequestedAt: &occurredAt,
 	}

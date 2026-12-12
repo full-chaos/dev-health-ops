@@ -4,14 +4,12 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
-	"github.com/google/uuid"
 )
 
 const (
@@ -47,37 +45,13 @@ type pagerDutyOnCallPayload struct {
 // persist the derived ordering columns; effects reconstruct and verify them
 // on readback before declaring a write exact.
 type pagerDutyOnCallRow struct {
-	OrgID                  string     `json:"org_id"`
-	Provider               string     `json:"provider"`
-	ProviderInstanceID     string     `json:"provider_instance_id"`
-	SourceEntityType       string     `json:"source_entity_type"`
-	ExternalID             string     `json:"external_id"`
-	SourceVersionAt        time.Time  `json:"source_version_at"`
-	SourceRevision         *big.Int   `json:"source_revision"`
-	SourceConflictKey      string     `json:"source_conflict_key"`
-	IngestRevision         *big.Int   `json:"ingest_revision"`
-	OrderingContract       uint8      `json:"ordering_contract"`
-	ID                     string     `json:"id"`
-	SourceID               *uuid.UUID `json:"source_id"`
-	SourceURL              *string    `json:"source_url"`
-	SourceEventAt          *time.Time `json:"source_event_at"`
-	SourceEventID          *string    `json:"source_event_id"`
-	ObservedAt             time.Time  `json:"observed_at"`
-	LastSynced             time.Time  `json:"last_synced"`
-	RawStatus              *string    `json:"raw_status"`
-	RawSeverity            *string    `json:"raw_severity"`
-	RawPriority            *string    `json:"raw_priority"`
-	NormalizedStatus       *string    `json:"normalized_status"`
-	NormalizedSeverity     *string    `json:"normalized_severity"`
-	NormalizedPriority     *string    `json:"normalized_priority"`
-	RelationshipProvenance *string    `json:"relationship_provenance"`
-	RelationshipConfidence *float64   `json:"relationship_confidence"`
-	ScheduleID             *string    `json:"schedule_id"`
-	UserID                 *string    `json:"user_id"`
-	EscalationPolicyID     *string    `json:"escalation_policy_id"`
-	EscalationLevel        *int32     `json:"escalation_level"`
-	StartsAt               *time.Time `json:"starts_at"`
-	EndsAt                 *time.Time `json:"ends_at"`
+	operationalRowMeta
+	ScheduleID         *string    `json:"schedule_id"`
+	UserID             *string    `json:"user_id"`
+	EscalationPolicyID *string    `json:"escalation_policy_id"`
+	EscalationLevel    *int32     `json:"escalation_level"`
+	StartsAt           *time.Time `json:"starts_at"`
+	EndsAt             *time.Time `json:"ends_at"`
 }
 
 // PagerDutyOnCallsRouteHandler owns only source collection and canonical
@@ -212,10 +186,12 @@ func normalizePagerDutyOnCall(
 	}
 	sourceURL := pagerDutyOnCallURL(payload)
 	row := pagerDutyOnCallRow{
-		OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
-		SourceEntityType: "oncall", ExternalID: externalID,
-		SourceVersionAt: sourceVersionAt, SourceURL: sourceURL,
-		ObservedAt: normalizedAt, LastSynced: normalizedAt,
+		operationalRowMeta: operationalRowMeta{
+			OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
+			SourceEntityType: "oncall", ExternalID: externalID,
+			SourceVersionAt: sourceVersionAt, SourceURL: sourceURL,
+			ObservedAt: normalizedAt, LastSynced: normalizedAt,
+		},
 		ScheduleID: pagerDutyOnCallReferenceID(
 			claim.OrgID, providerInstance, payload.Schedule, "operational_on_call_schedule",
 		),

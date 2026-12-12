@@ -3,13 +3,11 @@ package providersync
 import (
 	"context"
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/full-chaos/dev-health-ops/internal/providerfoundation"
-	"github.com/google/uuid"
 )
 
 const (
@@ -36,35 +34,11 @@ type pagerDutyUserPayload struct {
 // OperationalUser dataclass, including persisted ordering fields. The live
 // Python oracle compares this complete row, not a hand-picked projection.
 type pagerDutyUserRow struct {
-	OrgID                  string     `json:"org_id"`
-	Provider               string     `json:"provider"`
-	ProviderInstanceID     string     `json:"provider_instance_id"`
-	SourceEntityType       string     `json:"source_entity_type"`
-	ExternalID             string     `json:"external_id"`
-	SourceVersionAt        time.Time  `json:"source_version_at"`
-	SourceRevision         *big.Int   `json:"source_revision"`
-	SourceConflictKey      string     `json:"source_conflict_key"`
-	IngestRevision         *big.Int   `json:"ingest_revision"`
-	OrderingContract       uint8      `json:"ordering_contract"`
-	ID                     string     `json:"id"`
-	SourceID               *uuid.UUID `json:"source_id"`
-	SourceURL              *string    `json:"source_url"`
-	SourceEventAt          *time.Time `json:"source_event_at"`
-	SourceEventID          *string    `json:"source_event_id"`
-	ObservedAt             time.Time  `json:"observed_at"`
-	LastSynced             time.Time  `json:"last_synced"`
-	RawStatus              *string    `json:"raw_status"`
-	RawSeverity            *string    `json:"raw_severity"`
-	RawPriority            *string    `json:"raw_priority"`
-	NormalizedStatus       *string    `json:"normalized_status"`
-	NormalizedSeverity     *string    `json:"normalized_severity"`
-	NormalizedPriority     *string    `json:"normalized_priority"`
-	RelationshipProvenance *string    `json:"relationship_provenance"`
-	RelationshipConfidence *float64   `json:"relationship_confidence"`
-	DisplayName            string     `json:"display_name"`
-	Email                  *string    `json:"email"`
-	IsDeleted              bool       `json:"is_deleted"`
-	DeletedAt              *time.Time `json:"deleted_at"`
+	operationalRowMeta
+	DisplayName string     `json:"display_name"`
+	Email       *string    `json:"email"`
+	IsDeleted   bool       `json:"is_deleted"`
+	DeletedAt   *time.Time `json:"deleted_at"`
 }
 
 // PagerDutyUsersRouteHandler owns source collection and canonical
@@ -201,10 +175,12 @@ func normalizePagerDutyUser(
 		displayName = payload.ID
 	}
 	row := pagerDutyUserRow{
-		OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
-		SourceEntityType: "user", ExternalID: externalID,
-		SourceVersionAt: sourceVersionAt, SourceURL: sourceURL,
-		ObservedAt: normalizedAt, LastSynced: normalizedAt,
+		operationalRowMeta: operationalRowMeta{
+			OrgID: claim.OrgID, Provider: "pagerduty", ProviderInstanceID: providerInstance,
+			SourceEntityType: "user", ExternalID: externalID,
+			SourceVersionAt: sourceVersionAt, SourceURL: sourceURL,
+			ObservedAt: normalizedAt, LastSynced: normalizedAt,
+		},
 		DisplayName: displayName, Email: payload.Email,
 	}
 	if err := fillPagerDutyUserOrdering(&row); err != nil {

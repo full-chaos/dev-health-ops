@@ -322,6 +322,12 @@ func ledgerWithout(t *testing.T, operation string) *GoServedLedger {
 	return ledger
 }
 
+func TestErrGoEdgeNamesTheRefusal(t *testing.T) {
+	if !strings.Contains(ErrGoEdge.Error(), "go_edge_mode_refused") {
+		t.Errorf("ErrGoEdge reads %q, and the refusal is named go_edge_mode_refused", ErrGoEdge)
+	}
+}
+
 // TestGoEdgeAcceptsEveryGraphQLJSONMediaType: a GraphQL answer is served as
 // application/json or as application/graphql-response+json, and a candidate
 // under either is proven, through the runner. Every other type is refused by

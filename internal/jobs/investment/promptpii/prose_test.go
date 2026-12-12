@@ -139,9 +139,18 @@ func TestTextCountsAnUnsettledTextAtThePassCap(t *testing.T) {
 	}
 }
 
+func TestProseRefusedStoppedValueFallsBackToTheMainCut(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"label glued after the toggle closer", "\"(the password is <ab12cd34)ef56>gh78`ij90\"token=zz99`", "\"(the password is [REDACTED]\"token=[REDACTED]", Counts{Credentials: 2}},
+		{"marker glued after the toggle closer", "[REDACTED] \"(the password is <ab12cd34)ef56>gh78`ij90\"[REDACTED]`", "[REDACTED] \"(the password is [REDACTED]\"[REDACTED]`", Counts{Credentials: 1}},
+	})
+}
+
 func TestProseNamedLimits(t *testing.T) {
 	checkProseRows(t, []proseRow{
 		{"over: a short value keeps its trailing sentence mark", "the password is abc1234.", "the password is [REDACTED]", Counts{Credentials: 1}},
 		{"over: a URL with a comma in its query", "the token is shown here: https://example.com/search?ids=123,456", "the token is shown here: [REDACTED]", Counts{Credentials: 1}},
+		// An in-word apostrophe is no mark but still closes a value quote: the value takes the word.
+		{"over: an in-word apostrophe closes a value quote", "\"The password is 'abcd1234\"(see_Bob's_note)", "\"The password is [REDACTED]", Counts{Credentials: 1}},
 	})
 }

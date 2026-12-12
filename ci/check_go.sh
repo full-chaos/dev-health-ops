@@ -49,8 +49,9 @@ GO_ENV_OFF=(env -u GO_PROVIDER_ROUTES -u DEV_HEALTH_ENV -u GOFLAGS -u GOEXPERIME
 # (TestTheProgramImportsTheStandardLibraryAndShardplanOnly). A scratch tree without the source builds it from VENUE_PLAN_MODULE.
 SHARDPLAN_BIN=""
 shardplan_bin() {
-  local source="internal/cigates/shardplan/cmd/shardplan" mod="${VENUE_PLAN_MODULE:-${ROOT}}" key target tmp built
+  local source="internal/cigates/shardplan/cmd/shardplan" mod key target tmp built
   if [ -z "${SHARDPLAN_BIN:-}" ]; then
+    mod="${VENUE_PLAN_MODULE:-${ROOT}}"
     [ -f "${mod}/${source}/main.go" ] || die "${source}/main.go is missing"
     key="$(cd "${mod}" && { sha256sum internal/cigates/shardplan/*.go "${source}"/*.go; "${GO_ENV_OFF[@]}" GOWORK=off go env GOVERSION; } | sha256sum | cut -c1-16)" \
       || die "could not key the shardplan build"

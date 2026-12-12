@@ -330,7 +330,7 @@ func plantedOtherTable(table string) string {
 }
 
 // A planted remover is found with no row, as a literal statement and as a
-// head joined to a table variable; an ADD COLUMN is no remover.
+// head joined to a table variable; an ALTER TABLE that deletes nothing is no remover.
 func TestTeamRepoOwnershipRemoverCensusFindsPlantedRemovers(t *testing.T) {
 	root := writeTeamRepoOwnershipPlant(t, map[string]string{
 		"planted_remover.go": `package providersync
@@ -350,6 +350,26 @@ func plantedHead(table string) string {
 func plantedAdd() string {
 	return "ALTER TABLE work_items ADD COLUMN x UInt8"
 }
+
+func plantedAddJoined(table string) string {
+	return "ALTER TABLE " + table + " ADD COLUMN x UInt8"
+}
+
+func plantedAddFormat() string {
+	return "ALTER TABLE %s ADD COLUMN x UInt8"
+}
+
+func plantedAlterJoined(table string) string {
+	return "ALTER TABLE " + table + " DELETE WHERE x"
+}
+
+func plantedMidChain(prefix, table string) string {
+	return prefix + "DELETE FROM " + table
+}
+
+func plantedLower() string {
+	return "delete from work_items where x"
+}
 `,
 	})
 	rule := teamRepoOwnershipRemoverRule
@@ -362,6 +382,9 @@ func plantedAdd() string {
 		astcensus.Key("internal/providersync/planted_remover.go", "plantedAlter", teamRepoOwnershipRemoveKind),
 		astcensus.Key("internal/providersync/planted_remover.go", "plantedFormat", teamRepoOwnershipRemoveKind),
 		astcensus.Key("internal/providersync/planted_remover.go", "plantedHead", teamRepoOwnershipDynamicRemoval),
+		astcensus.Key("internal/providersync/planted_remover.go", "plantedAlterJoined", teamRepoOwnershipDynamicRemoval),
+		astcensus.Key("internal/providersync/planted_remover.go", "plantedMidChain", teamRepoOwnershipDynamicRemoval),
+		astcensus.Key("internal/providersync/planted_remover.go", "plantedLower", teamRepoOwnershipRemoveKind),
 	})
 }
 

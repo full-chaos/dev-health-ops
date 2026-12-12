@@ -48,7 +48,6 @@ internal/auth/identity/social	test	ci
 internal/auth/pushlifecycle	test	contracts
 internal/auth/pushreconcile/reconcilejob	test	alerts
 internal/auth/ratelimitvalkey	test	deploy
-internal/auth/ratelimitvalkey	test	docs
 internal/auth/repoidentityprojection	test	contracts
 internal/auth/restorefence	test	docs
 internal/auth/revisionfeed	test	contracts
@@ -235,7 +234,6 @@ internal/queryapi/aggflame	test	README.md
 internal/queryapi/aianalytics	test	docs
 internal/queryapi/graph	code	contracts
 internal/queryapi/graph/model	test	contracts
-internal/queryapi/pdp	test	docs
 internal/queryapi/reports/writeproofcases	test	contracts
 internal/queryapi/sankey	test	README.md
 internal/queryapi/server	code	contracts

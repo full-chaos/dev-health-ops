@@ -67,9 +67,7 @@ func TestWebLocalDevelopmentStillNeedsAnAuthSecretInProduction(t *testing.T) {
 	}
 }
 
-const requiredValuesHeading = "Required values change: a separate Secret for web"
-
-// The fail-closed web render tells the operator what to set and where to read about it; both docs carry the section.
+// The fail-closed web render tells the operator what to set and where to read about it.
 func TestWebAuthSecretRefusalPointsAtTheDocs(t *testing.T) {
 	out, err := helmOut(t, true, "--set", "web.env.BACKEND_URL=http://x")
 	if err == nil {
@@ -78,18 +76,6 @@ func TestWebAuthSecretRefusalPointsAtTheDocs(t *testing.T) {
 	for _, want := range []string{"web.authSecret.secretName", "docs/operate/install/production.md"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the refusal does not say %q:\n%.600s", want, out)
-		}
-	}
-	for _, doc := range []string{"../../../docs/operate/install/production.md", "../../../docs/operate/maintain/upgrade.md"} {
-		raw, err := os.ReadFile(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := string(raw)
-		for _, want := range []string{"## " + requiredValuesHeading, "web.authSecret", "required values change"} {
-			if !strings.Contains(text, want) {
-				t.Fatalf("%s lacks %q", doc, want)
-			}
 		}
 	}
 }

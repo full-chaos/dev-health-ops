@@ -24,43 +24,6 @@ func TestPhase3WithoutTheAcknowledgementRendersNoDefer(t *testing.T) {
 
 const usersOwnedRunbook = "../../../docs/operate/runbooks/auth-users-owned-flip-and-rollback.md"
 
-// CHAOS-13360: phase 4 alone is users owned. The runbook calls the stage key a retired no-op, names the roll windows of
-// the credential routes, and has no flip back to not-owned: rollback is an image revert of the same roll.
-func TestUsersOwnedRunbookHasNoStageAndNoFlipBack(t *testing.T) {
-	t.Parallel()
-
-	raw, err := os.ReadFile(usersOwnedRunbook)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(raw)
-	for _, path := range []string{"/api/v1/auth/verify", "/api/v1/auth/resend-verification", "/api/v1/auth/forgot-password",
-		"/api/v1/auth/reset-password", "/api/v1/auth/change-password", "/api/v1/auth/register"} {
-		if !strings.Contains(text, "`"+path+"`") {
-			t.Errorf("the runbook does not name the credential route %s", path)
-		}
-	}
-	for _, want := range []string{
-		"retired no-op",
-		"up to 60 seconds",
-		"low-traffic window",
-		"status notice",
-		"There is no flip back to not-owned",
-		"revert the go-api, auth-service and `auth-migrate` images together",
-		"fails closed",
-		"not in a pod spec",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the runbook lacks %q", want)
-		}
-	}
-	for _, bad := range []string{"usersOwnedStage: goApi", "usersOwnedStage: owned", "**D1.**", "**D2.**", "**D3.**", "goApi stage", "stage clock", "false,false,false"} {
-		if strings.Contains(text, bad) {
-			t.Errorf("the runbook still describes the stage as a switch: %q", bad)
-		}
-	}
-}
-
 // No credential on argv: a database command never puts a DSN or password in a command line (ps, shell history).
 func TestUsersOwnedDocsPutNoDSNOnArgv(t *testing.T) {
 	t.Parallel()

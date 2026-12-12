@@ -94,10 +94,15 @@ func collectChunksTranscriptFixture(t *testing.T) (*collectChunksDoer, GitHubTes
 
 // collectChunksTranscriptWalk walks the fixture to its final emission, yielding after every yieldEvery emissions (never when
 // zero), and writes what the walk did: the emissions, the log records, the counters and the requests. Nothing in it depends on
-// the clock or on the order the prefetch sends its requests in.
-func collectChunksTranscriptWalk(t *testing.T, name string, yieldEvery int) string {
+// the clock or on the order the prefetch sends its requests in. With prefetch the client has a budget store that never blocks
+// and the medium class, so the artifact prefetch runs, and the walk also writes how many prefetch slots it took.
+func collectChunksTranscriptWalk(t *testing.T, name string, yieldEvery int, prefetch bool) string {
 	t.Helper()
 	doer, handler, claim := collectChunksTranscriptFixture(t)
+	var budget *prefetchCellStore
+	if prefetch {
+		budget = newPrefetchCellStore()
+	}
 	records := captureMembershipLogs(t)
 	metrics := providerfoundation.NewMetrics()
 	yield := errors.New("yield")
@@ -110,7 +115,7 @@ func collectChunksTranscriptWalk(t *testing.T, name string, yieldEvery int) stri
 		}
 		last, finished := resume, false
 		result := collectChunksRunOf(t, collectChunksSpec{
-			handler: handler, claim: claim, doer: doer, resume: resume, metrics: metrics,
+			handler: handler, claim: claim, doer: doer, resume: resume, metrics: metrics, budget: budget,
 			emitHook: func(count int, emission ChunkRouteEmission) error {
 				emissions++
 				last = emission.CursorAfter
@@ -172,16 +177,28 @@ func collectChunksTranscriptWalk(t *testing.T, name string, yieldEvery int) stri
 	for _, uri := range uris {
 		fmt.Fprintf(&out, "  %s\n", uri)
 	}
+	if prefetch {
+		_, _, _, acquired := budget.snapshot()
+		fmt.Fprintf(&out, "prefetches %d\n", acquired[prefetchCellPrefetchKey])
+	}
 	return "== walk " + name + " ==\n" + out.String()
 }
 
 // CHAOS-15383: the walk of the rich fixture is the same before and after the CollectChunks split: its emissions, logs, counters
-// and requests are held to a golden recorded at main. Without the flag the cell only compares.
+// and requests are held to a golden recorded at main. Without the flag the cell only compares. A fourth walk runs with the
+// artifact prefetch live and must be the serial walk of the same yields, held to the same golden, plus the one prefetch slot
+// it takes (run 2's second artifact): a prefetch request the walk does not count shows in its cursors.
 func TestGitHubTestsCollectChunksTranscriptIsStable(t *testing.T) {
-	got := collectChunksTranscriptHeader + "\n" +
-		collectChunksTranscriptWalk(t, "without a yield", 0) +
-		collectChunksTranscriptWalk(t, "yield after every 3 emissions", 3) +
-		collectChunksTranscriptWalk(t, "yield after every emission", 1)
+	withoutYield := collectChunksTranscriptWalk(t, "without a yield", 0, false)
+	everyThree := collectChunksTranscriptWalk(t, "yield after every 3 emissions", 3, false)
+	everyEmission := collectChunksTranscriptWalk(t, "yield after every emission", 1, false)
+	got := collectChunksTranscriptHeader + "\n" + withoutYield + everyThree + everyEmission
+	prefetched := collectChunksTranscriptWalk(t, "yield after every emission", 1, true)
+	if want := everyEmission + "prefetches 1\n"; prefetched != want {
+		line := collectChunksFirstDifference(want, prefetched)
+		t.Errorf("the walk with the artifact prefetch differs from the serial walk at line %d:\nwant %s\n got %s",
+			line, collectChunksLine(want, line), collectChunksLine(prefetched, line))
+	}
 	if *updateCollectChunksTranscript {
 		if err := os.WriteFile(collectChunksTranscriptGolden, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
@@ -207,4 +224,13 @@ func collectChunksFirstDifference(want, got string) int {
 		}
 	}
 	return min(len(wantLines), len(gotLines)) + 1
+}
+
+// collectChunksLine is the line of a text at a 1-based number, or "" past its end.
+func collectChunksLine(text string, number int) string {
+	lines := strings.Split(text, "\n")
+	if number < 1 || number > len(lines) {
+		return ""
+	}
+	return lines[number-1]
 }

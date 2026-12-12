@@ -59,6 +59,9 @@ type collectChunksSpec struct {
 	emitHook    func(count int, emission ChunkRouteEmission) error
 	captureLogs bool
 	metrics     *providerfoundation.Metrics
+	// budget, when set, is the client's budget store under the medium class, whose "-prefetch" row lets the artifact
+	// prefetch run (CHAOS-14542); nil leaves the client without a budget, so the walk stays serial.
+	budget *prefetchCellStore
 }
 
 type collectChunksResult struct {
@@ -79,6 +82,11 @@ func collectChunksRunOf(t *testing.T, spec collectChunksSpec) collectChunksResul
 	client.Metrics = spec.metrics
 	if client.Metrics == nil {
 		client.Metrics = providerfoundation.NewMetrics()
+	}
+	if spec.budget != nil {
+		limit, _ := providerfoundation.CostClassBudgetLimit("medium")
+		client.Budget = spec.budget
+		client.BudgetKey = providerfoundation.BudgetKey{Provider: "github", OrgID: "f0f0f0f0", Host: "api.github.com", CostClass: "medium", Limit: limit, TTL: time.Minute}
 	}
 	ctx := spec.ctx
 	if ctx == nil {

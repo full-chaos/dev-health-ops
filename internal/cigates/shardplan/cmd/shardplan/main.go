@@ -300,8 +300,9 @@ var weightsSets = []struct {
 	tables []string
 }{{"v1", shardplan.WeightsTables}, {"v2", shardplan.SharesTables}}
 
-// runWeightsEffective (CHAOS-15209) reads the v1/ tables of -artifact and the committed tables and writes the effective
-// tables the planner reads (WeightsEffective) into -out. An artifact that does not read exits 2 and writes nothing.
+// runWeightsEffective (CHAOS-15209) reads the v1/ tables of -artifact (and with -shares 1 its v2/ shares and validation) and
+// the committed tables and writes the effective tables the planner reads (WeightsEffective) into -out. An artifact that
+// does not read exits 2 and writes nothing.
 func runWeightsEffective(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
 	var c shardplan.EffectiveConfig
 	artifact := fs.String("artifact", "", "the shard-weights artifact directory (v1/ inside)")
@@ -330,6 +331,14 @@ func runWeightsEffective(fs *flag.FlagSet, args []string, stdout, stderr io.Writ
 	for _, name := range []string{shardplan.TestPackagesTable, shardplan.TestTestsTable, shardplan.RaceTestsTable} {
 		if b, err := os.ReadFile(filepath.Join(*artifact, "v1", name)); err == nil {
 			c.Artifact[name] = string(b)
+		}
+	}
+	if c.Shares {
+		c.V2 = map[string]string{}
+		for _, name := range []string{shardplan.TestSharesTable, shardplan.TestValidationTable} {
+			if b, err := os.ReadFile(filepath.Join(*artifact, "v2", name)); err == nil {
+				c.V2[name] = string(b)
+			}
 		}
 	}
 	c.TestWeights = readTable(*testWeights)

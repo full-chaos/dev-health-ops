@@ -627,6 +627,9 @@ jobs:
           DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR: ${{ (startsWith(matrix.name, 'test-') || startsWith(matrix.name, 'race-')) && needs.go-quality-plan.outputs.shard_weights_sha256 != '' && format('{0}/shard-weights-handoff', runner.temp) || '' }}
           DEV_HEALTH_SHARD_WEIGHTS_SHA256: ${{ (startsWith(matrix.name, 'test-') || startsWith(matrix.name, 'race-')) && needs.go-quality-plan.outputs.shard_weights_sha256 || '' }}
           DEV_HEALTH_SHARD_WEIGHTS_RECEIPT: ${{ (startsWith(matrix.name, 'test-') || startsWith(matrix.name, 'race-')) && needs.go-quality-plan.outputs.shard_weights_receipt || '' }}
+          # CHAOS-15424: a test leg writes its G2 decision to this file (check_go.sh shard_weights_g2_receipt); the JUnit part step below copies it
+          # into the go-junit-part-<leg> artifact and the go-quality fan-in compares the receipts of every test leg. A race leg prints no G2 line.
+          DEV_HEALTH_SHARD_WEIGHTS_G2_RECEIPT: ${{ startsWith(matrix.name, 'test-') && format('{0}/g2-receipt/{1}.g2', runner.temp, matrix.name) || '' }}
         # Each stage of the leg prints UTC start/done stamps (`==> stage ...`).
         run: bash ci/check_go.sh ci-leg ${{ matrix.args }}
 
@@ -656,8 +659,11 @@ jobs:
         env:
           LEG_JSON_DIR: ${{ runner.temp }}/go-test-leg-json
           COVER_DIR: ${{ runner.temp }}/go-cover
+          G2_RECEIPT_DIR: ${{ runner.temp }}/g2-receipt
         run: |
           bash ci/go_junit_part.sh go-junit-part go-test-json "${LEG_JSON_DIR}"
+          # CHAOS-15424: the test leg's G2 receipt rides in the same go-junit-part- artifact; the go-quality fan-in compares the receipts.
+          if [ -d "${G2_RECEIPT_DIR}" ]; then mkdir -p go-junit-part && cp -- "${G2_RECEIPT_DIR}"/*.g2 go-junit-part/ 2>/dev/null || true; fi
           # CHAOS-13767: the leg's cover profiles (main pushes, test legs) ride in the same go-junit-part- artifact; go-quality-coverage merges them.
           if [ -d "${COVER_DIR}" ]; then mkdir -p go-junit-part/cover && cp -- "${COVER_DIR}"/*.out go-junit-part/cover/ 2>/dev/null || true; fi
 
@@ -1000,6 +1006,26 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
           overwrite: true
+
+      # CHAOS-15424: every test leg prints one G2 decision (check_go.sh shard_weights_g2) and writes it as a receipt in its JUnit part; a leg that
+      # planned from other rows than the rest, or left no receipt, would run some tests twice or not at all, and every leg would still pass. The
+      # expected legs are the test legs of the plan output (a race leg prints no G2 line). Runs where the test legs ran and passed (a skipped or
+      # failed leg is the verdict of the step above), after the JUnit audit and not hidden by it. A part that failed to download reads as a missing receipt.
+      - name: Compare the shard-weights G2 receipts of the test legs
+        if: >-
+          !cancelled() && needs.go-quality-plan.result == 'success' && needs.go-quality-leg.result == 'success' &&
+          needs.go-quality-plan.outputs.draft_skip != 'true' && needs.go-quality-plan.outputs.verdict != 'NONE' &&
+          needs.go-quality-plan.outputs.queue_run == ''
+        env:
+          GOWORK: "off"
+          PARTS_DIR: junit-parts
+          LEGS: ${{ needs.go-quality-plan.outputs.legs }}
+        run: |
+          set -euo pipefail
+          want="$(jq -r '[.[].name | select(test("^test-[0-9]+-of-[0-9]+$"))] | join(",")' <<<"${LEGS}")"
+          go build -mod=readonly -trimpath -o "${RUNNER_TEMP}/shardplan" ./internal/cigates/shardplan/cmd/shardplan
+          mapfile -t receipts < <(find "${PARTS_DIR}" -type f -name '*.g2' | LC_ALL=C sort)
+          "${RUNNER_TEMP}/shardplan" g2-compare -want "${want}" "${receipts[@]}"
 
   # CHAOS-13767: one lcov report of the main push's non-race test legs, for the ops coverage sync (it reads .info members). Best effort:
   # no step can fail the job, nothing needs it, and it is not in the go-quality aggregate, so it can never change a verdict.

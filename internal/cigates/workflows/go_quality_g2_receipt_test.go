@@ -85,6 +85,9 @@ func g2ReceiptViolations(t *testing.T, root string) []string {
 	if got := asString(env["LEGS"]); got != "${{ needs.go-quality-plan.outputs.legs }}" {
 		add("go-quality: the compare step LEGS is %q, want ${{ needs.go-quality-plan.outputs.legs }}: the expected legs come from the plan output, never a list in the step", got)
 	}
+	if got := asString(env["PARTS_DIR"]); got != "junit-parts" {
+		add("go-quality: the compare step PARTS_DIR is %q, want junit-parts, the directory the parts download to (a literal junit-parts in the run block reads as the merge step to the JUnit guards)", got)
+	}
 	if asString(env["GOWORK"]) != "off" {
 		add("go-quality: the compare step builds with GOWORK %q, want off", asString(env["GOWORK"]))
 	}
@@ -93,7 +96,7 @@ func g2ReceiptViolations(t *testing.T, root string) []string {
 		add("go-quality: the compare step run block holds a ${{ }} expression: pass values through env")
 	}
 	for _, need := range []string{
-		`select(test("^test-[0-9]+-of-[0-9]+$"))`, `<<<"${LEGS}"`, "./internal/cigates/shardplan/cmd/shardplan", `g2-compare -want "${want}"`, "find junit-parts", "-name '*.g2'",
+		`select(test("^test-[0-9]+-of-[0-9]+$"))`, `<<<"${LEGS}"`, "./internal/cigates/shardplan/cmd/shardplan", `g2-compare -want "${want}"`, `find "${PARTS_DIR}"`, "-name '*.g2'",
 	} {
 		if !strings.Contains(run, need) {
 			add("go-quality: the compare step run block lacks %q", need)
@@ -130,6 +133,7 @@ func TestTheG2ReceiptComparePlantedDefectsAreCaught(t *testing.T) {
 		{"a leg list in the step", []mutation{{gq, "          LEGS: ${{ needs.go-quality-plan.outputs.legs }}\n", "          LEGS: '[]'\n"}}, "expected legs come from the plan output"},
 		{"the expected set holds the race legs", []mutation{{gq, `select(test("^test-[0-9]+-of-[0-9]+$"))`, `select(test("^(test|race)-[0-9]+-of-[0-9]+$"))`}}, "lacks"},
 		{"a hard-coded leg count", []mutation{{gq, `g2-compare -want "${want}"`, `g2-compare -want "${want}" # test-13-of-13 -of-13`}}, "a leg count"},
+		{"another parts directory", []mutation{{gq, "          PARTS_DIR: junit-parts\n", "          PARTS_DIR: junit-merged\n"}}, "PARTS_DIR is"},
 		{"the receipt dropped from the test legs", []mutation{{gq, "          DEV_HEALTH_SHARD_WEIGHTS_G2_RECEIPT: " + g2LegReceiptEnv + "\n", ""}}, "sets DEV_HEALTH_SHARD_WEIGHTS_G2_RECEIPT to"},
 		{"the receipt given to every leg", []mutation{{gq, "${{ startsWith(matrix.name, 'test-') && format('{0}/g2-receipt/{1}.g2'", "${{ format('{0}/g2-receipt/{1}.g2'"}}, "a race leg prints no G2 line"},
 		{"the receipt given to another step", []mutation{{gq, "          LEG_OUTCOME: ${{ steps.leg.outcome }}\n", "          LEG_OUTCOME: ${{ steps.leg.outcome }}\n          DEV_HEALTH_SHARD_WEIGHTS_G2_RECEIPT: x\n"}}, "only the Run Go quality leg step writes"},

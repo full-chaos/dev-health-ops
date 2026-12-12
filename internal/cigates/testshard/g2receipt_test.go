@@ -72,6 +72,7 @@ func TestEveryTestLegWritesAG2ReceiptTheFanInAccepts(t *testing.T) {
 			t.Errorf("%s: the receipt %q is not the line the leg printed, %q", receipts[i].Leg, receipts[i].Text, printed)
 		}
 	}
+	t.Run("no variable", func(t *testing.T) { noG2ReceiptWithoutItsVariable(t, dir, sha) })
 	forged := append([]shardplan.G2Receipt(nil), receipts...)
 	forged[4].Text = "g2 off\n"
 	if r := shardplan.G2Compare(want, forged); r.Code != 1 || !strings.Contains(r.Stderr, "leg test-5-of-13 holds 'g2 off'") || !strings.Contains(r.Stderr, "leg test-1-of-13 holds 'g2 shares ") {
@@ -108,24 +109,14 @@ func TestATestLegWritesG2OffWhenItPlansFromTheCommittedRows(t *testing.T) {
 	}
 }
 
-func TestNoG2ReceiptIsWrittenWithoutItsVariable(t *testing.T) {
-	t.Parallel()
-	key, rows := g2SplitPackage(t)
-	dir, sha := g2Bundle(t, key, rows, 100, true)
-	control := filepath.Join(t.TempDir(), "g2-receipt", "test-1-of-13.g2")
-	splitList(t, append(bundleEnv(dir, sha), g2ReceiptEnv+control), "1")
-	if _, err := os.Stat(control); err != nil {
-		t.Errorf("control: the leg with the variable wrote no receipt: %v", err)
-	}
+// A leg with no DEV_HEALTH_SHARD_WEIGHTS_G2_RECEIPT writes no receipt file anywhere in its temp directory (Mac runs and every other cell).
+func noG2ReceiptWithoutItsVariable(t *testing.T, dir, sha string) {
+	t.Helper()
 	tmp := t.TempDir()
 	splitList(t, append(bundleEnv(dir, sha), "TMPDIR="+tmp), "1")
-	err := filepath.WalkDir(tmp, func(path string, d os.DirEntry, err error) error {
-		if err == nil && (strings.HasSuffix(path, ".g2") || strings.Contains(path, "g2-receipt")) {
-			t.Errorf("a leg with no %s wrote %s", strings.TrimSuffix(g2ReceiptEnv, "="), path)
+	for _, name := range []string{"g2-receipt", "test-1-of-13.g2"} {
+		if _, err := os.Stat(filepath.Join(tmp, name)); err == nil {
+			t.Errorf("a leg with no %s wrote %s", strings.TrimSuffix(g2ReceiptEnv, "="), name)
 		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 }

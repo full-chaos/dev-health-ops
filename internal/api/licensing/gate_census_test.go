@@ -246,11 +246,11 @@ func declaredNames(root ast.Node) map[string]bool {
 	return names
 }
 
-// isStoreCall is a method call named in storeCallNames; a call qualified by an imported package name (httpapi.Query) is
-// not one unless the function declares that name. A dot import is not resolved.
-func isStoreCall(scope fileScope, declared map[string]bool, call *ast.CallExpr) bool {
-	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-	if !ok || !slices.Contains(storeCallNames, sel.Sel.Name) {
+// isStoreRef is a selector named in storeCallNames, called or held as a value (q := db.Query); one qualified by an
+// imported package name (httpapi.Query) is not one unless the function declares that name. A dot import is not
+// resolved.
+func isStoreRef(scope fileScope, declared map[string]bool, sel *ast.SelectorExpr) bool {
+	if !slices.Contains(storeCallNames, sel.Sel.Name) {
 		return false
 	}
 	if recv, ok := ast.Unparen(sel.X).(*ast.Ident); ok && scope.packages[recv.Name] && !declared[recv.Name] {
@@ -383,9 +383,10 @@ func (c *gateCensus) analyze(f *ast.File, root ast.Node, fn string) []string {
 						c.problemList = append(c.problemList, fmt.Sprintf("%s %s: %s call passes %q, which is not a registry key", c.rel, fn, family, value))
 					}
 				}
-			} else if isStoreCall(scope, declared, call) {
-				stores = append(stores, call.Pos())
 			}
+		}
+		if sel, ok := n.(*ast.SelectorExpr); ok && isStoreRef(scope, declared, sel) {
+			stores = append(stores, sel.Pos())
 		}
 		key, ok := c.resolve(scope, n, use, parent)
 		if !ok {
@@ -1012,5 +1013,38 @@ func TestGateCensusSeesAParenthesizedKeyUse(t *testing.T) {
 	t.Run("a plain gate literal outside the registry is a finding control", func(t *testing.T) {
 		got := plantProblems(t, map[string]string{rel: plant("licensing.OrgHasFeature(ctx, db, org, \"plant_unknown\")")}, nil)
 		wantProblems(t, got, "passes \"plant_unknown\"")
+	})
+}
+
+func TestGateCensusCountsAStoreVerbInAnyPosition(t *testing.T) {
+	rel := "internal/x/x.go"
+	gate := "\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n"
+	plant := func(body string) map[string]string {
+		return map[string]string{rel: plantHeader + "func Plant(ctx Ctx, db DB, org string) {\n" + body + "}\n"}
+	}
+	gateRows := map[string]astcensus.Row{astcensus.Key(rel, "Plant", "gate:OrgHasFeature:plant_alpha"): {Count: 1, Why: "the gate call"}}
+	storeFirst := []string{
+		astcensus.Key(rel, "Plant", "order:OrgHasFeature:plant_alpha") + ": found 1, no row",
+		astcensus.Key(rel, "Plant", "plant_alpha") + ": found 1, no row",
+	}
+	t.Run("a store method value taken before the gate is a store first", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, plant("\tq := db.Query\n"+gate+"\tq(ctx, \"select\", plantFeature)\n"), gateRows), storeFirst...)
+	})
+	t.Run("a store verb passed as a value before the gate is a store first", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, plant("\trun(db.Exec)\n"+gate+"\tuse(ctx, plantFeature)\n"), gateRows), storeFirst...)
+	})
+	t.Run("a store call and a store value before the gate are one store first", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, plant("\tdb.Query(ctx, \"select\", plantFeature)\n\trun(db.Query)\n"+gate), gateRows), storeFirst...)
+	})
+	t.Run("a store method value taken after the gate is gated control", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, plant(gate+"\tq := db.Query\n\tq(ctx, \"select\", plantFeature)\n"), gateRows))
+	})
+	t.Run("a gate held as a value is no gate control", func(t *testing.T) {
+		got := plantProblems(t, plant("\tg := licensing.OrgHasFeature\n\tg(ctx, db, org, plantFeature)\n"), nil)
+		wantProblems(t, got, astcensus.Key(rel, "Plant", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a field named like a store verb outside a function that names a key is no site control", func(t *testing.T) {
+		src := plantHeader + "func Plain(req R) {\n\tuse(req.Query)\n}\n"
+		wantProblems(t, plantProblems(t, map[string]string{rel: src}, nil))
 	})
 }

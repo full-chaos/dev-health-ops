@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,7 @@ var emitterRule = astcensus.Rule{
 	Match:    matchEmitter,
 }
 
+// matchEmitter counts each reference once, called or held as a value (f := usersowned.Write).
 func matchEmitter(_ *ast.File, stack []ast.Node) []string {
 	switch n := stack[len(stack)-1].(type) {
 	case *ast.BasicLit:
@@ -45,19 +47,33 @@ func matchEmitter(_ *ast.File, stack []ast.Node) []string {
 			}
 		}
 		return kinds
-	case *ast.CallExpr:
-		switch fun := ast.Unparen(n.Fun).(type) {
-		case *ast.SelectorExpr:
-			if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && x.Name == "usersowned" && fun.Sel.Name == "Write" {
-				return []string{"call usersowned.Write"}
-			}
-		case *ast.Ident:
-			if fun.Name == "writeUsersOwned" {
-				return []string{"call writeUsersOwned"}
-			}
+	case *ast.SelectorExpr:
+		if x, ok := ast.Unparen(n.X).(*ast.Ident); ok && x.Name == "usersowned" && n.Sel.Name == "Write" {
+			return []string{"call usersowned.Write"}
+		}
+	case *ast.Ident:
+		if n.Name == "writeUsersOwned" && !isNameNotReference(stack, n) {
+			return []string{"call writeUsersOwned"}
 		}
 	}
 	return nil
+}
+
+// isNameNotReference is true for an identifier that is a declared name, the Sel of a selector or a keyed field.
+func isNameNotReference(stack []ast.Node, id *ast.Ident) bool {
+	switch p := stack[len(stack)-2].(type) {
+	case *ast.SelectorExpr:
+		return p.Sel == id
+	case *ast.FuncDecl:
+		return p.Name == id
+	case *ast.Field:
+		return slices.Contains(p.Names, id)
+	case *ast.ValueSpec:
+		return slices.Contains(p.Names, id)
+	case *ast.KeyValueExpr:
+		return p.Key == id
+	}
+	return false
 }
 
 // emitterRows are the only production sites that hold a users-switch reason code (users_not_owned, operation_moved) or
@@ -173,6 +189,55 @@ func TestEmitterCensusSeesThroughParentheses(t *testing.T) {
 			key := astcensus.Key("internal/api/x/x.go", "Planted", tc.kind)
 			if len(problems) != tc.want || (tc.want == 1 && !strings.Contains(problems[0], key)) {
 				t.Fatalf("problems = %q, want %d naming %q", problems, tc.want, key)
+			}
+		})
+	}
+}
+
+func TestEmitterCensusNamesEveryReferenceForm(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		src   string
+		kind  string
+		found int
+	}{
+		{"selector method value", "func Planted() { f := usersowned.Write; f(w) }", "call usersowned.Write", 1},
+		{"selector passed value", "func Planted() { use(usersowned.Write) }", "call usersowned.Write", 1},
+		{"selector call and value", "func Planted() { usersowned.Write(w); use(usersowned.Write) }", "call usersowned.Write", 2},
+		{"ident method value", "func Planted() { f := writeUsersOwned; f(w) }", "call writeUsersOwned", 1},
+		{"ident passed value", "func Planted() { use(writeUsersOwned) }", "call writeUsersOwned", 1},
+		{"ident call and value", "func Planted() { writeUsersOwned(w); use(writeUsersOwned) }", "call writeUsersOwned", 2},
+		{"declaration control", "func writeUsersOwned(w W) {}", "", 0},
+		{"method declaration control", "func (h handlers) writeUsersOwned(w W) {}", "", 0},
+		{"method call control", "func Planted() { h.writeUsersOwned(w); use(h.writeUsersOwned) }", "", 0},
+		{"other receiver control", "func Planted() { use(other.Write) }", "", 0},
+		{"keyed field control", "var _ = T{writeUsersOwned: nil}", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "internal", "api", "x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			src := "package x\n\n" + tc.src + "\n"
+			if err := os.WriteFile(filepath.Join(root, "internal", "api", "x", "x.go"), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rule := emitterRule
+			rule.Dirs = []string{"internal/api/x"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.found == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/api/x/x.go", "Planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
 			}
 		})
 	}

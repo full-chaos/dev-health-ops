@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -130,9 +131,24 @@ func TestEveryDatasetWriterTakesTheSelectionLockFirst(t *testing.T) {
 			t.Errorf("exempt writer %s has no proof", writer)
 		}
 	}
+	namedSet := map[string]bool{}
+	for key := range datasetStateWriters {
+		rel, _, _ := strings.Cut(key, " ")
+		function := functionOfKey(key)
+		namedSet[path.Dir(rel)+"."+function[strings.LastIndex(function, ".")+1:]] = true
+	}
 	var named []string
-	for writer := range datasetStateWriters {
+	joined := 0
+	for writer := range namedSet {
 		named = append(named, writer)
+	}
+	for _, writer := range covered {
+		if namedSet[writer] {
+			joined++
+		}
+	}
+	if joined == 0 {
+		t.Fatal("the lock census joins no writer of the writer census: nothing is measured")
 	}
 	sort.Strings(covered)
 	sort.Strings(named)

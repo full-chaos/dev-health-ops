@@ -2,9 +2,8 @@ package syncadmin
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -13,7 +12,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
+)
+
+const (
+	datasetSetKind       = "sets integration_datasets.is_enabled"
+	datasetUnstampedKind = "sets integration_datasets.is_enabled without state_changed_at/by"
 )
 
 // datasetStateWriters is every Go function of the production tree that
@@ -22,113 +27,119 @@ import (
 // is the single owner of "which datasets run" (CHAOS-8816), so a new writer
 // is a design change: it is added here on purpose, with its reason, or not
 // at all. Options-only UPDATEs do not set the column and are not writers.
-var datasetStateWriters = map[string]string{
-	"internal/api/syncadmin.applySelectionChange":       "the config save: the rows of the targets the user checked or unchecked",
-	"internal/api/syncadmin.createPlannerManagedConfig": "the config create: the rows of the new integration's selected targets",
-	"internal/api/syncadmin.repairPagerDutyDatasets":    "the config create for PagerDuty: the operational set on, every other row off",
-	"internal/api/integrationsadmin.applyDataset":       "the integration dataset endpoint: one row created or switched",
-	"internal/scheduler/sync.applyDomainPlanMutations":  "plan time: the automatic security row (insert only) and the PagerDuty repair",
-	"internal/fixturescli.Seed":                         "the fixtures verb: an enabled row for the synthetic dataset when missing",
+var datasetStateWriters = map[string]astcensus.Row{
+	astcensus.Key("internal/api/integrationsadmin/routes.go", "handlers.applyDataset", datasetSetKind): {
+		Count: 2, Why: "the integration dataset endpoint: one row created or switched",
+	},
+	astcensus.Key("internal/api/syncadmin/createwrite_tx.go", "createPlannerManagedConfig", datasetSetKind): {
+		Count: 1, Why: "the config create: the rows of the new integration's selected targets",
+	},
+	astcensus.Key("internal/api/syncadmin/createwrite_tx.go", "repairPagerDutyDatasets", datasetSetKind): {
+		Count: 3, Why: "the config create for PagerDuty: the operational set on, every other row off",
+	},
+	astcensus.Key("internal/api/syncadmin/dataset_selection.go", "applySelectionChange", datasetSetKind): {
+		Count: 2, Why: "the config save: the rows of the targets the user checked or unchecked",
+	},
+	astcensus.Key("internal/fixturescli/fixturescli.go", "Seed", datasetSetKind): {
+		Count: 1, Why: "the fixtures verb: an enabled row for the synthetic dataset when missing",
+	},
+	astcensus.Key("internal/scheduler/sync/materializer.go", "applyDomainPlanMutations", datasetSetKind): {
+		Count: 3, Why: "plan time: the automatic security row (insert only) and the PagerDuty repair",
+	},
 }
 
 var datasetStateWrite = regexp.MustCompile(`(?is)\binsert\s+into\s+(public\.)?integration_datasets\b|\bupdate\s+(public\.)?integration_datasets\s+set\b[^;]*\bis_enabled\b`)
 
-// datasetStateWriterFunctions scans the Go files under roots (no _test.go
-// file) and returns "<package dir>.<function>" for every function that holds
-// a string literal matching datasetStateWrite, the functions with such a
-// literal that does not set both provenance columns (CHAOS-8818), and the
-// number of files read.
-func datasetStateWriterFunctions(t *testing.T, repoRoot string, roots ...string) ([]string, []string, int) {
-	t.Helper()
-	found := map[string]bool{}
-	unstamped := map[string]bool{}
-	files := 0
-	for _, root := range roots {
-		err := filepath.WalkDir(filepath.Join(repoRoot, root), func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			files++
-			parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-			if err != nil {
-				return err
-			}
-			relative, err := filepath.Rel(repoRoot, filepath.Dir(path))
-			if err != nil {
-				return err
-			}
-			for _, declaration := range parsed.Decls {
-				name := "<package level>"
-				if function, ok := declaration.(*ast.FuncDecl); ok {
-					name = function.Name.Name
-				}
-				ast.Inspect(declaration, func(node ast.Node) bool {
-					literal, ok := node.(*ast.BasicLit)
-					if !ok || literal.Kind != token.STRING {
-						return true
-					}
-					text, err := strconv.Unquote(literal.Value)
-					if err == nil && datasetStateWrite.MatchString(text) {
-						key := filepath.ToSlash(relative) + "." + name
-						found[key] = true
-						if !strings.Contains(text, "state_changed_at") || !strings.Contains(text, "state_changed_by") {
-							unstamped[key] = true
-						}
-					}
-					return true
-				})
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("scan %s: %v", root, err)
-		}
+// datasetWriterRule counts the string literals under internal and cmd (no
+// _test.go file) that match datasetStateWrite, and, as a second kind that no
+// row may name, the literals that do not set both provenance columns.
+var datasetWriterRule = astcensus.Rule{
+	Dirs:     []string{"internal", "cmd"},
+	MinFiles: 100,
+	Match:    matchDatasetStateWrite,
+}
+
+func stringLiteral(stack []ast.Node) (string, bool) {
+	literal, ok := stack[len(stack)-1].(*ast.BasicLit)
+	if !ok || literal.Kind != token.STRING {
+		return "", false
 	}
-	out := make([]string, 0, len(found))
-	for name := range found {
-		out = append(out, name)
+	text, err := strconv.Unquote(literal.Value)
+	return text, err == nil
+}
+
+func matchDatasetStateWrite(_ *ast.File, stack []ast.Node) []string {
+	text, ok := stringLiteral(stack)
+	if !ok || !datasetStateWrite.MatchString(text) {
+		return nil
 	}
-	sort.Strings(out)
-	missing := make([]string, 0, len(unstamped))
-	for name := range unstamped {
-		missing = append(missing, name)
+	if !strings.Contains(text, "state_changed_at") || !strings.Contains(text, "state_changed_by") {
+		return []string{datasetSetKind, datasetUnstampedKind}
 	}
-	sort.Strings(missing)
-	return out, missing, files
+	return []string{datasetSetKind}
 }
 
 // TestEveryWriterOfTheDatasetStateIsNamed is the writer census: the
 // functions that can set integration_datasets.is_enabled are exactly the
-// named list. A scan that read no file, or found no writer, fails: it
-// measured nothing.
+// named list, and none holds a statement that leaves out a provenance
+// column. A scan that read too few files fails: it measured nothing.
 func TestEveryWriterOfTheDatasetStateIsNamed(t *testing.T) {
-	_, file, _, ok := moduleroot.Caller(0)
-	if !ok {
-		t.Fatal("no caller file")
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
 	}
-	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
-	got, unstamped, files := datasetStateWriterFunctions(t, repoRoot, "internal", "cmd")
-	if files < 100 || len(got) == 0 {
-		t.Fatalf("the scan read %d files and found %d writers: it measured nothing", files, len(got))
-	}
-	want := make([]string, 0, len(datasetStateWriters))
-	for name, reason := range datasetStateWriters {
-		if strings.TrimSpace(reason) == "" {
-			t.Errorf("writer %s has no reason", name)
+	astcensus.Check(t, root, datasetWriterRule, datasetStateWriters)
+}
+
+// plantProblems writes files (repo-relative path -> source) in a temp tree,
+// scans it with rule and returns the problems against rows.
+func plantProblems(t *testing.T, rule astcensus.Rule, rows map[string]astcensus.Row, files map[string]string) []string {
+	t.Helper()
+	root := t.TempDir()
+	for _, dir := range rule.Dirs {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
 		}
-		want = append(want, name)
 	}
+	for rel, source := range files {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return problems
+}
+
+// wantExactly fails unless problems are exactly the wanted lines.
+func wantExactly(t *testing.T, problems []string, want ...string) {
+	t.Helper()
 	sort.Strings(want)
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("the functions that can set integration_datasets.is_enabled changed.\n got  %v\n want %v\n"+
-			"A new writer needs a decision: the dataset row has one owner (CHAOS-8816).", got, want)
+	if !reflect.DeepEqual(problems, want) {
+		t.Fatalf("problems:\n got  %q\n want %q", problems, want)
 	}
-	if len(unstamped) > 0 {
-		t.Fatalf("these writers hold a statement that does not set state_changed_at and state_changed_by (CHAOS-8818): %v", unstamped)
-	}
+}
+
+func TestDatasetWriterCensusNamesAPlantedWriter(t *testing.T) {
+	stamped := "package x\n\nfunc Planted() string {\n\treturn \"UPDATE integration_datasets SET is_enabled=$1, state_changed_at=now(), state_changed_by=$2\"\n}\n"
+	unstamped := "package x\n\nfunc Planted() string {\n\treturn \"UPDATE integration_datasets SET is_enabled=$1, state_changed_by=$2\"\n}\n"
+	t.Run("stamped", func(t *testing.T) {
+		problems := plantProblems(t, datasetWriterRule, nil, map[string]string{"internal/x/x.go": stamped})
+		wantExactly(t, problems, astcensus.Key("internal/x/x.go", "Planted", datasetSetKind)+": found 1, no row")
+	})
+	t.Run("unstamped", func(t *testing.T) {
+		problems := plantProblems(t, datasetWriterRule, nil, map[string]string{"internal/x/x.go": unstamped})
+		wantExactly(t, problems,
+			astcensus.Key("internal/x/x.go", "Planted", datasetSetKind)+": found 1, no row",
+			astcensus.Key("internal/x/x.go", "Planted", datasetUnstampedKind)+": found 1, no row")
+	})
 }
 
 // TestDatasetStateWritePatternMatchesTheStatementsItMustFind keeps the scan

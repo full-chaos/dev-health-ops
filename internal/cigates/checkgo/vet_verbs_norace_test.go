@@ -65,21 +65,22 @@ func vetVerbScenarios() []scenario {
 			return nil
 		}},
 		{"a_default_tag_break_fails_vet", func(script, work string) error {
-			broken := [2]string{"brokenpkg/broken.go", "package brokenpkg\n\n" + vetVerbTypeBreak}
-			if err := vetVerbFixture(script, work, broken); err != nil {
+			ok := [2]string{"brokenpkg/ok.go", "package brokenpkg\n"}
+			broken := [2]string{"brokenpkg/broken_test.go", "package brokenpkg\n\n" + vetVerbTypeBreak}
+			if err := vetVerbFixture(script, work, ok, broken); err != nil {
 				return err
 			}
 			res := runVetVerb(work, "vet")
 			if res.code == 0 {
 				return fmt.Errorf("check_go.sh vet exited 0 on a default-tag compile break\nstdout: %s\nstderr: %s", tail(res.stdout, 1000), tail(res.stderr, 1000))
 			}
-			if !strings.Contains(res.stderr, "broken.go") || !strings.Contains(res.stderr, "not an int") {
+			if !strings.Contains(res.stderr, "broken_test.go") || !strings.Contains(res.stderr, "not an int") {
 				return fmt.Errorf("check_go.sh vet exited %d, but not on the planted break\nstdout: %s\nstderr: %s", res.code, tail(res.stdout, 1000), tail(res.stderr, 1000))
 			}
 			return nil
 		}},
 		{"an_integration_only_break_fails_integration_vet_and_not_vet", func(script, work string) error {
-			broken := [2]string{"scratchpkg/broken_integration.go", "//go:build integration\n\npackage scratchpkg\n\n" + vetVerbTypeBreak}
+			broken := [2]string{"scratchpkg/broken_integration_test.go", "//go:build integration\n\npackage scratchpkg\n\n" + vetVerbTypeBreak}
 			if err := vetVerbFixture(script, work, broken); err != nil {
 				return err
 			}
@@ -90,7 +91,7 @@ func vetVerbScenarios() []scenario {
 			if res.code == 0 {
 				return fmt.Errorf("check_go.sh integration-vet exited 0 on an integration-only compile break\nstdout: %s\nstderr: %s", tail(res.stdout, 1000), tail(res.stderr, 1000))
 			}
-			if !strings.Contains(res.stderr, "broken_integration.go") || !strings.Contains(res.stderr, "not an int") {
+			if !strings.Contains(res.stderr, "broken_integration_test.go") || !strings.Contains(res.stderr, "not an int") {
 				return fmt.Errorf("check_go.sh integration-vet exited %d, but not on the planted break\nstdout: %s\nstderr: %s", res.code, tail(res.stdout, 1000), tail(res.stderr, 1000))
 			}
 			return nil
@@ -109,5 +110,12 @@ func TestTheVetVerbsFailOnBrokenCode(t *testing.T) {
 			"an_integration_only_break_fails_integration_vet_and_not_vet", "integration-vet exited 0"),
 		p("run_in_modules hides a failing module", "GOWORK=off \"$@\"\n    )\n  done\n}", "GOWORK=off \"$@\" || true\n    )\n  done\n}",
 			"a_default_tag_break_fails_vet", "vet exited 0"),
+		p("vet builds instead of vetting, so test files are not compiled", `run_in_modules "go vet" go vet -mod=readonly -trimpath ./...`,
+			`run_in_modules "go vet" go build -mod=readonly -trimpath ./...`,
+			"a_default_tag_break_fails_vet", "vet exited 0"),
+		p("integration-vet builds instead of vetting, so test files are not compiled",
+			`run_in_modules "go vet -tags=integration" go vet -mod=readonly -trimpath -tags=integration ./...`,
+			`run_in_modules "go vet -tags=integration" go build -mod=readonly -trimpath -tags=integration ./...`,
+			"an_integration_only_break_fails_integration_vet_and_not_vet", "integration-vet exited 0"),
 	})
 }

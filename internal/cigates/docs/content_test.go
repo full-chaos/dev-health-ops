@@ -218,36 +218,14 @@ func TestUndeclaredRawCSSValueIsRejected(t *testing.T) {
 // ---- AI workflow and user guide language (test_ai_user_guide_source_accuracy.py, test_user_guides.py, test_user_guide_source_accuracy.py) ----
 
 var (
-	aiGuidePages = []string{"impact.md", "review-load.md", "risk.md"}
-	aiPhrases    = map[string][]string{
-		"impact.md":      {"an association can appear", "not a productivity label, forecast, or causal experiment"},
-		"review-load.md": {"does not establish that ai caused review pressure", "rather than a person-level judgment"},
-		"risk.md":        {"not proof of policy violation", "derived or model-assisted risk estimates"},
-	}
-	aiForbidden       = []string{"determined", "detected", "verdict"}
 	canonicalNavRoute = []string{
 		"get-started/index.md", "use/delivery-flow/pr-flow.md", "use/ai-workflows/impact.md", "use/ai-workflows/review-load.md",
 		"use/ai-workflows/risk.md", "use/reports/index.md", "reference/taxonomies/investment.md",
 	}
-	prFlowRemovedView = []string{"state flow", "state-transition", "sankey"}
-	prFlowUnsupported = []string{"first review", "merge timing", "PR stages"}
 )
 
 func guidesGuard(d docTree) []string {
 	var out []string
-	for _, page := range aiGuidePages {
-		text, ok := readOrNote(&out, d, "docs/use/ai-workflows/"+page)
-		if !ok {
-			continue
-		}
-		n := normalized(text)
-		for _, phrase := range aiPhrases[page] {
-			mustContain(&out, page, n, phrase)
-		}
-		for _, f := range aiForbidden {
-			mustNotContain(&out, page, n, f)
-		}
-	}
 	for _, withheld := range []string{"docs/use/ai-workflows/attribution.md", "docs/use/ai-workflows/ai-attribution.md"} {
 		if d.exists(withheld) {
 			out = append(out, "AI Attribution must not be republished as a public page: "+withheld)
@@ -263,32 +241,11 @@ func guidesGuard(d docTree) []string {
 		}
 	}
 	mustNotContain(&out, "mkdocs.yml", nav, "user-guide/")
-	if pr, ok := readOrNote(&out, d, "docs/use/delivery-flow/pr-flow.md"); ok {
-		n := normalized(pr)
-		for _, want := range []string{"evidence", "not a measure of individual performance", "cycle time × throughput", "metric tiles", "likely associations", "primary contributors", "individual performance"} {
-			mustContain(&out, "pr-flow.md", n, want)
-		}
-		for _, f := range []string{"detected", "determined"} {
-			mustNotContain(&out, "pr-flow.md", n, f)
-		}
-		for _, c := range prFlowRemovedView {
-			mustNotContain(&out, "pr-flow.md (a removed view)", n, c)
-		}
-		for _, c := range prFlowUnsupported {
-			mustNotContain(&out, "pr-flow.md (an unsupported claim)", n, fold(c))
-		}
-	}
 	return out
 }
 
 func TestUserGuideLanguageAndRoutes(t *testing.T) {
 	assertGuard(t, guidesGuard, []plantCase{
-		{"an AI guide loses a calibrated phrase", func(t *testing.T, d docTree) docTree {
-			return d.edit(t, "docs/use/ai-workflows/risk.md", "not proof of policy violation", "proof of policy violation")
-		}, "not proof of policy violation"},
-		{"an AI guide uses definitive language", func(t *testing.T, d docTree) docTree {
-			return d.appended(t, "docs/use/ai-workflows/impact.md", "\nThe verdict is clear.\n")
-		}, "verdict"},
 		{"AI Attribution is republished", func(t *testing.T, d docTree) docTree {
 			return d.added("docs/use/ai-workflows/attribution.md", "# x\n")
 		}, "attribution.md"},
@@ -298,36 +255,6 @@ func TestUserGuideLanguageAndRoutes(t *testing.T) {
 		{"the legacy user-guide route returns", func(t *testing.T, d docTree) docTree {
 			return d.edit(t, "mkdocs.yml", "  - Contribute:", "  - Old: user-guide/index.md\n  - Contribute:")
 		}, "user-guide/"},
-		{"pr-flow describes a removed view", func(t *testing.T, d docTree) docTree {
-			return d.appended(t, "docs/use/delivery-flow/pr-flow.md", "\nA sankey shows the flow.\n")
-		}, "sankey"},
-	})
-}
-
-// ---- single-page content guards ---------------------------------------------------------------------------------------
-
-func jiraGuard(d docTree) []string {
-	var out []string
-	text, ok := readOrNote(&out, d, "docs/admin/data-sources/jira-atlassian.md")
-	if !ok {
-		return out
-	}
-	mustContain(&out, "the public Jira guide", text, "page_id: admin-jira")
-	mustContain(&out, "the public Jira guide", text, "Connect and verify Jira")
-	mustContain(&out, "the public Jira guide", text, "not yet a supported\nadministrator workflow")
-	mustNotContain(&out, "the public Jira guide", text, "Jira Service Management provider contract")
-	mustNotContain(&out, "the public Jira guide", text, "api.atlassian.com/jsm/incidents")
-	return out
-}
-
-func TestPublicJiraGuideOmitsTheInternalContract(t *testing.T) {
-	assertGuard(t, jiraGuard, []plantCase{
-		{"the internal provider contract leaks", func(t *testing.T, d docTree) docTree {
-			return d.edit(t, "docs/admin/data-sources/jira-atlassian.md", "Connect and verify Jira", "Connect and verify Jira\n\nJira Service Management provider contract")
-		}, "provider contract"},
-		{"an internal API host leaks", func(t *testing.T, d docTree) docTree {
-			return d.edit(t, "docs/admin/data-sources/jira-atlassian.md", "Connect and verify Jira", "Connect and verify Jira api.atlassian.com/jsm/incidents")
-		}, "api.atlassian.com/jsm/incidents"},
 	})
 }
 

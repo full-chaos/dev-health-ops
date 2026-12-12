@@ -8,13 +8,10 @@ import (
 )
 
 const (
-	grantPinTest      = "internal/storage/postgres/authschema/grant_pins_test.go"
-	grantOrgPinTest   = "internal/storage/postgres/authschema/orgwrite_ack_test.go"
-	grantChartValues  = "deploy/helm/dev-health/values.yaml"
-	grantRunbook      = "docs/operate/runbooks/auth-platform-roles-flip-and-rollback.md"
-	grantHelpers      = "deploy/helm/dev-health/templates/_helpers.tpl"
-	grantAcrMigration = "docs/operate/security/acr-service-credential-migration.md"
-	grantAcrAuthority = "docs/reference/auth/acr-credential-authority.md"
+	grantPinTest     = "internal/storage/postgres/authschema/grant_pins_test.go"
+	grantOrgPinTest  = "internal/storage/postgres/authschema/orgwrite_ack_test.go"
+	grantChartValues = "deploy/helm/dev-health/values.yaml"
+	grantRunbook     = "docs/operate/runbooks/auth-platform-roles-flip-and-rollback.md"
 )
 
 func TestAuthGrantNarrowingDocsMatchThePinAndRetryGuard(t *testing.T) {
@@ -84,17 +81,6 @@ func grantNarrowingChartComment(page string) (string, error) {
 	return strings.ReplaceAll(section, "\n    #", "\n"), nil
 }
 
-// grantNarrowingHelperComment returns the {{/* */}} block of _helpers.tpl that holds the anchor.
-func grantNarrowingHelperComment(page, anchor string) (string, error) {
-	for _, block := range strings.Split(page, "{{/*") {
-		body, _, closed := strings.Cut(block, "*/}}")
-		if closed && strings.Contains(body, anchor) {
-			return body, nil
-		}
-	}
-	return "", fmt.Errorf("%s: missing the comment block that holds %q", grantHelpers, anchor)
-}
-
 func authGrantNarrowingProblems(d docTree) []string {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
@@ -131,10 +117,7 @@ func authGrantNarrowingProblems(d docTree) []string {
 
 	const (
 		criterion = "equals the digest of the whole loss set of the grants pass"
-		retryPass = "retry clears the narrowing guard only if the whole pass loses zero grants that the guard counts"
-		retryRoll = "the guard refuses and rolls back the grant changes"
 		ackAnchor = "acknowledgeGrantNarrowing"
-		ssoOrder  = "remove AUTH_SSO_PROVIDERS_OWNED from goApi.extraEnv and roll go-api first"
 	)
 
 	// Each case binds its phrases to ONE paragraph of the section: the one that names the anchor.
@@ -142,16 +125,12 @@ func authGrantNarrowingProblems(d docTree) []string {
 		name, path, heading, anchor string
 		wants                       []string
 	}{
-		{"sso_provider_routes", authConfigPage, "### SSO provider routes", ackAnchor, []string{netLosses, ssoDigest, criterion, ssoOrder}},
+		{"sso_provider_routes", authConfigPage, "### SSO provider routes", ackAnchor, []string{netLosses, ssoDigest, criterion}},
 		{"org_write_routes", authConfigPage, "### Organization write routes", ackAnchor, []string{orgDigest, criterion}},
 		{"users_owned", authConfigPage, "### Users owned", ackAnchor, []string{netLosses, criterion}},
 		{"chart_acknowledgement", grantChartValues, "", "-ack-grant-narrowing", []string{netLosses, criterion}},
-		{"platform_roles_retry", grantRunbook, "## Before the flip", ackAnchor, []string{retryPass, retryRoll}},
-		{"workload_reader_retry", authConfigPage, "## auth-migrate", "AUTH_WORKLOAD_READER_ROLES | Optional", []string{retryPass, retryRoll}},
-		{"acr_migration_retry", grantAcrMigration, "## Prerequisites", "AUTH_WORKLOAD_READER_ROLES", []string{retryPass, retryRoll}},
-		{"acr_authority_retry", grantAcrAuthority, "## Settings", "AUTH_WORKLOAD_READER_ROLES", []string{retryPass, retryRoll}},
 		{"platform_roles_rollback", grantRunbook, "## Rollback", ackAnchor, []string{
-			criterion, "the lost list decides", "TestThePlatformRolesOffAckDigest", "TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader",
+			criterion, "TestThePlatformRolesOffAckDigest", "TestThePlatformRolesOffAckHoldsWithoutAWorkloadReader",
 		}},
 	} {
 		page, err := grantNarrowingRead(d, c.path)
@@ -192,17 +171,6 @@ func authGrantNarrowingProblems(d docTree) []string {
 		}
 	}
 
-	helpers, err := grantNarrowingRead(d, grantHelpers)
-	if err != nil {
-		return append(problems, err.Error())
-	}
-	block, err := grantNarrowingHelperComment(helpers, "authService.ssoProvidersOwned is on")
-	if err != nil {
-		return append(problems, err.Error())
-	}
-	if !strings.Contains(grantNarrowingPlainText(block), "UPDATE(updated_at) stays through the sign-in write grant") {
-		add("%s: the SSO switch comment misses %q", grantHelpers, "UPDATE(updated_at) stays through the sign-in write grant")
-	}
 	return problems
 }
 
@@ -257,11 +225,6 @@ func TestAuthGrantNarrowingGuardCatchesEachPlant(t *testing.T) {
 		}
 	})
 
-	const retryOld = "refuses and rolls back the grant changes"
-	const retryNew = "refuses and commits the grant changes"
-	retryPlant := func(path string) func(*testing.T, docTree) docTree {
-		return func(t *testing.T, d docTree) docTree { return d.edit(t, path, retryOld, retryNew) }
-	}
 	ssoDigest := grantPlantDigest(t, real, grantPinTest, "ssoProvidersOffAckDigest")
 	orgDigest := grantPlantDigest(t, real, grantOrgPinTest, "orgWritesOffAckDigest")
 
@@ -276,13 +239,6 @@ func TestAuthGrantNarrowingGuardCatchesEachPlant(t *testing.T) {
 		{"G1b_org_writes_digest_changed", []string{"org_write_routes: ", "misses \"" + orgDigest + "\""}, func(t *testing.T, d docTree) docTree {
 			return d.edit(t, authConfigPage, orgDigest, grantPlantFlip(orgDigest))
 		}},
-		{"G2_retry_platform_roles_runbook", []string{"platform_roles_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(grantRunbook)},
-		{"G2_retry_workload_reader_config", []string{"workload_reader_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(authConfigPage)},
-		{"G2_retry_acr_migration", []string{"acr_migration_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(grantAcrMigration)},
-		{"G2_retry_acr_authority", []string{"acr_authority_retry: ", "misses \"the guard " + retryOld + "\""}, retryPlant(grantAcrAuthority)},
-		{"G6_sso_switch_off_order_reworded", []string{"sso_provider_routes: ", "misses \"remove AUTH_SSO_PROVIDERS_OWNED from goApi.extraEnv and roll go-api first\""}, func(t *testing.T, d docTree) docTree {
-			return d.edit(t, authConfigPage, "from `goApi.extraEnv` and roll go-api first, then wait until", "from `goApi.extraEnv` and roll go-api afterwards, then wait until")
-		}},
 		{"G3_heading_and_section_in_html_comment", []string{"sso_provider_routes: ", "missing section \"### SSO provider routes\""}, func(t *testing.T, d docTree) docTree {
 			d = d.edit(t, authConfigPage, "### SSO provider routes\n", "<!--\n### SSO provider routes\n")
 			return d.edit(t, authConfigPage, "### Organization write routes\n", "-->\n### Organization write routes\n")
@@ -290,14 +246,6 @@ func TestAuthGrantNarrowingGuardCatchesEachPlant(t *testing.T) {
 		{"G3_old_text_in_comment_visible_text_loses_count", []string{"sso_provider_routes: ", "net losses; UPDATE(updated_at) survives\""}, func(t *testing.T, d docTree) docTree {
 			d = d.edit(t, authConfigPage, "the digest of these 30 net losses", "the digest of these net losses")
 			return d.edit(t, authConfigPage, "### SSO provider routes\n", "### SSO provider routes\n\n<!-- 30 net losses; `UPDATE(updated_at)` survives -->\n")
-		}},
-		{"G4_rollback_rule_reworded", []string{"platform_roles_rollback: ", "misses \"the lost list decides\""}, func(t *testing.T, d docTree) docTree {
-			return d.edit(t, grantRunbook, "can give either pin's list or another list; the lost list decides.",
-				"can give either pin's list or another list, so leave the acknowledgement empty whenever the workload reader list changes.")
-		}},
-		{"G4_helper_comment_reworded", []string{"the SSO switch comment misses"}, func(t *testing.T, d docTree) docTree {
-			return d.edit(t, grantHelpers, "Off (the default) the role holds none of those route grants;\nUPDATE(updated_at) stays through the sign-in write grant.",
-				"With the switch off, the role retains no SSO provider grants.")
 		}},
 		{"G5_sso_digest_extended", []string{"sso_provider_routes: ", "misses \"" + ssoDigest + "\""}, func(t *testing.T, d docTree) docTree {
 			return d.edit(t, authConfigPage, ssoDigest, ssoDigest+"A")

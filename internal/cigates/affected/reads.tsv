@@ -194,7 +194,6 @@ internal/goapiproof	code	contracts
 internal/goapiproof	test	compose.yml
 internal/goapiproof	test	deploy
 internal/goapiproof	test	docker
-internal/goapiproof	test	docs
 internal/gqlgenguard	code	contracts
 internal/gqlgenguard	test	.github
 internal/gqlgenguard	test	ci
@@ -214,7 +213,6 @@ internal/jobs/dimensionfold	test	contracts
 internal/jobs/investment	test	ci
 internal/jobs/investment	test	compose.yml
 internal/jobs/investment	test	deploy
-internal/jobs/investment	test	docs
 internal/jobs/metrics/complexity	test	README.md
 internal/jobs/metrics/daily	test	contracts
 internal/jobs/metrics/daily/domainrolecell	test	contracts

@@ -144,14 +144,14 @@ func TestEveryVerbPrintsWhatItsPortReturns(t *testing.T) {
 	}
 }
 
-// CHAOS-15209: weights-merge reads the legs' <leg>.tsv and <leg>.outcome files and the previous artifact's v1/ tables, and
-// writes what WeightsMerge returns under v1/ of the out directory; a run with no passed leg writes nothing and exits 2.
+// CHAOS-15209: weights-merge reads the legs' <leg>.tsv and <leg>.outcome files and the previous artifact's v1/ and v2/ tables,
+// and writes what WeightsMerge returns under v1/ and v2/ of the out directory; a run with no passed leg writes nothing and exits 2.
 func TestTheWeightsMergeVerbWritesWhatItsPortReturns(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	legs := filepath.Join(dir, "legs")
 	prev := filepath.Join(dir, "prev")
-	for _, d := range []string{legs, filepath.Join(prev, "v1")} {
+	for _, d := range []string{legs, filepath.Join(prev, "v1"), filepath.Join(prev, "v2")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -162,6 +162,7 @@ func TestTheWeightsMergeVerbWritesWhatItsPortReturns(t *testing.T) {
 	writeFile(t, legs, "test-2-of-2.tsv", "m/b\t\tpass\t99\n")
 	writeFile(t, legs, "test-2-of-2.outcome", "failure\n")
 	writeFile(t, filepath.Join(prev, "v1"), shardplan.TestPackagesTable, "c\t5\t1\t5.00\n")
+	writeFile(t, filepath.Join(prev, "v2"), shardplan.TestSharesTable, "c\tTestY\t3\t0\t3.00\n")
 	sp := writeFile(t, dir, "sp.tsv", "s\t2\n")
 	pk := writeFile(t, dir, "root-packages.txt", "m/a\nm/b\nm/c\nm/s\n")
 	want, wantR := shardplan.WeightsMerge(shardplan.WeightsConfig{
@@ -169,7 +170,7 @@ func TestTheWeightsMergeVerbWritesWhatItsPortReturns(t *testing.T) {
 		Splits:   shardplan.Table{Path: sp, Text: "s\t2\n"},
 		Rsplits:  shardplan.Table{Path: filepath.Join(dir, "none.tsv")},
 		Packages: shardplan.Table{Path: pk, Text: "m/a\nm/b\nm/c\nm/s\n"},
-		Prev:     map[string]string{shardplan.TestPackagesTable: "c\t5\t1\t5.00\n"},
+		Prev:     map[string]string{shardplan.TestPackagesTable: "c\t5\t1\t5.00\n", shardplan.TestSharesTable: "c\tTestY\t3\t0\t3.00\n"},
 		Legs:     []shardplan.WeightsLeg{{Name: "test-1-of-2", Outcome: "success", Rows: rows}, {Name: "test-2-of-2", Outcome: "failure", Rows: "m/b\t\tpass\t99\n"}},
 	})
 	out := filepath.Join(dir, "out")
@@ -177,11 +178,16 @@ func TestTheWeightsMergeVerbWritesWhatItsPortReturns(t *testing.T) {
 	if code != 0 || wantR.Code != 0 || stdout != "" || errs != wantR.Stderr {
 		t.Fatalf("weights-merge: exit %d, stdout %q, stderr %q; want exit 0 and %q", code, stdout, errs, wantR.Stderr)
 	}
-	for _, name := range shardplan.WeightsTables {
-		got, err := os.ReadFile(filepath.Join(out, "v1", name))
-		if err != nil || string(got) != want[name] {
-			t.Errorf("%s: %q (%v), want %q", name, got, err, want[name])
+	for dir, names := range map[string][]string{"v1": shardplan.WeightsTables, "v2": shardplan.SharesTables} {
+		for _, name := range names {
+			got, err := os.ReadFile(filepath.Join(out, dir, name))
+			if err != nil || string(got) != want[name] {
+				t.Errorf("%s/%s: %q (%v), want %q", dir, name, got, err, want[name])
+			}
 		}
+	}
+	if !strings.Contains(want[shardplan.TestSharesTable], "\nc\tTestY\t3\t1\t3.00\n") {
+		t.Errorf("the port's v2 shares lost the previous v2 row: %q", want[shardplan.TestSharesTable])
 	}
 	// The failed leg test-2-of-2 leaves the split package s unmeasured in this run (review r2), so s gets no test row.
 	if !strings.Contains(want[shardplan.TestPackagesTable], "\nc\t5\t2\t5.00\n") || strings.Contains(want[shardplan.TestTestsTable], "\ns\tTestX") {

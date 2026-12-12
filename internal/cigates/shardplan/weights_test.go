@@ -260,3 +260,130 @@ func TestWeightsMergeShareCountsTheParallelSubtestsOfAParent(t *testing.T) {
 		t.Errorf("v1 test-tests rows %q, want %q (the v1 form stays)", got, want)
 	}
 }
+
+// CHAOS-15209 S3c (D2): a share row is the test's part of its go test's wall, w * e / E, so the shares of one leg's part sum
+// to its package seconds (two go test calls on one leg add up), however much the tests overlap. A race share takes the
+// race rule: the largest value, rounded up.
+func TestWeightsMergeSharesOfOneGoTestSumToItsWall(t *testing.T) {
+	t.Parallel()
+	out := mergeWeights(t, shardplan.WeightsConfig{
+		Mod:      mod,
+		Splits:   tbl("splits.tsv", "s\t2\n"),
+		Rsplits:  tbl("rsplits.tsv", "r\t2\n"),
+		Packages: rootPackages("r", "s"),
+		Legs: []shardplan.WeightsLeg{
+			passedLeg("test-1-of-2", mod+"/s\tTestA\tpass\t90\n"+mod+"/s\tTestB\tpass\t90\n"+mod+"/s\tTestC/sub\tpass\t120\n"+
+				mod+"/s\tTestC\tpass\t0.5\n"+mod+"/s\t\tpass\t60\n"+mod+"/s\t\tpass\t40\n"),
+			passedLeg("test-2-of-2", mod+"/s\tTestD\tpass\t10\n"+mod+"/s\t\tpass\t20\n"),
+			passedLeg("race-1-of-1", mod+"/r\tTestR\tpass\t8.5\n"+mod+"/r\tTestQ/sub\tpass\t3\n"+mod+"/r\t\tpass\t9\n"),
+		},
+	})
+	want := map[string][]string{
+		shardplan.TestSharesTable: {"s\tTestA\t30\t0\t30.00", "s\tTestB\t30\t0\t30.00", "s\tTestC\t40\t0\t40.00", "s\tTestD\t20\t0\t20.00"},
+		shardplan.RaceSharesTable: {"r\tTestQ\t3\t0\t2.35", "r\tTestR\t7\t0\t6.65"},
+	}
+	for name, rows := range want {
+		if got := dataRows(out[name]); !reflect.DeepEqual(got, rows) {
+			t.Errorf("%s rows %q, want %q", name, got, rows)
+		}
+		if !strings.HasPrefix(out[name], "# shard-weights v2 "+name+" ") {
+			t.Errorf("%s does not start with its v2 header line: %q", name, out[name])
+		}
+	}
+}
+
+// CHAOS-15209 S3c (G1): the previous shares predict each passed leg's part of a measured split package. The part of leg 6 of
+// run 48867620892 (rows 31 s, wall 524 s) is far out of the band: the streak drops to 0 and the ratio joins the window.
+func TestWeightsMergeValidationFailsAPartPredictedAtATenthOfItsWall(t *testing.T) {
+	t.Parallel()
+	out := mergeWeights(t, shardplan.WeightsConfig{
+		Mod:      mod,
+		Splits:   tbl("splits.tsv", "s\t6\n"),
+		Packages: rootPackages("s"),
+		Prev: map[string]string{
+			shardplan.TestSharesTable:     "s\tTestSecretKeys\t1\t0\t0.00\ns\tTestLight\t30\t0\t30.00\n",
+			shardplan.TestValidationTable: "s\tyes\t3\t0\t1.00\n",
+		},
+		Legs: []shardplan.WeightsLeg{passedLeg("test-6-of-13", mod+"/s\tTestSecretKeys/classified\tpass\t460\n"+
+			mod+"/s\tTestSecretKeys\tpass\t0\n"+mod+"/s\tTestLight\tpass\t30\n"+mod+"/s\t\tpass\t524\n")},
+	})
+	if got, want := dataRows(out[shardplan.TestValidationTable]), []string{"s\tno\t0\t0\t1.00,16.90"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("test-validation rows %q, want %q", got, want)
+	}
+	if !strings.HasPrefix(out[shardplan.TestValidationTable], "# shard-weights v2 "+shardplan.TestValidationTable+" ") {
+		t.Errorf("test-validation does not start with its v2 header line: %q", out[shardplan.TestValidationTable])
+	}
+}
+
+// CHAOS-15209 S3c (G1): a split package is ok only after ValidationMinStreak measured merges in a row passed; the first merge
+// has no previous shares (nothing predicted), and one part out of the band starts the count again.
+func TestWeightsMergeValidationNeedsThreeCleanMerges(t *testing.T) {
+	t.Parallel()
+	c := shardplan.WeightsConfig{Mod: mod, Splits: tbl("splits.tsv", "s\t2\n"), Packages: rootPackages("s")}
+	clean := passedLeg("test-1-of-1", mod+"/s\tTestA\tpass\t60\n"+mod+"/s\tTestB\tpass\t40\n"+mod+"/s\t\tpass\t100\n")
+	wants := []string{"s\tno\t0\t0\t999.99", "s\tno\t1\t0\t999.99,1.00", "s\tno\t2\t0\t999.99,1.00,1.00", "s\tyes\t3\t0\t999.99,1.00,1.00,1.00"}
+	for i, want := range wants {
+		c.Legs = []shardplan.WeightsLeg{clean}
+		c.Prev = mergeWeights(t, c)
+		if got := dataRows(c.Prev[shardplan.TestValidationTable]); !reflect.DeepEqual(got, []string{want}) {
+			t.Fatalf("merge %d: test-validation rows %q, want %q", i+1, got, want)
+		}
+	}
+	c.Legs = []shardplan.WeightsLeg{passedLeg("test-1-of-1", mod+"/s\tTestA\tpass\t240\n"+mod+"/s\tTestB\tpass\t160\n"+mod+"/s\t\tpass\t400\n")}
+	if got, want := dataRows(mergeWeights(t, c)[shardplan.TestValidationTable]), []string{"s\tno\t0\t0\t999.99,1.00,1.00,1.00,4.00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("slow merge: test-validation rows %q, want %q", got, want)
+	}
+}
+
+// CHAOS-15209 S3c (G1): a part whose tests had no previous share row for more than ValidationMissSeconds and
+// ValidationMissShare of its wall fails, even with its wall in the band; a few seconds of new tests pass.
+func TestWeightsMergeValidationCountsTheTimeOfUnrowedTests(t *testing.T) {
+	t.Parallel()
+	c := shardplan.WeightsConfig{
+		Mod:      mod,
+		Splits:   tbl("splits.tsv", "s\t2\n"),
+		Packages: rootPackages("s"),
+		Prev: map[string]string{
+			shardplan.TestSharesTable:     "s\tTestA\t60\t0\t60.00\n",
+			shardplan.TestValidationTable: "s\tyes\t3\t0\t1.00\n",
+		},
+		Legs: []shardplan.WeightsLeg{passedLeg("test-1-of-1", mod+"/s\tTestA\tpass\t60\n"+mod+"/s\tTestNew\tpass\t40\n"+mod+"/s\t\tpass\t100\n")},
+	}
+	if got, want := dataRows(mergeWeights(t, c)[shardplan.TestValidationTable]), []string{"s\tno\t0\t0\t1.00,1.67"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("40 s unrowed: test-validation rows %q, want %q", got, want)
+	}
+	c.Legs = []shardplan.WeightsLeg{passedLeg("test-1-of-1", mod+"/s\tTestA\tpass\t96\n"+mod+"/s\tTestTiny\tpass\t4\n"+mod+"/s\t\tpass\t100\n")}
+	if got, want := dataRows(mergeWeights(t, c)[shardplan.TestValidationTable]), []string{"s\tyes\t4\t0\t1.00,1.67"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("4 s unrowed: test-validation rows %q, want %q", got, want)
+	}
+}
+
+// CHAOS-15209 S3c (G1): a split package a dropped leg ran is not checked: its validation row keeps its streak and ages by one
+// (ok only up to ValidationMaxAge), its shares age too. A row of a package that is no longer split is dropped.
+func TestWeightsMergeValidationAgesAPackageADroppedLegRan(t *testing.T) {
+	t.Parallel()
+	c := shardplan.WeightsConfig{
+		Mod:      mod,
+		Splits:   tbl("splits.tsv", "s\t2\n"),
+		Packages: rootPackages("s", "was"),
+		Prev: map[string]string{
+			shardplan.TestSharesTable:     "s\tTestA\t50\t0\t50.00\n",
+			shardplan.TestValidationTable: "s\tyes\t3\t0\t1.00\nwas\tyes\t3\t0\t1.00\n",
+		},
+		Legs: []shardplan.WeightsLeg{
+			passedLeg("test-1-of-2", mod+"/s\tTestA\tpass\t50\n"+mod+"/s\t\tpass\t50\n"),
+			{Name: "test-2-of-2", Outcome: "failure"},
+		},
+	}
+	out := mergeWeights(t, c)
+	if got, want := dataRows(out[shardplan.TestValidationTable]), []string{"s\tyes\t3\t1\t1.00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("one dropped merge: test-validation rows %q, want %q", got, want)
+	}
+	if got, want := dataRows(out[shardplan.TestSharesTable]), []string{"s\tTestA\t50\t1\t50.00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("one dropped merge: test-shares rows %q, want %q", got, want)
+	}
+	c.Prev = out
+	if got, want := dataRows(mergeWeights(t, c)[shardplan.TestValidationTable]), []string{"s\tno\t3\t2\t1.00"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("two dropped merges: test-validation rows %q, want %q", got, want)
+	}
+}

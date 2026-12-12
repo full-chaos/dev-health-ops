@@ -5692,8 +5692,9 @@ check_auth() {
 
 # shard_weights_init (CHAOS-15209 S3b): see the settings after GO_TEST_APART. The plan job hands the artifact to a leg as a bundle
 # file in DEV_HEALTH_SHARD_WEIGHTS_BUNDLE_DIR (the run artifact shard-weights-handoff the leg downloaded) with the plan job's
-# DEV_HEALTH_SHARD_WEIGHTS_SHA256 and _RECEIPT: a digest that differs fails the leg; a bundle that is not there (the download
-# failed, or the plan job found no artifact) leaves the committed tables in charge with a warning. An artifact that does not read
+# DEV_HEALTH_SHARD_WEIGHTS_SHA256 and _RECEIPT: a digest that differs fails the leg; a bundle that is not there fails the leg when the
+# plan job reported a digest (the other legs plan from the artifact; two tables give two partitions), and leaves the committed
+# tables in charge with a warning when it reported none (the plan job found no artifact). An artifact that does not read
 # (shardplan weights-effective exits 2) leaves every table and setting as it was: the committed tables plan the leg, with a warning.
 # A table a caller set by environment (GO_TEST_WEIGHTS and the others) is kept.
 shard_weights_init() {
@@ -5708,6 +5709,7 @@ shard_weights_init() {
     case "${rc}" in
       0) dir="${dir}/unpacked" ;;
       3)
+        [ -z "${sha}" ] || die "shard-weights bundle missing for digest ${sha:0:12}: re-run the whole workflow, not failed jobs"
         printf '::warning title=NO SHARD WEIGHTS BUNDLE::the bundle of the plan job is not in %s; the committed weights plan this leg\n' "${bundle}" >&2
         return 0
         ;;

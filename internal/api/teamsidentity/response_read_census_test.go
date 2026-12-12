@@ -32,12 +32,19 @@ func matchResponseBodyTouch(_ *ast.File, stack []ast.Node) []string {
 	if !ok || body.Sel.Name != "Body" {
 		return nil
 	}
-	ident, ok := body.X.(*ast.Ident)
+	ident, ok := ast.Unparen(body.X).(*ast.Ident)
 	if !ok || !responseNames[ident.Name] {
 		return nil
 	}
-	if len(stack) >= 2 {
-		if parent, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && parent.Sel.Name == "Close" && parent.X == body {
+	up := len(stack) - 2
+	for up >= 0 {
+		if _, paren := stack[up].(*ast.ParenExpr); !paren {
+			break
+		}
+		up--
+	}
+	if up >= 0 {
+		if parent, ok := stack[up].(*ast.SelectorExpr); ok && parent.Sel.Name == "Close" && ast.Unparen(parent.X) == body {
 			return nil
 		}
 	}
@@ -90,6 +97,28 @@ func TestResponseBodyTouchDetectorFlagsRawReads(t *testing.T) {
 		}
 		if got := responseBodyTouchCount(t, file); got != want {
 			t.Errorf("%s: detector counts %d, want %d", source, got, want)
+		}
+	}
+}
+
+func TestResponseBodyTouchDetectorSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   int
+	}{
+		{"io.ReadAll((resp).Body)", 1},
+		{"io.ReadAll(((response)).Body)", 1},
+		{"reader := (res).Body", 1},
+		{"(response.Body).Close()", 0},
+		{"defer (response.Body).Close()", 0},
+		{"io.ReadAll((reader).Body)", 0},
+	} {
+		file := "package p\n\nfunc f() {\n\t_ = " + tc.source + "\n}\n"
+		if strings.HasPrefix(tc.source, "reader :=") || strings.HasPrefix(tc.source, "defer ") || strings.HasSuffix(tc.source, ".Close()") {
+			file = "package p\n\nfunc f() {\n\t" + tc.source + "\n}\n"
+		}
+		if got := responseBodyTouchCount(t, file); got != tc.want {
+			t.Errorf("%s: detector counts %d, want %d", tc.source, got, tc.want)
 		}
 	}
 }

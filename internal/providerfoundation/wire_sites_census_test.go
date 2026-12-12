@@ -31,8 +31,8 @@ func matchDoCall(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Do" {
-		return []string{"call " + types.ExprString(sel.X) + ".Do"}
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "Do" {
+		return []string{"call " + types.ExprString(ast.Unparen(sel.X)) + ".Do"}
 	}
 	return nil
 }
@@ -113,6 +113,39 @@ func sendAround(c *HTTPClient) { _, _ = c.Doer.Do(nil); _, _ = c.Do(nil, "GET", 
 		t.Fatalf("problems = %q, want exactly %d", problems, len(keys))
 	}
 	for _, key := range keys {
+		found := false
+		for _, problem := range problems {
+			found = found || strings.Contains(problem, key)
+		}
+		if !found {
+			t.Errorf("no problem names %q in %q", key, problems)
+		}
+	}
+}
+
+func TestTheDoCensusSeesThroughParentheses(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, filepath.FromSlash(foundationDir))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `package providerfoundation
+
+func parenCallee(c *HTTPClient)   { _, _ = (c.Doer.Do)(nil) }
+func parenReceiver(c *HTTPClient) { _, _ = (c.Doer).Do(nil) }
+func parenBoth(c *HTTPClient)     { _, _ = ((c.Doer).Do)(nil) }
+`
+	if err := os.WriteFile(filepath.Join(dir, "new_path.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := doRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fn := range []string{"parenCallee", "parenReceiver", "parenBoth"} {
+		key := astcensus.Key(foundationDir+"/new_path.go", fn, "call c.Doer.Do")
 		found := false
 		for _, problem := range problems {
 			found = found || strings.Contains(problem, key)

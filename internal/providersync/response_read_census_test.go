@@ -44,15 +44,15 @@ func matchBodyRead(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	selector, ok := call.Fun.(*ast.SelectorExpr)
+	selector, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return nil
 	}
-	pkg, ok := selector.X.(*ast.Ident)
+	pkg, ok := ast.Unparen(selector.X).(*ast.Ident)
 	if !ok || !((pkg.Name == "io" && selector.Sel.Name == "ReadAll") || (pkg.Name == "json" && selector.Sel.Name == "NewDecoder") || (pkg.Name == "io" && selector.Sel.Name == "Copy")) {
 		return nil
 	}
-	if pkg.Name == "io" && selector.Sel.Name == "Copy" && len(call.Args) > 0 && isIODiscard(call.Args[0]) {
+	if pkg.Name == "io" && selector.Sel.Name == "Copy" && len(call.Args) > 0 && isIODiscard(ast.Unparen(call.Args[0])) {
 		return nil // a drain into io.Discard reads no payload
 	}
 	reads := false
@@ -69,11 +69,11 @@ func matchBodyRead(_ *ast.File, stack []ast.Node) []string {
 }
 
 func isIODiscard(expr ast.Expr) bool {
-	selector, ok := expr.(*ast.SelectorExpr)
+	selector, ok := ast.Unparen(expr).(*ast.SelectorExpr)
 	if !ok || selector.Sel.Name != "Discard" {
 		return false
 	}
-	pkg, ok := selector.X.(*ast.Ident)
+	pkg, ok := ast.Unparen(selector.X).(*ast.Ident)
 	return ok && pkg.Name == "io"
 }
 
@@ -153,6 +153,106 @@ func TestResponseBodyReadDetectorFlagsRawReads(t *testing.T) {
 		file := "package p\n\nfunc f() {\n\t_, _ = " + source + "\n}\n"
 		if got := responseBodyReadCount(t, file); got != want {
 			t.Errorf("%s: detector counts %d, want %d", source, got, want)
+		}
+	}
+}
+
+func TestResponseBodyReadDetectorSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   int
+	}{
+		{"(io.ReadAll)(resp.Body)", 1},
+		{"(io).ReadAll(resp.Body)", 1},
+		{"(json.NewDecoder)(resp.Body).Decode(&v)", 1},
+		{"io.Copy((io.Discard), resp.Body)", 0},
+		{"io.Copy(io.Discard, (resp).Body)", 0},
+		{"io.Copy(file, (resp).Body)", 1},
+		{"io.ReadAll((resp).Body)", 1},
+	} {
+		file := "package p\n\nfunc f() {\n\t_, _ = " + tc.source + "\n}\n"
+		if got := responseBodyReadCount(t, file); got != tc.want {
+			t.Errorf("%s: detector counts %d, want %d", tc.source, got, tc.want)
+		}
+	}
+}
+
+var responseReadDirFloors = map[string]int{
+	"internal/providersync":       200,
+	"internal/scheduler/sync":     20,
+	"internal/providerfoundation": 20,
+}
+
+func pinProblems(root string, rule astcensus.Rule) []string {
+	dirs := make([]string, 0, len(responseReadDirFloors))
+	for dir := range responseReadDirFloors {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	var out []string
+	for _, dir := range rule.Dirs {
+		if _, ok := responseReadDirFloors[dir]; !ok {
+			out = append(out, dir+": no floor")
+		}
+	}
+	for _, dir := range dirs {
+		if !slicesContains(rule.Dirs, dir) {
+			out = append(out, dir+": not a dir of the census rule")
+			continue
+		}
+		one := rule
+		one.Dirs = []string{dir}
+		_, files, err := astcensus.Scan(root, one)
+		if err != nil {
+			out = append(out, dir+": "+err.Error())
+			continue
+		}
+		if files < responseReadDirFloors[dir] {
+			out = append(out, fmt.Sprintf("%s: scanned %d files, want at least %d", dir, files, responseReadDirFloors[dir]))
+		}
+	}
+	return out
+}
+
+func TestResponseReadDirPinFailsOnARuleDirWithoutAFloor(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := responseReadRule
+	rule.Dirs = append(append([]string{}, responseReadDirs...), "internal/unpinned")
+	problems := pinProblems(root, rule)
+	if len(problems) != 1 || !strings.Contains(problems[0], "internal/unpinned") {
+		t.Errorf("problems = %q, want one naming internal/unpinned", problems)
+	}
+}
+
+func TestResponseReadCensusReadsEachListedDir(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range pinProblems(root, responseReadRule) {
+		t.Error(problem)
+	}
+}
+
+func TestResponseReadDirPinFailsWhenADirIsDropped(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir := range responseReadDirFloors {
+		rule := responseReadRule
+		rule.Dirs = nil
+		for _, kept := range responseReadDirs {
+			if kept != dir {
+				rule.Dirs = append(rule.Dirs, kept)
+			}
+		}
+		problems := pinProblems(root, rule)
+		if len(problems) != 1 || !strings.Contains(problems[0], dir) {
+			t.Errorf("dropping %s: problems = %q, want one naming it", dir, problems)
 		}
 	}
 }

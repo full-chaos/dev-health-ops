@@ -1,72 +1,213 @@
 package teamsidentity
 
 import (
-	"io/fs"
+	"fmt"
+	"go/ast"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
+
+const (
+	teamProviderImport = "github.com/full-chaos/dev-health-ops/internal/teamprovider"
+	kindTeamsInsert    = "teams insert"
+	kindDeletedAtWrite = "writes teams.deleted_at"
+	kindDeletedAtCopy  = "copies teams.deleted_at"
+)
+
+// A statement ends at the first ; ` or " of its string literal, so one that is built from pieces is not seen whole.
+var teamsInsertStatement = regexp.MustCompile("(?s)INSERT INTO teams\\b[^;`\"]*")
+
+var deletedAtRule = astcensus.Rule{
+	Dirs: []string{"internal", "cmd"},
+	Skip: func(rel string) bool {
+		return strings.Contains(rel, "testsupport")
+	},
+	MinFiles: 1000,
+	Match:    matchDeletedAt,
+}
+
+// deletedAtSites is every production site that names or copies teams.deleted_at.
+var deletedAtSites = map[string]astcensus.Row{
+	"internal/api/teamsidentity/store.go <decl>|writes teams.deleted_at": {
+		Count: 1,
+		Why:   "the admin store's teams column list: the one writer of deleted_at",
+	},
+	"internal/providersync/team_id_carry.go teamIDCarryRun.writeTeams|copies teams.deleted_at": {
+		Count: 2,
+		Why:   "the team id carry: copies a stored admin delete inside the insert, never sets one of its own",
+	},
+}
 
 // deleted_at is set by the admin delete only. Every other writer of a team
 // row names its columns and does not name this one, so its version of the row
 // holds NULL there: a provider sync or a push after a delete is the team
 // again, as it was when the delete removed the row. A writer that copied the
 // column (or named it) would keep a team deleted for ever, or delete one, with
-// no admin action. This reads the text of every production INSERT INTO teams
-// of the module, up to the end of its string literal, and every teams column
-// list a writer gives teamprovider.Insert ([]string{"id", "team_uuid", ...});
-// a statement that is built from pieces is not seen whole.
+// no admin action. This reads every production string literal that holds an
+// INSERT INTO teams of the module, up to the end of the statement, and every
+// teams column list a writer gives teamprovider.Insert ([]string{"id",
+// "team_uuid", ...}); a statement that is built from pieces is not seen whole.
 //
 // One writer copies the admin's value and never sets one of its own: the
 // team id carry (internal/providersync/team_id_carry.go) writes deleted_at
 // only through teamprovider.DeletedKept / DeletedSource, which copy a stored
 // admin delete inside the insert and refuse a row that states a deleted_at
-// (teamprovider TestACopiedDeletedAtIsNeverTheWritersOwn). copyRule pins the
-// copy rules to that one file.
+// (teamprovider TestACopiedDeletedAtIsNeverTheWritersOwn). deletedAtSites pins
+// the copies to that one file.
 func TestOnlyTheAdminStoreWritesDeletedAt(t *testing.T) {
-	insert := regexp.MustCompile("(?s)INSERT INTO teams\\b[^;`\"]*|\\[\\]string\\{\"id\", \"team_uuid\"[^}]*\\}")
-	copyRule := regexp.MustCompile(`teamprovider\.Deleted(Kept|Source)\b`)
-	copiers := map[string]int{}
-	root := filepath.Join("..", "..", "..")
-	found, writers := map[string]int{}, 0
-	for _, directory := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, directory), func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.Contains(path, "testsupport") {
-				return nil
-			}
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			if n := len(copyRule.FindAllString(string(raw), -1)); n > 0 {
-				relative, _ := filepath.Rel(root, path)
-				copiers[filepath.ToSlash(relative)] += n
-			}
-			for _, statement := range insert.FindAllString(string(raw), -1) {
-				writers++
-				if strings.Contains(statement, "deleted_at") {
-					relative, _ := filepath.Rel(root, path)
-					found[filepath.ToSlash(relative)]++
-				}
-			}
-			return nil
-		})
-		if err != nil {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems, err := deletedAtProblems(root, deletedAtRule, deletedAtSites, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+}
+
+func TestDeletedAtCensusFlagsAPlantedWriterAndCopier(t *testing.T) {
+	root := writeCensusTree(t, map[string]string{
+		"internal/providersync/x.go": "package p\n\nfunc f() {\n\t_ = \"INSERT INTO teams (id, deleted_at) VALUES ($1, $2)\"\n\t_ = \"INSERT INTO teams (id, name) VALUES ($1, $2)\"\n}\n",
+		"internal/x/x.go":            "package x\n\nimport \"" + teamProviderImport + "\"\n\nfunc g() {\n\t_ = teamprovider.DeletedKept(1)\n}\n",
+		"internal/z/z.go":            "package z\n\nvar a = []string{\"id\", \"team_uuid\", \"deleted_at\"}\nvar b = []string{\"id\", \"name\"}\n",
+		"internal/w/w.go":            "package w\n\nimport tp \"" + teamProviderImport + "\"\n\n// teamprovider.DeletedSource is not a call\nfunc h() { _ = other.DeletedKept }\n",
+	})
+	rule := deletedAtRule
+	rule.MinFiles = 0
+	problems, err := deletedAtProblems(root, rule, nil, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		"internal/providersync/x.go f|writes teams.deleted_at: found 1, no row",
+		"internal/x/x.go g|copies teams.deleted_at: found 1, no row",
+		"internal/z/z.go <decl>|writes teams.deleted_at: found 1, no row",
+	}, "\n")
+	if got := strings.Join(problems, "\n"); got != want {
+		t.Errorf("problems:\n%s\nwant:\n%s", got, want)
+	}
+	short, err := deletedAtProblems(root, rule, nil, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(short) != 4 || !strings.HasPrefix(short[0], "the census read 3 teams insert statements") {
+		t.Errorf("a floor above the statements read gave %q, want the floor problem first", short)
+	}
+}
+
+func deletedAtProblems(root string, rule astcensus.Rule, rows map[string]astcensus.Row, floor int) ([]string, error) {
+	found, files, err := astcensus.Scan(root, rule)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	if files < rule.MinFiles {
+		out = append(out, fmt.Sprintf("scanned %d files, want at least %d: the census would pass vacuously", files, rule.MinFiles))
+	}
+	statements := 0
+	for key, n := range found {
+		if strings.HasSuffix(key, "|"+kindTeamsInsert) {
+			statements += n
+			delete(found, key)
+		}
+	}
+	if statements < floor {
+		out = append(out, fmt.Sprintf("the census read %d teams insert statements and column lists, want at least %d: it measured nothing", statements, floor))
+	}
+	return append(out, astcensus.Problems(found, rows)...), nil
+}
+
+func writeCensusTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "cmd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for rel, source := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(source), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if writers < 8 {
-		t.Fatalf("the census read %d INSERT INTO teams statements: it measured nothing", writers)
+	return root
+}
+
+func matchDeletedAt(f *ast.File, stack []ast.Node) []string {
+	switch node := stack[len(stack)-1].(type) {
+	case *ast.BasicLit:
+		text, ok := stringValue(node)
+		if !ok {
+			return nil
+		}
+		var kinds []string
+		for _, statement := range teamsInsertStatement.FindAllString(text, -1) {
+			kinds = append(kinds, kindTeamsInsert)
+			if strings.Contains(statement, "deleted_at") {
+				kinds = append(kinds, kindDeletedAtWrite)
+			}
+		}
+		return kinds
+	case *ast.CompositeLit:
+		return teamsColumnListKinds(node)
+	case *ast.SelectorExpr:
+		if node.Sel.Name != "DeletedKept" && node.Sel.Name != "DeletedSource" {
+			return nil
+		}
+		pkg, ok := node.X.(*ast.Ident)
+		if !ok || pkg.Name != astcensus.ImportName(f, teamProviderImport) {
+			return nil
+		}
+		return []string{kindDeletedAtCopy}
 	}
-	if len(found) != 1 || found["internal/api/teamsidentity/store.go"] != 1 {
-		t.Errorf("writers of teams.deleted_at = %v, want only the one column list of internal/api/teamsidentity/store.go", found)
+	return nil
+}
+
+func teamsColumnListKinds(list *ast.CompositeLit) []string {
+	array, ok := list.Type.(*ast.ArrayType)
+	if !ok || array.Len != nil || len(list.Elts) < 2 {
+		return nil
 	}
-	if len(copiers) != 1 || copiers["internal/providersync/team_id_carry.go"] == 0 {
-		t.Errorf("writers that copy teams.deleted_at = %v, want only internal/providersync/team_id_carry.go", copiers)
+	if elem, ok := array.Elt.(*ast.Ident); !ok || elem.Name != "string" {
+		return nil
 	}
+	columns := make([]string, len(list.Elts))
+	for i, elt := range list.Elts {
+		lit, ok := elt.(*ast.BasicLit)
+		if !ok {
+			continue
+		}
+		columns[i], _ = stringValue(lit)
+	}
+	if columns[0] != "id" || columns[1] != "team_uuid" {
+		return nil
+	}
+	kinds := []string{kindTeamsInsert}
+	for _, column := range columns {
+		if strings.Contains(column, "deleted_at") {
+			return append(kinds, kindDeletedAtWrite)
+		}
+	}
+	return kinds
+}
+
+func stringValue(lit *ast.BasicLit) (string, bool) {
+	if lit.Kind != token.STRING {
+		return "", false
+	}
+	text, err := strconv.Unquote(lit.Value)
+	return text, err == nil
 }

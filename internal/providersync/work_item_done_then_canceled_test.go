@@ -155,7 +155,9 @@ func TestDoneThenCanceledCountsOnTheDoneDayPerProvider(t *testing.T) {
 		{"github", doneThenCanceledGitHub},
 		{"gitlab", doneThenCanceledGitLab},
 		{"jira", doneThenCanceledJira},
-		{"linear", func(t *testing.T) doneThenCanceledNormalized { return doneThenCanceledLinear(t, doneThenCanceledLinearHistory) }},
+		{"linear", func(t *testing.T) doneThenCanceledNormalized {
+			return doneThenCanceledLinear(t, doneThenCanceledLinearHistory)
+		}},
 	}
 	wantDoneCycle := doneThenCanceledDoneAt.Format("2006-01-02") + "/canceled"
 	for _, tc := range cases {

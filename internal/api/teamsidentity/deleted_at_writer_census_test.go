@@ -5,8 +5,10 @@ import (
 	"go/ast"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -164,16 +166,56 @@ func matchDeletedAt(f *ast.File, stack []ast.Node) []string {
 	case *ast.CompositeLit:
 		return teamsColumnListKinds(node)
 	case *ast.SelectorExpr:
-		if node.Sel.Name != "DeletedKept" && node.Sel.Name != "DeletedSource" {
+		if !isDeletedCopyName(node.Sel.Name) {
 			return nil
 		}
 		pkg, ok := node.X.(*ast.Ident)
-		if !ok || pkg.Name != astcensus.ImportName(f, teamProviderImport) {
+		if !ok {
+			return nil
+		}
+		names, _ := teamProviderLocalNames(f)
+		if !slices.Contains(names, pkg.Name) {
+			return nil
+		}
+		return []string{kindDeletedAtCopy}
+	case *ast.Ident:
+		if !isDeletedCopyName(node.Name) {
+			return nil
+		}
+		if len(stack) > 1 {
+			if parent, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && parent.Sel == node {
+				return nil
+			}
+		}
+		if _, dot := teamProviderLocalNames(f); !dot {
 			return nil
 		}
 		return []string{kindDeletedAtCopy}
 	}
 	return nil
+}
+
+func isDeletedCopyName(name string) bool {
+	return name == "DeletedKept" || name == "DeletedSource"
+}
+
+// teamProviderLocalNames is every name f calls teamprovider by (one per import spec of the path), and whether a dot import brings its names in bare.
+func teamProviderLocalNames(f *ast.File) (names []string, dot bool) {
+	for _, spec := range f.Imports {
+		got, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || got != teamProviderImport {
+			continue
+		}
+		switch {
+		case spec.Name == nil:
+			names = append(names, path.Base(got))
+		case spec.Name.Name == ".":
+			dot = true
+		case spec.Name.Name != "_":
+			names = append(names, spec.Name.Name)
+		}
+	}
+	return names, dot
 }
 
 func teamsColumnListKinds(list *ast.CompositeLit) []string {
@@ -210,4 +252,59 @@ func stringValue(lit *ast.BasicLit) (string, bool) {
 	}
 	text, err := strconv.Unquote(lit.Value)
 	return text, err == nil
+}
+
+func plantedCopyProblems(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := writeCensusTree(t, files)
+	rule := deletedAtRule
+	rule.MinFiles = 0
+	problems, err := deletedAtProblems(root, rule, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(problems, "\n")
+}
+
+func TestDeletedAtCensusSeesADotImportCopy(t *testing.T) {
+	got := plantedCopyProblems(t, map[string]string{
+		"internal/d/d.go": "package d\n\nimport . \"" + teamProviderImport + "\"\n\nfunc g() {\n\t_ = DeletedKept(1)\n\t_ = DeletedSource\n}\n",
+	})
+	want := "internal/d/d.go g|copies teams.deleted_at: found 2, no row"
+	if got != want {
+		t.Errorf("problems %q, want %q", got, want)
+	}
+}
+
+func TestDeletedAtCensusSeesASecondImportName(t *testing.T) {
+	got := plantedCopyProblems(t, map[string]string{
+		"internal/s/s.go": "package s\n\nimport (\n\t\"" + teamProviderImport + "\"\n\ttp2 \"" + teamProviderImport + "\"\n)\n\nfunc g() {\n\t_ = teamprovider.DeletedKept(1)\n\t_ = tp2.DeletedSource\n}\n",
+	})
+	want := "internal/s/s.go g|copies teams.deleted_at: found 2, no row"
+	if got != want {
+		t.Errorf("problems %q, want %q", got, want)
+	}
+}
+
+func TestDeletedAtCensusSeesAnAliasSite(t *testing.T) {
+	got := plantedCopyProblems(t, map[string]string{
+		"internal/a/a.go": "package a\n\nimport tp \"" + teamProviderImport + "\"\n\nfunc g() {\n\t_ = tp.DeletedKept(1)\n}\n",
+	})
+	want := "internal/a/a.go g|copies teams.deleted_at: found 1, no row"
+	if got != want {
+		t.Errorf("problems %q, want %q", got, want)
+	}
+}
+
+func TestDeletedAtCensusIgnoresLookalikeNames(t *testing.T) {
+	got := plantedCopyProblems(t, map[string]string{
+		"internal/n/bare.go":   "package n\n\nfunc g() {\n\t_ = DeletedKept(1)\n}\n",
+		"internal/n/other.go":  "package n\n\nfunc h() {\n\t_ = other.DeletedKept\n}\n",
+		"internal/n/dot.go":    "package n\n\nimport . \"example.com/other\"\n\nfunc k() {\n\t_ = DeletedKept(1)\n}\n",
+		"internal/n/dotsel.go": "package n\n\nimport . \"" + teamProviderImport + "\"\n\nfunc m() {\n\t_ = other.DeletedKept\n}\n",
+		"internal/n/blank.go":  "package n\n\nimport _ \"" + teamProviderImport + "\"\n\nfunc b() {\n\t_ = _x.DeletedKept\n}\n",
+	})
+	if got != "" {
+		t.Errorf("problems %q, want none", got)
+	}
 }

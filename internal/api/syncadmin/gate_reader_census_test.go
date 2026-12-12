@@ -498,3 +498,50 @@ func TestStoredTargetReadPatternMatchesTheStatementsItMustFind(t *testing.T) {
 		}
 	}
 }
+
+func TestIncidentGateCallerCensusSeesThroughParentheses(t *testing.T) {
+	for _, plant := range []struct {
+		name string
+		call string
+		want int
+	}{
+		{"plain control", "requireCanonicalIncident(nil)", 1},
+		{"parenthesized callee", "(requireCanonicalIncident)(nil)", 1},
+		{"parenthesized selector callee", "(h.requireCanonicalIncident)(nil)", 1},
+		{"doubly parenthesized callee", "((requireCanonicalIncident))(nil)", 1},
+		{"unlisted name control", "(requireSomethingElse)(nil)", 0},
+	} {
+		t.Run(plant.name, func(t *testing.T) {
+			src := "package x\n\nfunc PlantedGate() { " + plant.call + " }\n"
+			problems := plantProblems(t, incidentGateCallerRule, nil, map[string]string{"internal/x/x.go": src})
+			if plant.want == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			wantExactly(t, problems, astcensus.Key("internal/x/x.go", "PlantedGate", incidentGateCallKind)+": found 1, no row")
+		})
+	}
+}
+
+func TestCallNameSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{"f(x)", "f"},
+		{"(f)(x)", "f"},
+		{"((f))(x)", "f"},
+		{"h.f(x)", "f"},
+		{"(h.f)(x)", "f"},
+		{"((h).f)(x)", "f"},
+		{"f(x)(y)", ""},
+		{"(func() {})()", ""},
+	} {
+		expr, err := parser.ParseExpr(tc.source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := callName(expr.(*ast.CallExpr)); got != tc.want {
+			t.Errorf("%s: callName = %q, want %q", tc.source, got, tc.want)
+		}
+	}
+}

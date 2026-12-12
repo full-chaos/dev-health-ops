@@ -236,3 +236,43 @@ func plantedProblems(t *testing.T, rel, src string) []string {
 	}
 	return problems
 }
+
+func TestTheCensusSeesThroughParentheses(t *testing.T) {
+	for _, c := range []struct {
+		name, rel, src, fn, kind string
+	}{
+		{"callee of an exec call", execFile, `package x; import "os/exec"; func f(n string) { (exec.Command)(n) }`, "f", "exec name not a literal"},
+		{"receiver of an exec call", execFile, `package x; import "os/exec"; func f(n string) { (exec).Command(n) }`, "f", "exec name not a literal"},
+		{"callee and receiver of an exec call", execFile, `package x; import "os/exec"; func f(n string) { ((exec).Command)(n) }`, "f", "exec name not a literal"},
+		{"base of an env read", "inputs/x.go", `package x; import "os"; func f() { (os).Getenv("X") }`, "f", "env access os.Getenv"},
+		{"base of a process start", "run/x.go", `package x; import "syscall"; var _ = (syscall).ForkExec`, "<decl>", "process start syscall.ForkExec"},
+		{"callee of an env read control", "inputs/x.go", `package x; import "os"; func f() { (os.Getenv)("X") }`, "f", "env access os.Getenv"},
+		{"plain exec name control", execFile, `package x; import "os/exec"; func f(n string) { exec.Command(n) }`, "f", "exec name not a literal"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			problems := plantedProblems(t, c.rel, c.src)
+			key := astcensus.Key("internal/deploy/"+c.rel, c.fn, c.kind)
+			for _, p := range problems {
+				if strings.Contains(p, key+": found") {
+					return
+				}
+			}
+			t.Fatalf("want a problem naming %q, got %q", key, problems)
+		})
+	}
+}
+
+// A parenthesized literal is a literal: exec.Command(("ls")) is no false hit.
+func TestTheCensusTakesAParenthesizedExecNameAsALiteral(t *testing.T) {
+	for _, c := range []struct{ name, src string }{
+		{"parenthesized name", `package x; import "os/exec"; func f() { exec.Command(("ls")) }`},
+		{"parenthesized name of a context call", `package x; import ("context"; "os/exec"); func f(c context.Context) { exec.CommandContext(c, (("ls"))) }`},
+		{"parenthesized callee and name", `package x; import "os/exec"; func f() { (exec.Command)(("ls")) }`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := plantedProblems(t, execFile, c.src); len(got) != 0 {
+				t.Fatalf("problems = %q, want none", got)
+			}
+		})
+	}
+}

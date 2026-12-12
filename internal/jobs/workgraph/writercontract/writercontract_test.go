@@ -234,3 +234,40 @@ func isPRorCommit(expr ast.Expr) bool {
 	}
 	return false
 }
+
+func TestWriterCensusSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  int
+	}{
+		{"plain control", "edges.NodeTypePR", 1},
+		{"parenthesized selector", "(edges.NodeTypePR)", 1},
+		{"doubly parenthesized selector", "((edges.NodeTypeCommit))", 1},
+		{"parenthesized literal", "(\"pr\")", 1},
+		{"parenthesized variable control", "(kind)", 0},
+		{"parenthesized other type control", "(edges.NodeTypeIssue)", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "internal", "x", "x.go")
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			source := "package x\n\nimport \"example.test/edges\"\n\nfunc Planted(kind string) edges.Row {\n\treturn edges.Row{SourceType: " + tc.value + "}\n}\n"
+			if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rule := writerRule
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := astcensus.Key("internal/x/x.go", "Planted", setsPRorCommitKind) + ": found 1, no row"
+			if len(problems) != tc.want || (tc.want == 1 && problems[0] != want) {
+				t.Fatalf("problems %q, want %d naming %q", problems, tc.want, want)
+			}
+		})
+	}
+}

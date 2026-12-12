@@ -381,11 +381,15 @@ func graphQLErrorReturnSites(t *testing.T, name string, source []byte) []string 
 // A GraphQL `errors` array in a 2xx fails with a route. Every such return goes
 // through providerfoundation.ResponseGraphQL (response in scope) or
 // GraphQLShapeFailure (no response), so the error names route= and keeps its sentinel.
-func TestNoGraphQLErrorsReturnBypassesTheRouteHelpers(t *testing.T) {
+var graphQLErrorsDirs = []string{"internal/providersync", "internal/scheduler/sync", "internal/providerfoundation"}
+
+// graphQLScan lists the GraphQL errors return sites of the production files of dirs, and how many files each dir gave.
+func graphQLScan(t *testing.T, root string, dirs []string) ([]string, map[string]int) {
+	t.Helper()
 	var offenders []string
-	files := 0
-	for _, dir := range []string{".", "../scheduler/sync", "../providerfoundation"} {
-		names, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	counts := map[string]int{}
+	for _, dir := range dirs {
+		names, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(dir), "*.go"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -397,11 +401,31 @@ func TestNoGraphQLErrorsReturnBypassesTheRouteHelpers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			files++
+			counts[dir]++
 			for _, site := range graphQLErrorReturnSites(t, name, source) {
-				offenders = append(offenders, name+": "+site)
+				offenders = append(offenders, path.Join(dir, filepath.Base(name))+": "+site)
 			}
 		}
+	}
+	return offenders, counts
+}
+
+func graphQLErrorsPinProblems(dirs []string, counts map[string]int) []string {
+	return nil
+}
+
+// A GraphQL `errors` array in a 2xx fails with a route. Every such return goes
+// through providerfoundation.ResponseGraphQL (response in scope) or
+// GraphQLShapeFailure (no response), so the error names route= and keeps its sentinel.
+func TestNoGraphQLErrorsReturnBypassesTheRouteHelpers(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	offenders, counts := graphQLScan(t, root, graphQLErrorsDirs)
+	files := 0
+	for _, n := range counts {
+		files += n
 	}
 	if files < 50 {
 		t.Fatalf("scanned %d files; the census must see providersync, scheduler/sync and providerfoundation", files)
@@ -409,6 +433,56 @@ func TestNoGraphQLErrorsReturnBypassesTheRouteHelpers(t *testing.T) {
 	sort.Strings(offenders)
 	if len(offenders) > 0 {
 		t.Fatalf("GraphQL errors return outside the route helpers:\n%s", strings.Join(offenders, "\n"))
+	}
+}
+
+func TestGraphQLErrorsCensusReadsEachListedDir(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, counts := graphQLScan(t, root, graphQLErrorsDirs)
+	for _, problem := range graphQLErrorsPinProblems(graphQLErrorsDirs, counts) {
+		t.Error(problem)
+	}
+}
+
+func TestGraphQLErrorsDirPinFailsWhenADirIsDropped(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, counts := graphQLScan(t, root, graphQLErrorsDirs)
+	for dir, floor := range responseReadDirFloors {
+		var kept []string
+		for _, listed := range graphQLErrorsDirs {
+			if listed != dir {
+				kept = append(kept, listed)
+			}
+		}
+		if problems := graphQLErrorsPinProblems(kept, counts); len(problems) != 1 || !strings.Contains(problems[0], dir) {
+			t.Errorf("dropping %s: problems = %q, want one naming it", dir, problems)
+		}
+		thin := map[string]int{}
+		for listed, n := range counts {
+			thin[listed] = n
+		}
+		thin[dir] = floor - 1
+		if problems := graphQLErrorsPinProblems(graphQLErrorsDirs, thin); len(problems) != 1 || !strings.Contains(problems[0], dir) {
+			t.Errorf("%s under its floor: problems = %q, want one naming it", dir, problems)
+		}
+	}
+}
+
+func TestGraphQLErrorsDirPinFailsOnADirWithoutAFloor(t *testing.T) {
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, counts := graphQLScan(t, root, graphQLErrorsDirs)
+	dirs := append(append([]string{}, graphQLErrorsDirs...), "internal/unpinned")
+	if problems := graphQLErrorsPinProblems(dirs, counts); len(problems) != 1 || !strings.Contains(problems[0], "internal/unpinned") {
+		t.Errorf("problems = %q, want one naming internal/unpinned", problems)
 	}
 }
 
@@ -429,6 +503,29 @@ func TestGraphQLErrorsReturnDetectorFlagsBareReturns(t *testing.T) {
 		file := "package p\n\nfunc f() error {\n\t" + body + "\n\treturn nil\n}\n"
 		if got := len(graphQLErrorReturnSites(t, "fixture.go", []byte(file))); got != want {
 			t.Errorf("%s: detector counts %d, want %d", body, got, want)
+		}
+	}
+}
+
+func TestGraphQLErrorsReturnDetectorSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{"if len(envelope.Errors) > 0 { return (errBoom) }", 1},
+		{"if len(envelope.Errors) > 0 { return nil, (errBoom) }", 1},
+		{"if len(envelope.Errors) > 0 { return nil, ((providerfoundation.ErrBoom)) }", 1},
+		{"if len((envelope).Errors) > 0 { return nil, errBoom }", 1},
+		{"if (graphQLErrors)(body) { return errBoom }", 1},
+		{"if len(envelope.Errors) > 0 { return nil, (providerfoundation.ResponseGraphQL)(r, errBoom) }", 0},
+		{"return (providerfoundation.ResponseGraphQL)(r, providerfoundation.ErrGraphQLResponse)", 0},
+		{"return nil, (providerfoundation.ErrGraphQLResponse)", 1},
+		{"if len(envelope.Errors) > 0 { return (false) }", 0},
+		{"if len(envelope.Errors) > 0 { return (nil) }", 0},
+	} {
+		file := "package p\n\nfunc f() error {\n\t" + tc.body + "\n\treturn nil\n}\n"
+		if got := len(graphQLErrorReturnSites(t, "fixture.go", []byte(file))); got != tc.want {
+			t.Errorf("%s: detector counts %d, want %d", tc.body, got, tc.want)
 		}
 	}
 }

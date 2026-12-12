@@ -956,3 +956,56 @@ func TestEveryFunctionNamingAFeatureKeyCallsTheGateFirst(t *testing.T) {
 		}
 	}
 }
+
+func TestGateCensusSeesAGateThroughParentheses(t *testing.T) {
+	for _, family := range []plantFamily{
+		{name: "OrgHasFeature plain control", dir: "internal/x", gate: "licensing.OrgHasFeature(ctx, db, org, plantFeature)", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "OrgHasFeature callee", dir: "internal/x", gate: "(licensing.OrgHasFeature)(ctx, db, org, plantFeature)", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "OrgHasFeature package", dir: "internal/x", gate: "(licensing).OrgHasFeature(ctx, db, org, plantFeature)", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "OrgHasFeature argument", dir: "internal/x", gate: "licensing.OrgHasFeature(ctx, db, org, (plantFeature))", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "OrgHasFeature doubled argument", dir: "internal/x", gate: "licensing.OrgHasFeature(ctx, db, org, ((plantFeature)))", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "OrgHasFeature unqualified callee", dir: licensingDir, gate: "(OrgHasFeature)(ctx, db, org, plantFeature)", kind: "gate:OrgHasFeature:plant_alpha"},
+		{name: "Store.Decide callee", dir: "internal/x", gate: "(store.Decide)(ctx, org, plantFeature)", kind: "gate:Store.Decide:plant_alpha"},
+		{name: "admin requireFeature callee", dir: adminDir, gate: "(h.requireFeature)(ctx, w, plantFeature, org)", kind: "gate:admin requireFeature:plant_alpha"},
+		{name: "admin gatedOrg callee", dir: adminDir, gate: "(h.gatedOrg)(ctx, w, plantFeature, errs)", kind: "gate:admin gatedOrg:plant_alpha"},
+	} {
+		t.Run(family.name, func(t *testing.T) {
+			rel := family.dir + "/x.go"
+			rows := map[string]astcensus.Row{astcensus.Key(rel, "Plant", family.kind): {Count: 1, Why: "the gate call"}}
+			wantProblems(t, plantProblems(t, map[string]string{rel: plantFamilySource("\t" + family.gate + "\n")}, rows))
+		})
+	}
+}
+
+func TestGateCensusSeesAParenthesizedKeyUse(t *testing.T) {
+	rel := "internal/x/x.go"
+	plant := func(body string) string {
+		return plantHeader + "func Plant(ctx Ctx, db DB, org string, detail D) {\n\t" + body + "\n}\n"
+	}
+	t.Run("a parenthesized literal call argument is counted", func(t *testing.T) {
+		got := plantProblems(t, map[string]string{rel: plant("db.Query(ctx, \"select\", (\"plant_alpha\"))")}, nil)
+		wantProblems(t, got, astcensus.Key(rel, "Plant", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a parenthesized label key makes a label use", func(t *testing.T) {
+		wantProblems(t, plantProblems(t, map[string]string{rel: plant("db.Exec(ctx, \"update\")\n\tdetail.Set((\"feature\"), plantFeature)")}, nil))
+	})
+	t.Run("a parenthesized const reference is counted control", func(t *testing.T) {
+		got := plantProblems(t, map[string]string{rel: plant("db.Query(ctx, \"select\", (plantFeature))")}, nil)
+		wantProblems(t, got, astcensus.Key(rel, "Plant", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a parenthesized package of a const of another package is resolved", func(t *testing.T) {
+		files := map[string]string{
+			"internal/feat/feat.go": "package feat\n\nconst Alpha = \"plant_alpha\"\n",
+			"internal/y/y.go":       "package y\n\nimport \"" + modulePath + "/internal/feat\"\n\nfunc Use(ctx Ctx, db DB) {\n\tdb.Query(ctx, \"select\", (feat).Alpha)\n}\n",
+		}
+		wantProblems(t, plantProblems(t, files, nil), astcensus.Key("internal/y/y.go", "Use", "plant_alpha")+": found 1, no row")
+	})
+	t.Run("a parenthesized gate literal outside the registry is a finding", func(t *testing.T) {
+		got := plantProblems(t, map[string]string{rel: plant("licensing.OrgHasFeature(ctx, db, org, (\"plant_unknown\"))")}, nil)
+		wantProblems(t, got, "passes \"plant_unknown\"")
+	})
+	t.Run("a plain gate literal outside the registry is a finding control", func(t *testing.T) {
+		got := plantProblems(t, map[string]string{rel: plant("licensing.OrgHasFeature(ctx, db, org, \"plant_unknown\")")}, nil)
+		wantProblems(t, got, "passes \"plant_unknown\"")
+	})
+}

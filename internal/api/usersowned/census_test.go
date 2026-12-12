@@ -138,3 +138,42 @@ func TestEmitterCensusNamesAPlantedSite(t *testing.T) {
 		t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
 	}
 }
+
+func TestEmitterCensusSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call string
+		kind string
+		want int
+	}{
+		{"selector control", "usersowned.Write(w)", "call usersowned.Write", 1},
+		{"selector callee", "(usersowned.Write)(w)", "call usersowned.Write", 1},
+		{"selector receiver", "(usersowned).Write(w)", "call usersowned.Write", 1},
+		{"selector callee and receiver", "((usersowned).Write)(w)", "call usersowned.Write", 1},
+		{"ident control", "writeUsersOwned(w)", "call writeUsersOwned", 1},
+		{"ident callee", "(writeUsersOwned)(w)", "call writeUsersOwned", 1},
+		{"other receiver control", "(other).Write(w)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "internal", "api", "x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			src := "package x\n\nfunc Planted() { " + tc.call + " }\n"
+			if err := os.WriteFile(filepath.Join(root, "internal", "api", "x", "x.go"), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rule := emitterRule
+			rule.Dirs = []string{"internal/api/x"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := astcensus.Key("internal/api/x/x.go", "Planted", tc.kind)
+			if len(problems) != tc.want || (tc.want == 1 && !strings.Contains(problems[0], key)) {
+				t.Fatalf("problems = %q, want %d naming %q", problems, tc.want, key)
+			}
+		})
+	}
+}

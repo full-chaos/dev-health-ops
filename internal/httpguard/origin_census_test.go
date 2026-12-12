@@ -179,3 +179,42 @@ func TestEveryOriginRuleClientReachesTheSharedRule(t *testing.T) {
 		t.Fatalf("checked only %d rows: the guard measured nothing", checked)
 	}
 }
+
+func TestOriginCensusSeesThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		expr string
+		want int
+	}{
+		{"plain control", "a.Host == b.Host", 1},
+		{"left operand", "(a.Host) == b.Host", 1},
+		{"right operand", "a.Host != (b.Host)", 1},
+		{"both operands doubled", "((a.Host)) != ((b.Host))", 1},
+		{"parenthesized call", "(a.Hostname()) == b.Hostname()", 1},
+		{"parenthesized callee", "(a.Hostname)() == (b.Hostname)()", 1},
+		{"one side is no origin control", "(a.Host) == \"example.test\"", 0},
+		{"other field control", "(a.Path) == (b.Path)", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "internal", "x")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			src := "package x\n\nimport \"net/url\"\n\nfunc Planted(a, b *url.URL) bool { return " + tc.expr + " }\n"
+			if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rule := originRule
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := astcensus.Key("internal/x/x.go", "Planted", "compare URL origin")
+			if len(problems) != tc.want || (tc.want == 1 && !strings.Contains(problems[0], key)) {
+				t.Fatalf("problems = %q, want %d naming %q", problems, tc.want, key)
+			}
+		})
+	}
+}

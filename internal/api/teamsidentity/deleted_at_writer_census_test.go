@@ -308,3 +308,29 @@ func TestDeletedAtCensusIgnoresLookalikeNames(t *testing.T) {
 		t.Errorf("problems %q, want none", got)
 	}
 }
+
+func TestDeletedAtCensusSeesThroughParentheses(t *testing.T) {
+	head := "package x\n\nimport \"" + teamProviderImport + "\"\n\n"
+	dotHead := "package x\n\nimport . \"" + teamProviderImport + "\"\n\n"
+	for _, tc := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"plain base control", head + "func g() {\n\t_ = teamprovider.DeletedKept(1)\n}\n", "internal/x/x.go g|copies teams.deleted_at: found 1, no row"},
+		{"parenthesized base", head + "func g() {\n\t_ = (teamprovider).DeletedKept(1)\n}\n", "internal/x/x.go g|copies teams.deleted_at: found 1, no row"},
+		{"doubly parenthesized base", head + "func g() {\n\t_ = ((teamprovider)).DeletedSource\n}\n", "internal/x/x.go g|copies teams.deleted_at: found 1, no row"},
+		{"parenthesized dot import name control", dotHead + "func g() {\n\t_ = (DeletedKept)(1)\n}\n", "internal/x/x.go g|copies teams.deleted_at: found 1, no row"},
+		{"parenthesized other base control", head + "func g() {\n\t_ = (other).DeletedKept(1)\n}\n", ""},
+		{"plain column list control", "package x\n\nvar a = []string{\"id\", \"team_uuid\", \"deleted_at\"}\n", "internal/x/x.go <decl>|writes teams.deleted_at: found 1, no row"},
+		{"parenthesized column element type", "package x\n\nvar a = [](string){\"id\", \"team_uuid\", \"deleted_at\"}\n", "internal/x/x.go <decl>|writes teams.deleted_at: found 1, no row"},
+		{"parenthesized other element type control", "package x\n\nvar a = [](int){1, 2, 3}\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := plantedCopyProblems(t, map[string]string{"internal/x/x.go": tc.src})
+			if got != tc.want {
+				t.Errorf("problems %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

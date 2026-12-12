@@ -25,7 +25,7 @@ WHERE org_id = {org_id:String} AND provider = {provider:String}
 //
 // Grouped by member (not a flat (member,team) set) because the conflict
 // check ITSELF is member-scoped, not pair-scoped -- see
-// membershipConflictsWithManualState's doc comment for why (codex review
+// teamDriftMembershipViewConflictsWithManualState's doc comment for why (codex review
 // round 2, P1: an earlier revision of this file got this backwards).
 func resolveActiveManualMembershipTeams(
 	ctx context.Context, conn driver.Conn, orgID, provider string,
@@ -134,16 +134,19 @@ func anyTeamDiffersFrom(teams map[string]struct{}, exclude string) bool {
 	return false
 }
 
-// membershipConflictsWithManualState reports whether a native membership row
-// must be skipped: its member has an active manual membership to a team
-// OTHER than the incoming row's team (manual-membership source), or any
-// identity the row resolves to (provider id, raw email, or a facet) has an
+// teamDriftMembershipViewConflictsWithManualState is THE shared membership
+// conflict check, used by every provider's apply guard (Linear, GitHub,
+// GitLab, Jira) on the drift view each guard builds from its own row, and by
+// the exported ApplyTeamMembershipConflictGuard. It reports whether a native
+// membership row must be skipped: its member has an active manual membership
+// to a team OTHER than the incoming row's team (manual-membership source), or
+// any identity the row resolves to (provider id, raw email, or a facet) has an
 // active member-scoped manual_attribution_fallbacks row to a team OTHER than
 // the incoming row's team (fallback source). Both sources share the same
 // same-team-confirms / different-team-conflicts shape as
 // clickhouse_identity_drift.py's _conflict_for.
-func membershipConflictsWithManualState(
-	row linearReferenceMembershipRow,
+func teamDriftMembershipViewConflictsWithManualState(
+	row teamDriftMembershipView,
 	manualTeamsByMember map[string]map[string]struct{},
 	fallbackTeamsByIdentity map[string]map[string]struct{},
 ) bool {
@@ -212,7 +215,7 @@ func applyTeamMembershipConflictGuard(
 	views := make([]teamDriftMembershipView, len(rows))
 	for index, row := range rows {
 		views[index] = linearMembershipRowToDriftView(row)
-		if membershipConflictsWithManualState(row, manualTeamsByMember, fallbackTeamsByIdentity) {
+		if teamDriftMembershipViewConflictsWithManualState(views[index], manualTeamsByMember, fallbackTeamsByIdentity) {
 			skipped++
 			conflictedIdx[index] = struct{}{}
 			continue

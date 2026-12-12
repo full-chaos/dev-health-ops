@@ -39,50 +39,6 @@ func applyGitLabTeamSyncPolicyGuard(
 	return kept, skipped, staged, superseded, nil
 }
 
-// gitlabMembershipConflictsWithManualState mirrors membershipConflictsWithManualState
-// exactly (CORRECTED, codex review round 3: fallback rows are now team-
-// scoped too, and the rule is "any active manual/fallback row names a team
-// OTHER than the incoming one", not "the incoming team is absent from the
-// set" -- a member/identity with an active row for BOTH the incoming team
-// and another team is still a conflict, since Python's loop checks every
-// row rather than stopping at the first match): a manual-membership or
-// fallback row to the EXACT SAME team as this native row is a CONFIRMATION;
-// a row to ANY OTHER team is the conflict.
-func gitlabMembershipConflictsWithManualState(
-	row gitlabTeamCatalogMembershipRow,
-	manualTeamsByMember map[string]map[string]struct{},
-	fallbackTeamsByIdentity map[string]map[string]struct{},
-) bool {
-	if manualTeams, hasManual := manualTeamsByMember[row.MemberID]; hasManual {
-		if anyTeamDiffersFrom(manualTeams, row.TeamID) {
-			return true
-		}
-	}
-	if len(fallbackTeamsByIdentity) == 0 {
-		return false
-	}
-	candidates := make([]string, 0, len(row.IdentityFacets)+2)
-	if row.RawProviderUserID != nil {
-		candidates = append(candidates, *row.RawProviderUserID)
-	}
-	if row.RawEmail != nil {
-		candidates = append(candidates, *row.RawEmail)
-	}
-	candidates = append(candidates, row.IdentityFacets...)
-	for _, candidate := range candidates {
-		normalized := normalizeMembershipIdentity(candidate)
-		if normalized == "" {
-			continue
-		}
-		if fallbackTeams, hasFallback := fallbackTeamsByIdentity[normalized]; hasFallback {
-			if anyTeamDiffersFrom(fallbackTeams, row.TeamID) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // applyGitLabTeamMembershipConflictGuard mirrors applyTeamMembershipConflictGuard
 // exactly, against gitlabTeamCatalogMembershipRow: filters a batch of native
 // membership rows against both active-conflict sources, returning the rows
@@ -115,7 +71,7 @@ func applyGitLabTeamMembershipConflictGuard(
 	views := make([]teamDriftMembershipView, len(rows))
 	for index, row := range rows {
 		views[index] = gitlabMembershipRowToDriftView(row)
-		if gitlabMembershipConflictsWithManualState(row, manualTeamsByMember, fallbackTeamsByIdentity) {
+		if teamDriftMembershipViewConflictsWithManualState(views[index], manualTeamsByMember, fallbackTeamsByIdentity) {
 			skipped++
 			conflictedIdx[index] = struct{}{}
 			continue

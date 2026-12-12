@@ -8,7 +8,7 @@ import (
 
 // github_team_catalog_guards_test.go pins the semantics (team-lead ruling,
 // 2026-08-28) for GitHub's own wrappers of the two fail-safe guards Linear
-// already has -- githubMembershipConflictsWithManualState (CHAOS-4431 codex
+// already has -- teamDriftMembershipViewConflictsWithManualState (CHAOS-4431 codex
 // review finding #6, ROUND 2 corrected shape: member-scoped, not
 // pair-scoped -- see team_membership_conflict_guard.go's doc comment) and
 // applyGitHubTeamSyncPolicyGuard (finding #3). Plain unit tests: no build
@@ -22,7 +22,7 @@ func TestGitHubMembershipConflictsWithManualStateConfirmsExactManualPair(t *test
 	manualTeamsByMember := map[string]map[string]struct{}{
 		"github:octocat": {"gh:platform": {}},
 	}
-	if githubMembershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if teamDriftMembershipViewConflictsWithManualState(githubMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("a manual membership to the SAME team is a confirmation, not a conflict")
 	}
 }
@@ -36,7 +36,7 @@ func TestGitHubMembershipConflictsWithManualStateRejectsDifferentTeamManualPin(t
 	manualTeamsByMember := map[string]map[string]struct{}{
 		"github:octocat": {"gh:platform": {}},
 	}
-	if !githubMembershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if !teamDriftMembershipViewConflictsWithManualState(githubMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("want conflict: member has an active manual pin to a DIFFERENT team than this native row")
 	}
 }
@@ -49,7 +49,7 @@ func TestGitHubMembershipConflictsWithManualStateAllowsMemberWithNoManualMembers
 	manualTeamsByMember := map[string]map[string]struct{}{
 		"github:octocat": {"gh:platform": {}},
 	}
-	if githubMembershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if teamDriftMembershipViewConflictsWithManualState(githubMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("a member with no manual membership at all must not be flagged")
 	}
 }
@@ -69,7 +69,7 @@ func TestGitHubMembershipConflictsWithManualStateConfirmsSameTeamFallback(t *tes
 	fallbackTeamsByIdentity := map[string]map[string]struct{}{
 		"octocat@example.com": {"gh:platform": {}},
 	}
-	if githubMembershipConflictsWithManualState(row, nil, fallbackTeamsByIdentity) {
+	if teamDriftMembershipViewConflictsWithManualState(githubMembershipRowToDriftView(row), nil, fallbackTeamsByIdentity) {
 		t.Fatal("a member-scoped fallback for the SAME team is a confirmation, not a conflict")
 	}
 }
@@ -85,7 +85,7 @@ func TestGitHubMembershipConflictsWithManualStateFlagsDifferentTeamFallbackAsCon
 	fallbackTeamsByIdentity := map[string]map[string]struct{}{
 		"octocat@example.com": {"gh:other-team": {}},
 	}
-	if !githubMembershipConflictsWithManualState(row, nil, fallbackTeamsByIdentity) {
+	if !teamDriftMembershipViewConflictsWithManualState(githubMembershipRowToDriftView(row), nil, fallbackTeamsByIdentity) {
 		t.Fatal("want conflict: fallback names a DIFFERENT team than this native row")
 	}
 }
@@ -104,7 +104,7 @@ func TestGitHubMembershipConflictsWithManualStateFlagsConflictEvenWithASameTeamR
 		// (platform) and a different one (other-team).
 		"github:octocat": {"gh:platform": {}, "gh:other-team": {}},
 	}
-	if !githubMembershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if !teamDriftMembershipViewConflictsWithManualState(githubMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("want conflict: a same-team manual pin does not clear a DIFFERENT-team pin also present " +
 			"for this member")
 	}
@@ -125,7 +125,7 @@ func TestGitHubMembershipConflictsWithManualStateAllowsCleanRow(t *testing.T) {
 	fallbackTeamsByIdentity := map[string]map[string]struct{}{
 		"unrelated@example.com": {"gh:platform": {}},
 	}
-	if githubMembershipConflictsWithManualState(row, manualTeamsByMember, fallbackTeamsByIdentity) {
+	if teamDriftMembershipViewConflictsWithManualState(githubMembershipRowToDriftView(row), manualTeamsByMember, fallbackTeamsByIdentity) {
 		t.Fatal("a clean row with no matching manual membership or fallback must not be skipped")
 	}
 }

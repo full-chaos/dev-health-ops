@@ -23,7 +23,7 @@ import (
 //
 // The exclusion decision itself -- which rows are unsafe to write --
 // stays exactly what team_membership_conflict_guard.go already computes
-// (membershipConflictsWithManualState against
+// (teamDriftMembershipViewConflictsWithManualState against
 // resolveActiveManualMembershipTeams/resolveActiveMemberAttributionFallbackTeams):
 // this file only adds the staging/stale-resolution side effects on top,
 // deliberately not touching the already-shipped, already-tested exclusion
@@ -235,13 +235,13 @@ type membershipConflictDetail struct {
 
 // conflictDetailForMembership finds the SPECIFIC conflicting row for a
 // membership already known to conflict (team_membership_conflict_guard.go's
-// membershipConflictsWithManualState said true), so the staged change's
+// teamDriftMembershipViewConflictsWithManualState said true), so the staged change's
 // old_value_json can carry it. Mirrors _conflict_for's own iteration
 // exactly: every manual-membership candidate for this member is checked
 // (same-team is a confirmation, skip to the next candidate; the FIRST
 // different-team row found is returned), falling back to the
 // fallback-table check using the SAME candidate identity set
-// membershipConflictsWithManualState already used (raw_provider_user_id,
+// teamDriftMembershipViewConflictsWithManualState already used (raw_provider_user_id,
 // raw_email, every identity_facets entry -- team-lead ruling 2026-08-28
 // extended this beyond _conflict_for's narrower 3-facet Python set for the
 // EXCLUSION decision; the staged detail simply reflects whichever candidate
@@ -383,7 +383,7 @@ type membershipScope struct {
 // (unchanged) manual/fallback conflict exclusion. rows is the FULL incoming
 // membership batch (safe and conflicting alike -- mirrors
 // split_memberships_for_review's own `rows` parameter); conflictedIdx names
-// which of those indices membershipConflictsWithManualState already
+// which of those indices teamDriftMembershipViewConflictsWithManualState already
 // excluded; observedTeamIDs is this run's own team ids whose member fetch
 // succeeded (mirrors Python's observed_team_ids -- used only to scope
 // stale-pending resolution, see fetchIdentityDriftChanges's doc comment).

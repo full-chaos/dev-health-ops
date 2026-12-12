@@ -81,10 +81,10 @@ func TestMembershipConflictCheckIsTheSameForEveryProvider(t *testing.T) {
 			provider string
 			got      bool
 		}{
-			{"linear", membershipConflictsWithManualState(linear, tc.manual, tc.fallback)},
-			{"github", githubMembershipConflictsWithManualState(github, tc.manual, tc.fallback)},
-			{"gitlab", gitlabMembershipConflictsWithManualState(gitlab, tc.manual, tc.fallback)},
-			{"jira", jiraMembershipConflictsWithManualState(jira, tc.manual, tc.fallback)},
+			{"linear", teamDriftMembershipViewConflictsWithManualState(linearMembershipRowToDriftView(linear), tc.manual, tc.fallback)},
+			{"github", teamDriftMembershipViewConflictsWithManualState(githubMembershipRowToDriftView(github), tc.manual, tc.fallback)},
+			{"gitlab", teamDriftMembershipViewConflictsWithManualState(gitlabMembershipRowToDriftView(gitlab), tc.manual, tc.fallback)},
+			{"jira", teamDriftMembershipViewConflictsWithManualState(jiraMembershipRowToDriftView(jira), tc.manual, tc.fallback)},
 			{"view", teamDriftMembershipViewConflictsWithManualState(view, tc.manual, tc.fallback)},
 		}
 		for _, result := range results {

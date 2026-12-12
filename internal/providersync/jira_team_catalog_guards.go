@@ -13,47 +13,6 @@ import (
 // finding #3) and every native collector since reuses -- same shape,
 // Jira-typed rows.
 
-// jiraMembershipConflictsWithManualState mirrors
-// membershipConflictsWithManualState exactly (see
-// gitlabMembershipConflictsWithManualState's identical doc comment for the
-// full rationale): a manual-membership or fallback row to the EXACT SAME
-// team as this native row is a CONFIRMATION; a row to ANY OTHER team is the
-// conflict.
-func jiraMembershipConflictsWithManualState(
-	row jiraTeamCatalogMembershipRow,
-	manualTeamsByMember map[string]map[string]struct{},
-	fallbackTeamsByIdentity map[string]map[string]struct{},
-) bool {
-	if manualTeams, hasManual := manualTeamsByMember[row.MemberID]; hasManual {
-		if anyTeamDiffersFrom(manualTeams, row.TeamID) {
-			return true
-		}
-	}
-	if len(fallbackTeamsByIdentity) == 0 {
-		return false
-	}
-	candidates := make([]string, 0, len(row.IdentityFacets)+2)
-	if row.RawProviderUserID != nil {
-		candidates = append(candidates, *row.RawProviderUserID)
-	}
-	if row.RawEmail != nil {
-		candidates = append(candidates, *row.RawEmail)
-	}
-	candidates = append(candidates, row.IdentityFacets...)
-	for _, candidate := range candidates {
-		normalized := normalizeMembershipIdentity(candidate)
-		if normalized == "" {
-			continue
-		}
-		if fallbackTeams, hasFallback := fallbackTeamsByIdentity[normalized]; hasFallback {
-			if anyTeamDiffersFrom(fallbackTeams, row.TeamID) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // applyJiraTeamMembershipConflictGuard filters a batch of native membership
 // rows against both active-conflict sources, returning the rows safe to
 // write and a count of how many were skipped -- mirrors
@@ -85,7 +44,7 @@ func applyJiraTeamMembershipConflictGuard(
 	views := make([]teamDriftMembershipView, len(rows))
 	for index, row := range rows {
 		views[index] = jiraMembershipRowToDriftView(row)
-		if jiraMembershipConflictsWithManualState(row, manualTeamsByMember, fallbackTeamsByIdentity) {
+		if teamDriftMembershipViewConflictsWithManualState(views[index], manualTeamsByMember, fallbackTeamsByIdentity) {
 			skipped++
 			conflictedIdx[index] = struct{}{}
 			continue

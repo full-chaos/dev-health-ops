@@ -74,47 +74,6 @@ func (v TeamDriftMembershipView) toInternal() teamDriftMembershipView {
 	}
 }
 
-// teamDriftMembershipViewConflictsWithManualState is
-// membershipConflictsWithManualState (team_membership_conflict_guard.go)
-// re-typed to the generic view instead of linearReferenceMembershipRow --
-// every provider wrapper (Linear/Jira) duplicates this same check typed to
-// its own row; this is the one used by the exported guard below, since an
-// external caller has no provider-typed row for this package to accept.
-func teamDriftMembershipViewConflictsWithManualState(
-	row teamDriftMembershipView,
-	manualTeamsByMember map[string]map[string]struct{},
-	fallbackTeamsByIdentity map[string]map[string]struct{},
-) bool {
-	if manualTeams, hasManual := manualTeamsByMember[row.MemberID]; hasManual {
-		if anyTeamDiffersFrom(manualTeams, row.TeamID) {
-			return true
-		}
-	}
-	if len(fallbackTeamsByIdentity) == 0 {
-		return false
-	}
-	candidates := make([]string, 0, len(row.IdentityFacets)+2)
-	if row.RawProviderUserID != nil {
-		candidates = append(candidates, *row.RawProviderUserID)
-	}
-	if row.RawEmail != nil {
-		candidates = append(candidates, *row.RawEmail)
-	}
-	candidates = append(candidates, row.IdentityFacets...)
-	for _, candidate := range candidates {
-		normalized := normalizeMembershipIdentity(candidate)
-		if normalized == "" {
-			continue
-		}
-		if fallbackTeams, hasFallback := fallbackTeamsByIdentity[normalized]; hasFallback {
-			if anyTeamDiffersFrom(fallbackTeams, row.TeamID) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // ApplyTeamMembershipConflictGuard exports the shared manual-membership /
 // attribution-fallback conflict guard plus its drift-staging
 // (reviewMembershipsForDrift, identity_drift_review.go), mirroring every

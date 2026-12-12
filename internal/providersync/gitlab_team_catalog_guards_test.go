@@ -29,7 +29,7 @@ func TestGitLabMembershipConflictsWithManualStateTreatsSamePairAsConfirmation(t 
 	manualTeamsByMember := map[string]map[string]struct{}{
 		"gitlab:alice": {"gl:org": {}},
 	}
-	if gitlabMembershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if teamDriftMembershipViewConflictsWithManualState(gitlabMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("a manual membership to the SAME team, and nothing else, is a CONFIRMATION -- must not be skipped")
 	}
 }
@@ -42,7 +42,7 @@ func TestGitLabMembershipConflictsWithManualStateTreatsDifferentTeamAsConflict(t
 	manualTeamsByMember := map[string]map[string]struct{}{
 		"gitlab:alice": {"gl:org": {}},
 	}
-	if !gitlabMembershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if !teamDriftMembershipViewConflictsWithManualState(gitlabMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("a manual pin to a DIFFERENT team for the same member must be a conflict -- must be skipped")
 	}
 }
@@ -58,7 +58,7 @@ func TestGitLabMembershipConflictsWithManualStateConflictsWhenAnyOtherTeamPresen
 	manualTeamsByMember := map[string]map[string]struct{}{
 		"gitlab:alice": {"gl:org": {}, "gl:org/team-a": {}},
 	}
-	if !gitlabMembershipConflictsWithManualState(row, manualTeamsByMember, nil) {
+	if !teamDriftMembershipViewConflictsWithManualState(gitlabMembershipRowToDriftView(row), manualTeamsByMember, nil) {
 		t.Fatal("an active manual membership to ANOTHER team must still be a conflict, even though the incoming team is ALSO present")
 	}
 }
@@ -75,7 +75,7 @@ func TestGitLabMembershipConflictsWithManualStateFallbackSameTeamIsConfirmation(
 	fallbackTeamsByIdentity := map[string]map[string]struct{}{
 		"alice@example.com": {"gl:org": {}},
 	}
-	if gitlabMembershipConflictsWithManualState(row, nil, fallbackTeamsByIdentity) {
+	if teamDriftMembershipViewConflictsWithManualState(gitlabMembershipRowToDriftView(row), nil, fallbackTeamsByIdentity) {
 		t.Fatal("a fallback row to the SAME team, and nothing else, is a CONFIRMATION -- must not be skipped")
 	}
 }
@@ -91,7 +91,7 @@ func TestGitLabMembershipConflictsWithManualStateFallbackDifferentTeamIsConflict
 	fallbackTeamsByIdentity := map[string]map[string]struct{}{
 		"alice@example.com": {"gl:org": {}},
 	}
-	if !gitlabMembershipConflictsWithManualState(row, nil, fallbackTeamsByIdentity) {
+	if !teamDriftMembershipViewConflictsWithManualState(gitlabMembershipRowToDriftView(row), nil, fallbackTeamsByIdentity) {
 		t.Fatal("want conflict for a fallback row pointing at a DIFFERENT team")
 	}
 }
@@ -110,7 +110,7 @@ func TestGitLabMembershipConflictsWithManualStateAllowsCleanRow(t *testing.T) {
 	fallbackTeamsByIdentity := map[string]map[string]struct{}{
 		"someone-else@example.com": {"gl:org": {}},
 	}
-	if gitlabMembershipConflictsWithManualState(row, manualTeamsByMember, fallbackTeamsByIdentity) {
+	if teamDriftMembershipViewConflictsWithManualState(gitlabMembershipRowToDriftView(row), manualTeamsByMember, fallbackTeamsByIdentity) {
 		t.Fatal("a clean row with no matching manual or fallback row must not be skipped")
 	}
 }

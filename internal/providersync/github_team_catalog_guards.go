@@ -18,50 +18,6 @@ import (
 // resolveActiveMemberAttributionFallbackIdentities, resolveTeamSyncPolicies)
 // are org_id/team_id/member_id string-keyed and already shared.
 
-// githubMembershipConflictsWithManualState reports whether a native
-// membership row must be skipped. Mirrors membershipConflictsWithManualState
-// exactly (round 3 corrected shape): both sources are member/identity-scoped
-// sets of team_ids, and BOTH share the same same-team-confirms /
-// different-team-conflicts rule (anyTeamDiffersFrom) -- a manual membership
-// or member-scoped manual_attribution_fallbacks row for the member's OWN
-// team is a CONFIRMATION; one naming any OTHER team is a conflict, even if
-// a same-team row also exists (every candidate row is checked, matching
-// clickhouse_identity_drift.py's _conflict_for loop exactly).
-func githubMembershipConflictsWithManualState(
-	row githubMembershipRow,
-	manualTeamsByMember map[string]map[string]struct{},
-	fallbackTeamsByIdentity map[string]map[string]struct{},
-) bool {
-	if manualTeams, hasManual := manualTeamsByMember[row.MemberID]; hasManual {
-		if anyTeamDiffersFrom(manualTeams, row.TeamID) {
-			return true
-		}
-	}
-	if len(fallbackTeamsByIdentity) == 0 {
-		return false
-	}
-	candidates := make([]string, 0, len(row.IdentityFacets)+2)
-	if row.RawProviderUserID != nil {
-		candidates = append(candidates, *row.RawProviderUserID)
-	}
-	if row.RawEmail != nil {
-		candidates = append(candidates, *row.RawEmail)
-	}
-	candidates = append(candidates, row.IdentityFacets...)
-	for _, candidate := range candidates {
-		normalized := normalizeMembershipIdentity(candidate)
-		if normalized == "" {
-			continue
-		}
-		if fallbackTeams, hasFallback := fallbackTeamsByIdentity[normalized]; hasFallback {
-			if anyTeamDiffersFrom(fallbackTeams, row.TeamID) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // applyGitHubTeamMembershipConflictGuard filters a batch of native
 // membership rows against both active-conflict sources, returning the rows
 // safe to write and a count of how many were skipped (never folded into
@@ -93,7 +49,7 @@ func applyGitHubTeamMembershipConflictGuard(
 	views := make([]teamDriftMembershipView, len(rows))
 	for index, row := range rows {
 		views[index] = githubMembershipRowToDriftView(row)
-		if githubMembershipConflictsWithManualState(row, manualTeamsByMember, fallbackTeamsByIdentity) {
+		if teamDriftMembershipViewConflictsWithManualState(views[index], manualTeamsByMember, fallbackTeamsByIdentity) {
 			skipped++
 			conflictedIdx[index] = struct{}{}
 			continue

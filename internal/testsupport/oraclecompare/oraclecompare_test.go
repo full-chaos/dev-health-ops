@@ -5,9 +5,13 @@
 package oraclecompare
 
 import (
+	"bytes"
+	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestDiffRowsClauseCoverage is a fast, synthetic-data unit test of
@@ -434,6 +438,107 @@ func TestTypedValuesEqualRejectsCrossTagAndNonFinite(t *testing.T) {
 			if got := TypedValuesEqual(test.python, test.goal); got != test.wantEqual {
 				t.Fatalf("TypedValuesEqual(%#v, %#v) = %v, want %v",
 					test.python, test.goal, got, test.wantEqual)
+			}
+		})
+	}
+}
+
+// embeddedRowMeta is a shared field set a row embeds by value, the way the
+// operational rows of internal/providersync embed theirs.
+type embeddedRowMeta struct {
+	OrgID      string    `json:"org_id"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+// EmbeddedRowMeta is the same field set under an exported type name.
+type EmbeddedRowMeta struct {
+	OrgID      string    `json:"org_id"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+type rowWithUnexportedMeta struct {
+	embeddedRowMeta
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+}
+
+type rowWithExportedMeta struct {
+	EmbeddedRowMeta
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+}
+
+// flatRow is both embedding rows with the shared fields written out.
+type flatRow struct {
+	OrgID       string    `json:"org_id"`
+	ObservedAt  time.Time `json:"observed_at"`
+	Name        string    `json:"name"`
+	Description *string   `json:"description"`
+}
+
+// jsonObjectKeys returns the keys of one JSON object in the order they stand.
+func jsonObjectKeys(t *testing.T, encoded []byte) []string {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		t.Fatalf("not a JSON object: %s", encoded)
+	}
+	var keys []string
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, token.(string))
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return keys
+}
+
+// TestTypedEncodeAndEncodedFieldNamesFlattenAnEmbeddedStruct pins the
+// encoding/json rule for an anonymous struct field with no tag: its fields
+// are fields of the row itself, at its place in the order. A row that embeds
+// a shared field set (of an exported or an unexported type) must encode to
+// the keys json.Marshal writes for it, in the same order, with the values the
+// same row with the fields written out encodes to.
+func TestTypedEncodeAndEncodedFieldNamesFlattenAnEmbeddedStruct(t *testing.T) {
+	observedAt := time.Date(2026, 8, 9, 19, 0, 0, 123456000, time.UTC)
+	description := "checkout"
+	flat := flatRow{OrgID: "org-acme", ObservedAt: observedAt, Name: "payments", Description: &description}
+	for name, row := range map[string]any{
+		"unexported": rowWithUnexportedMeta{
+			embeddedRowMeta: embeddedRowMeta{OrgID: "org-acme", ObservedAt: observedAt},
+			Name:            "payments",
+			Description:     &description,
+		},
+		"exported": rowWithExportedMeta{
+			EmbeddedRowMeta: EmbeddedRowMeta{OrgID: "org-acme", ObservedAt: observedAt},
+			Name:            "payments",
+			Description:     &description,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			encoded, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			flatEncoded, err := json.Marshal(flat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(encoded, flatEncoded) {
+				t.Fatalf("json.Marshal(%T) = %s, want the flat row's %s", row, encoded, flatEncoded)
+			}
+			keys := jsonObjectKeys(t, encoded)
+			if names := EncodedFieldNames(reflect.TypeOf(row)); !slices.Equal(names, keys) {
+				t.Errorf("EncodedFieldNames(%T) = %v, want the json.Marshal keys %v", row, names, keys)
+			}
+			got, want := TypedEncode(t, reflect.ValueOf(row)), TypedEncode(t, reflect.ValueOf(flat))
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("TypedEncode(%T) = %v, want the flat row's %v", row, got, want)
 			}
 		})
 	}

@@ -62,3 +62,9 @@ func TestProseWrapperTouchesTheLabelEdit(t *testing.T) {
 		{"parentheses", "the token: is:(abcd1234)", "the token: [REDACTED]", Counts{Credentials: 1}},
 	})
 }
+
+func TestProseNamedLimits(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"over: a short value keeps its trailing sentence mark", "the password is abc1234.", "the password is [REDACTED]", Counts{Credentials: 1}},
+	})
+}

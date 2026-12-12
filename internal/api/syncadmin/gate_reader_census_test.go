@@ -315,6 +315,20 @@ func functionOfKey(key string) string {
 	return function
 }
 
+// writerCalleeNames is the bare name of each production writer of rows: a call
+// is matched by its bare name (callName).
+func writerCalleeNames(rows map[string]astcensus.Row) (map[string]bool, error) {
+	names := map[string]bool{}
+	for key := range rows {
+		// A test seed is no production writer: its callers are tests.
+		if !strings.HasPrefix(key, "internal/testsupport/") {
+			function := functionOfKey(key)
+			names[function[strings.LastIndex(function, ".")+1:]] = true
+		}
+	}
+	return names, nil
+}
+
 // TestEveryWriterOfTheStoredTargetListIsNamed: the functions that write
 // sync_configurations.sync_targets, and the functions that hand them a list,
 // are exactly the named sets; the one that writes to another config never
@@ -327,13 +341,9 @@ func TestEveryWriterOfTheStoredTargetListIsNamed(t *testing.T) {
 	}
 	astcensus.Check(t, root, storedTargetWriterRule, storedTargetWriters)
 	census := gateCensusOfTheTree(t)
-	writerNames := map[string]bool{}
-	for key := range storedTargetWriters {
-		// A test seed is no production writer: its callers are tests.
-		if !strings.HasPrefix(key, "internal/testsupport/") {
-			function := functionOfKey(key)
-			writerNames[function[strings.LastIndex(function, ".")+1:]] = true
-		}
+	writerNames, err := writerCalleeNames(storedTargetWriters)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if len(writerNames) == 0 {
 		t.Fatal("no production writer is named: the caller check below measured nothing")
@@ -374,6 +384,48 @@ func TestEveryWriterOfTheStoredTargetListIsNamed(t *testing.T) {
 			t.Errorf("%s writes a list to another config (%s) and reads the submitted list of the request: "+
 				"an item the request names only because a dataset row is on would become the child's selection", name, caller.source)
 		}
+	}
+}
+
+// TestGateCensusScanKeepsTheReceiver: two methods of one name in one package
+// are two functions of the census, each with its own calls.
+func TestGateCensusScanKeepsTheReceiver(t *testing.T) {
+	root := plantTree(t, map[string]string{
+		"internal/x/a.go": "package x\n\ntype A struct{}\n\nfunc (A) save() { writeConfigChanges() }\n",
+		"internal/x/b.go": "package x\n\ntype B struct{}\n\nfunc (*B) save() {}\n",
+	})
+	census := scanGateCensus(t, root, "internal")
+	got := []string{}
+	for name := range census.calls {
+		got = append(got, name)
+	}
+	sort.Strings(got)
+	if want := []string{"internal/x.A.save", "internal/x.B.save"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("functions:\n got  %v\n want %v", got, want)
+	}
+	if !census.calls["internal/x.A.save"]["writeConfigChanges"] {
+		t.Error("the census lost the call of A.save")
+	}
+}
+
+// TestWriterCalleeNamesRefuseACollapse: a call is matched by its bare name, so
+// two production writers of one bare name are refused; a test seed does not
+// count.
+func TestWriterCalleeNamesRefuseACollapse(t *testing.T) {
+	rows := map[string]astcensus.Row{
+		astcensus.Key("internal/x/a.go", "A.save", storedTargetWriteKind): {Count: 1, Why: "planted"},
+		astcensus.Key("internal/x/b.go", "B.save", storedTargetWriteKind): {Count: 1, Why: "planted"},
+	}
+	if names, err := writerCalleeNames(rows); err == nil {
+		t.Fatalf("want an error for %d rows that reduce to %d name, got nil", len(rows), len(names))
+	}
+	seeded := map[string]astcensus.Row{
+		astcensus.Key("internal/x/a.go", "A.save", storedTargetWriteKind):           {Count: 1, Why: "planted"},
+		astcensus.Key("internal/testsupport/y/y.go", "save", storedTargetWriteKind): {Count: 1, Why: "planted seed"},
+	}
+	names, err := writerCalleeNames(seeded)
+	if err != nil || !reflect.DeepEqual(names, map[string]bool{"save": true}) {
+		t.Fatalf("one writer and a test seed of the same name: got %v, %v; want map[save:true], nil", names, err)
 	}
 }
 

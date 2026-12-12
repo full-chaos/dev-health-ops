@@ -2,56 +2,106 @@ package authruntime
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
+
+const (
+	authruntimeDir          = "internal/auth/authruntime"
+	declaresKeyStateSource  = "declares keyStateSource"
+	assignsKeyStateSource   = "assigns keyStateSource"
+	addressesKeyStateSource = "takes &keyStateSource"
+)
+
+var keyStateSourceRule = astcensus.Rule{
+	Dirs:     []string{authruntimeDir},
+	SkipDir:  func(rel string) bool { return rel != authruntimeDir },
+	MinFiles: 20,
+	Match:    matchKeyStateSource,
+}
+
+func matchKeyStateSource(_ *ast.File, stack []ast.Node) []string {
+	var kinds []string
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.ValueSpec:
+		for _, ident := range n.Names {
+			if ident.Name == "keyStateSource" {
+				kinds = append(kinds, declaresKeyStateSource)
+			}
+		}
+	case *ast.AssignStmt:
+		for _, lhs := range n.Lhs {
+			if ident, ok := lhs.(*ast.Ident); ok && ident.Name == "keyStateSource" {
+				kinds = append(kinds, assignsKeyStateSource)
+			}
+		}
+	case *ast.UnaryExpr:
+		if ident, ok := n.X.(*ast.Ident); ok && n.Op == token.AND && ident.Name == "keyStateSource" {
+			kinds = append(kinds, addressesKeyStateSource)
+		}
+	}
+	return kinds
+}
+
+var keyStateSourceSites = map[string]astcensus.Row{
+	astcensus.Key(authruntimeDir+"/runtime.go", "<decl>", declaresKeyStateSource): {
+		Count: 1, Why: "the one declaration; only _test.go files replace it",
+	},
+}
 
 // TestKeyStateSourceIsAssignedOnlyByTests: keyStateSource is unexported and
 // no production file of this package assigns it, so no env var, flag or
 // config value can swap the key state source of a production binary; only
 // _test.go files replace it.
 func TestKeyStateSourceIsAssignedOnlyByTests(t *testing.T) {
-	files, err := filepath.Glob("*.go")
+	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := token.NewFileSet()
-	declared, scanned := 0, 0
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(set, name, nil, 0)
-		if err != nil {
+	astcensus.Check(t, root, keyStateSourceRule, keyStateSourceSites)
+}
+
+func TestKeyStateSourceCensusNamesAPlantedAssign(t *testing.T) {
+	root := plantCensusTree(t, map[string]string{
+		authruntimeDir + "/runtime.go":    "package authruntime\n\nvar keyStateSource = 1\n",
+		authruntimeDir + "/x.go":          "package authruntime\n\nfunc plantedSwap() {\n\tkeyStateSource = 2\n\t_ = &keyStateSource\n}\n",
+		authruntimeDir + "/y.go":          "package authruntime\n\nfunc plantedRead() int {\n\tother := keyStateSource\n\treturn other\n}\n",
+		authruntimeDir + "/x_test.go":     "package authruntime\n\nfunc init() { keyStateSource = 3 }\n",
+		authruntimeDir + "/sub/s.go":      "package sub\n\nfunc skipped() { keyStateSource = 4 }\n",
+		authruntimeDir + "/testdata/t.go": "package t\n\nfunc skipped() { keyStateSource = 5 }\n",
+	})
+	rule := keyStateSourceRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, keyStateSourceSites)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		astcensus.Key(authruntimeDir+"/x.go", "plantedSwap", assignsKeyStateSource) + ": found 1, no row",
+		astcensus.Key(authruntimeDir+"/x.go", "plantedSwap", addressesKeyStateSource) + ": found 1, no row",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
+}
+
+func plantCensusTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, source := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		scanned++
-		ast.Inspect(file, func(node ast.Node) bool {
-			switch n := node.(type) {
-			case *ast.ValueSpec:
-				for _, ident := range n.Names {
-					if ident.Name == "keyStateSource" {
-						declared++
-					}
-				}
-			case *ast.AssignStmt:
-				for _, lhs := range n.Lhs {
-					if ident, ok := lhs.(*ast.Ident); ok && ident.Name == "keyStateSource" {
-						t.Errorf("%s assigns keyStateSource; only tests may", set.Position(n.Pos()))
-					}
-				}
-			case *ast.UnaryExpr:
-				if ident, ok := n.X.(*ast.Ident); ok && n.Op == token.AND && ident.Name == "keyStateSource" {
-					t.Errorf("%s takes the address of keyStateSource", set.Position(n.Pos()))
-				}
-			}
-			return true
-		})
+		if err := os.WriteFile(full, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if scanned == 0 || declared != 1 {
-		t.Fatalf("scanned %d production files, keyStateSource declared %d times; want it declared once", scanned, declared)
-	}
+	return root
 }

@@ -2,107 +2,111 @@ package authruntime
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"path/filepath"
+	"path"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
-// withoutFeedCallerDirs are the only non-test package directories that may name AuthorizeRoutesWithoutFeed: the test
-// decision point. auth-service builds its routes with no wrap (runtime.go:601, authorizeRoutes(..., feed.decisions)).
-var withoutFeedCallerDirs = []string{"internal/testsupport/authplane"}
+const (
+	authplaneDir           = "internal/testsupport/authplane"
+	namesWithoutFeed       = "names AuthorizeRoutesWithoutFeed"
+	callsAuthorizeWithWrap = "calls authorizeRoutes with a wrap"
+)
 
-type withoutFeedSite struct {
-	file string
-	line int
-	// wrapCall marks an authorizeRoutes call in this package that passes a wrap outside AuthorizeRoutesWithoutFeed.
-	wrapCall bool
+// withoutFeedRule reads every non-test Go file of the module but vendored third-party code, fixtures and dot dirs.
+var withoutFeedRule = astcensus.Rule{
+	Dirs:     []string{"."},
+	SkipDir:  skipWithoutFeedDir,
+	MinFiles: 2000,
+	Match:    matchWithoutFeed,
 }
 
-// withoutFeedSkipped are the directories the walk does not enter: vendored third-party code, fixtures, dot dirs.
-var withoutFeedSkipped = []string{"third_party", "vendor", "testdata", "node_modules"}
-
-// withoutFeedSites is every non-test use of the name AuthorizeRoutesWithoutFeed in the module's Go files (every
-// directory but withoutFeedSkipped) but its declaration: a call, a qualified or unqualified reference, a method value.
-func withoutFeedSites(t *testing.T, root string) []withoutFeedSite {
-	t.Helper()
-	var sites []withoutFeedSite
-	fset := token.NewFileSet()
-	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if path != root && (strings.HasPrefix(d.Name(), ".") || slices.Contains(withoutFeedSkipped, d.Name())) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		var declared *ast.Ident
-		for _, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "AuthorizeRoutesWithoutFeed" {
-				declared = fn.Name
-			}
-		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		ast.Inspect(file, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok && id.Name == "AuthorizeRoutesWithoutFeed" && id != declared {
-				sites = append(sites, withoutFeedSite{file: rel, line: fset.Position(id.Pos()).Line})
-			}
-			return true
-		})
-		// In this package the seam is authorizeRoutes' wrap argument: only AuthorizeRoutesWithoutFeed may pass one
-		// (auth-service's call, runtime.go:601, passes six arguments).
-		if filepath.ToSlash(filepath.Dir(rel)) == "internal/auth/authruntime" {
-			for _, decl := range file.Decls {
-				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "AuthorizeRoutesWithoutFeed" {
-					continue
-				}
-				ast.Inspect(decl, func(n ast.Node) bool {
-					if call, ok := n.(*ast.CallExpr); ok {
-						if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "authorizeRoutes" && len(call.Args) > 6 {
-							sites = append(sites, withoutFeedSite{file: rel, line: fset.Position(call.Pos()).Line, wrapCall: true})
-						}
-					}
-					return true
-				})
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+func skipWithoutFeedDir(rel string) bool {
+	if rel == "." {
+		return false
 	}
-	return sites
+	switch base := path.Base(rel); {
+	case strings.HasPrefix(base, "."):
+		return true
+	case base == "third_party", base == "vendor", base == "node_modules":
+		return true
+	}
+	return false
+}
+
+// matchWithoutFeed finds every use of the name AuthorizeRoutesWithoutFeed but its declaration (a call, a qualified or
+// unqualified reference, a method value) and, in package authruntime, an authorizeRoutes call that passes a wrap
+// outside AuthorizeRoutesWithoutFeed: there the seam is authorizeRoutes' wrap argument, and auth-service passes six.
+func matchWithoutFeed(f *ast.File, stack []ast.Node) []string {
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.Ident:
+		if n.Name != "AuthorizeRoutesWithoutFeed" {
+			return nil
+		}
+		if decl, ok := stack[len(stack)-2].(*ast.FuncDecl); ok && decl.Recv == nil && decl.Name == n {
+			return nil
+		}
+		return []string{namesWithoutFeed}
+	case *ast.CallExpr:
+		id, ok := n.Fun.(*ast.Ident)
+		if !ok || id.Name != "authorizeRoutes" || len(n.Args) <= 6 || f.Name.Name != "authruntime" {
+			return nil
+		}
+		if decl, ok := stack[1].(*ast.FuncDecl); ok && decl.Recv == nil && decl.Name.Name == "AuthorizeRoutesWithoutFeed" {
+			return nil
+		}
+		return []string{callsAuthorizeWithWrap}
+	}
+	return nil
+}
+
+var withoutFeedSites = map[string]astcensus.Row{
+	astcensus.Key(authplaneDir+"/authorize.go", "StartAuthorize", namesWithoutFeed): {
+		Count: 1, Why: "the test decision point builds its routes with a planted wrap",
+	},
 }
 
 // AuthorizeRoutesWithoutFeed takes a wrap of the decision state: a seam for a planted defect. No production package
 // may reach it; the test decision point is its one caller.
 func TestAuthorizeRoutesWithoutFeedHasNoProductionCaller(t *testing.T) {
-	sites := withoutFeedSites(t, "../../..")
-	allowed := 0
-	for _, s := range sites {
-		if s.wrapCall {
-			t.Errorf("%s:%d calls authorizeRoutes with a wrap: only AuthorizeRoutesWithoutFeed may (runtime.go:601 passes none)", s.file, s.line)
-			continue
-		}
-		if slices.Contains(withoutFeedCallerDirs, filepath.ToSlash(filepath.Dir(s.file))) {
-			allowed++
-			continue
-		}
-		t.Errorf("%s:%d names AuthorizeRoutesWithoutFeed: only %v may (a test seam; auth-service wraps nothing, runtime.go:601)", s.file, s.line, withoutFeedCallerDirs)
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if allowed == 0 {
-		t.Fatal("no use in internal/testsupport/authplane: the walk found nothing, so it proves nothing")
+	astcensus.Check(t, root, withoutFeedRule, withoutFeedSites)
+}
+
+func TestWithoutFeedCensusNamesAPlantedCaller(t *testing.T) {
+	const reference = "package x\n\nvar planted = authruntime.AuthorizeRoutesWithoutFeed\n"
+	root := plantCensusTree(t, map[string]string{
+		authruntimeDir + "/authorize.go": "package authruntime\n\nfunc AuthorizeRoutesWithoutFeed(wrap int) {\n\tauthorizeRoutes(1, 2, 3, 4, 5, 6, wrap)\n}\n\nfunc plantedWrap() {\n\tauthorizeRoutes(1, 2, 3, 4, 5, 6, 7)\n}\n\nfunc plantedNoWrap() {\n\tauthorizeRoutes(1, 2, 3, 4, 5, 6)\n}\n",
+		authplaneDir + "/authorize.go":   "package authplane\n\nfunc StartAuthorize() {\n\tauthruntime.AuthorizeRoutesWithoutFeed(1)\n}\n",
+		"internal/x/x.go":                reference,
+		"internal/x/m.go":                "package x\n\nfunc (s S) AuthorizeRoutesWithoutFeed() {}\n\nfunc plantedOther() {\n\tauthorizeRoutes(1, 2, 3, 4, 5, 6, 7)\n}\n",
+		"internal/x/x_test.go":           reference,
+		"internal/x/testdata/t.go":       reference,
+		".git/g/g.go":                    reference,
+		"web/.next/n/n.go":               reference,
+		"vendor/v/v.go":                  reference,
+		"internal/third_party/p/p.go":    reference,
+		"web/node_modules/n/n.go":        reference,
+	})
+	rule := withoutFeedRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, withoutFeedSites)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		astcensus.Key(authruntimeDir+"/authorize.go", "plantedWrap", callsAuthorizeWithWrap) + ": found 1, no row",
+		astcensus.Key("internal/x/m.go", "S.AuthorizeRoutesWithoutFeed", namesWithoutFeed) + ": found 1, no row",
+		astcensus.Key("internal/x/x.go", "<decl>", namesWithoutFeed) + ": found 1, no row",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
 	}
 }

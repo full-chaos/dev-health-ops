@@ -7,6 +7,7 @@ package oraclecompare
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -540,6 +541,55 @@ func TestTypedEncodeAndEncodedFieldNamesFlattenAnEmbeddedStruct(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("TypedEncode(%T) = %v, want the flat row's %v", row, got, want)
 			}
+		})
+	}
+}
+
+// ownEncodingMeta has its own JSON encoding, so json.Marshal of a row that
+// embeds it writes only that encoding.
+type ownEncodingMeta struct {
+	OrgID string `json:"org_id"`
+}
+
+func (ownEncodingMeta) MarshalJSON() ([]byte, error) { return []byte(`"meta"`), nil }
+
+type rowWithOwnEncodingMeta struct {
+	ownEncodingMeta
+	Name string `json:"name"`
+}
+
+// rowWithEmbeddedTime embeds time.Time, whose MarshalJSON and MarshalText
+// encode the whole row as one time string.
+type rowWithEmbeddedTime struct {
+	time.Time
+	Name string `json:"name"`
+}
+
+// TestAnEmbeddedStructWithItsOwnEncodingIsRefused pins the case the
+// flattening rule cannot follow: when the embedded type has its own JSON or
+// text encoding, json.Marshal writes the whole row with it, so the row has
+// none of the embedded fields and EncodedFieldNames must refuse it rather
+// than flatten them.
+func TestAnEmbeddedStructWithItsOwnEncodingIsRefused(t *testing.T) {
+	for name, row := range map[string]any{
+		"MarshalJSON": rowWithOwnEncodingMeta{Name: "payments"},
+		"time.Time":   rowWithEmbeddedTime{Time: time.Date(2026, 8, 9, 0, 0, 0, 0, time.UTC), Name: "payments"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			encoded, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.HasPrefix(encoded, []byte("{")) {
+				t.Fatalf("json.Marshal(%T) = %s, want the embedded type's own encoding", row, encoded)
+			}
+			defer func() {
+				if recovered := recover(); recovered == nil || !strings.Contains(fmt.Sprint(recovered), "its own JSON or text encoding") {
+					t.Errorf("EncodedFieldNames(%T) did not refuse the embed (recovered %v)", row, recovered)
+				}
+			}()
+			names := EncodedFieldNames(reflect.TypeOf(row))
+			t.Errorf("EncodedFieldNames(%T) = %v, want a refusal", row, names)
 		})
 	}
 }

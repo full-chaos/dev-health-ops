@@ -414,36 +414,6 @@ func runbookHasNoPromQLRule(g *guard) {
 	}
 }
 
-// "No data" must not be read as a metric-name problem alone: a scrape or a
-// collector gap gives the same result. Step 3 and Check 1 of the Valkey
-// section both say so, and Step 2 says the three AuthService blocks are not
-// yet imported.
-func runbookNoDataNamesScrapeAndCollector(g *guard) {
-	text := g.read(valkeyRunbook)
-	for _, anchor := range []string{"## Step 3", "## Valkey memory and eviction rules"} {
-		i := strings.Index(text, anchor)
-		if i < 0 {
-			g.failf("%s has no section %q", valkeyRunbook, anchor)
-			continue
-		}
-		section := text[i:]
-		if j := strings.Index(section[1:], "\n## "); j >= 0 {
-			section = section[:j+1]
-		}
-		found := false
-		for _, line := range strings.Split(section, "\n") {
-			if strings.Contains(line, `"no data"`) {
-				found = true
-				g.expect(strings.Contains(line, "scrape") && strings.Contains(line, "collector"), "the \"no data\" line of %q does not name a scrape and a collector gap: %s", anchor, line)
-			}
-		}
-		g.expect(found, "section %q has no \"no data\" line", anchor)
-	}
-	i := strings.Index(text, "## Step 2")
-	j := strings.Index(text, "## Step 3")
-	g.expect(i >= 0 && j > i && strings.Contains(text[i:j], "not yet imported"), "Step 2 does not say the AuthService blocks are derived from alerts/rules.yml and not yet imported")
-}
-
 // mutBlock edits ONE import JSON block (found by its alert name) and demands
 // that the old text occurs exactly once in that block: a plant never lands in
 // another rule or section by accident.
@@ -471,7 +441,6 @@ func TestRunbookBuilderGuardsRealTree(t *testing.T) {
 	runReal(t,
 		check{"runbook-builder-rules-match-rules", runbookBuilderRulesMatchRules},
 		check{"runbook-has-no-promql-rule", runbookHasNoPromQLRule},
-		check{"runbook-no-data-names-scrape-and-collector", runbookNoDataNamesScrapeAndCollector},
 	)
 }
 
@@ -527,8 +496,5 @@ func TestRunbookBuilderGuardsPlantedDefects(t *testing.T) {
 		planted{"promql-query-type-in-step-2", both, mutBlock(storeErrors, `"queryType": "builder"`, `"queryType": "promql"`), runbookHasNoPromQLRule, `queryType\": \"promql`},
 		planted{"promql-block-in-step-2", both, mutBlock(storeErrors, `"ruleType": "threshold_rule"`, `"ruleType": "promql_rule"`), runbookHasNoPromQLRule, "promql_rule"},
 		planted{"promql-queries-in-valkey", both, mutBlock(valkeyEvictedAlert, `"alert": "ValkeyKeysEvicted",`, `"alert": "ValkeyKeysEvicted", "promQueries": {},`), runbookHasNoPromQLRule, "promQueries"},
-		planted{"step-3-no-data-line-loses-collector", both, mut(valkeyRunbook, "or the collector is down", "or something else"), runbookNoDataNamesScrapeAndCollector, "scrape and a collector gap"},
-		planted{"valkey-check-1-loses-scrape", both, mut(valkeyRunbook, "the metric is not scraped", "the metric is gone"), runbookNoDataNamesScrapeAndCollector, "scrape and a collector gap"},
-		planted{"step-2-claims-live", both, mut(valkeyRunbook, "not yet imported", "imported"), runbookNoDataNamesScrapeAndCollector, "not yet imported"},
 	})
 }

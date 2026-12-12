@@ -46,15 +46,20 @@ func clientTypeName(e ast.Expr) string {
 
 const providerFoundationPath = "github.com/full-chaos/dev-health-ops/internal/providerfoundation"
 
-// isHTTPClientType reads the type under the file's own name for the providerfoundation import, so a renamed
-// import and a parenthesized type are the client too.
+// isHTTPClientType reads the type under every name the file gives the providerfoundation import, so a renamed
+// import, a second import name and a parenthesized type are the client too.
 func isHTTPClientType(f *ast.File, e ast.Expr) bool {
 	name := clientTypeName(e)
 	if name == "HTTPClient" {
 		return true
 	}
-	imported := astcensus.ImportName(f, providerFoundationPath)
-	return imported != "" && name == imported+".HTTPClient"
+	names, _ := astcensus.ImportNames(f, providerFoundationPath)
+	for _, imported := range names {
+		if name == imported+".HTTPClient" {
+			return true
+		}
+	}
+	return false
 }
 
 func matchClientSite(f *ast.File, stack []ast.Node) []string {

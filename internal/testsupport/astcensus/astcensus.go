@@ -198,17 +198,22 @@ func FuncName(fn *ast.FuncDecl) string {
 	}
 }
 
-// ImportName is the local name of an import path in f, or "" when f does not import it.
-func ImportName(f *ast.File, importPath string) string {
+// ImportNames is every local name f gives importPath, in source order (an unnamed import is path.Base); "_" is left
+// out and a "." import sets dot.
+func ImportNames(f *ast.File, importPath string) (names []string, dot bool) {
 	for _, spec := range f.Imports {
 		got, err := strconv.Unquote(spec.Path.Value)
 		if err != nil || got != importPath {
 			continue
 		}
-		if spec.Name != nil {
-			return spec.Name.Name
+		switch {
+		case spec.Name == nil:
+			names = append(names, path.Base(got))
+		case spec.Name.Name == ".":
+			dot = true
+		case spec.Name.Name != "_":
+			names = append(names, spec.Name.Name)
 		}
-		return path.Base(got)
 	}
-	return ""
+	return names, dot
 }

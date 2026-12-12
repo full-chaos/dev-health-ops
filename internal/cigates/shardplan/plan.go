@@ -688,7 +688,9 @@ func (p *planner) place() {
 	}
 }
 
-// placeChain is the chain=1 placement of the test legs (four passes, the tapart rule and its rebalance).
+// placeChain is the chain=1 placement of the test legs (five passes, the tapart rule and its rebalance). The parts of the
+// tapart packages go before the other chain items (CHAOS-15354): placed in weight order, the last listed package could find
+// only the shard of a heavy item free of a group and chain all of its parts there.
 func (p *planner) placeChain(order []int, keep []bool, count, size int, isShard func(int) bool, shardText string) {
 	items := p.items
 	cl := make([]float64, size)
@@ -706,21 +708,23 @@ func (p *planner) placeChain(order []int, keep []bool, count, size int, isShard 
 		}
 	}
 	gN := gLeft
-	for cpass := 1; cpass <= 4; cpass++ {
-		if cpass == 4 && gN > 0 {
+	for cpass := 1; cpass <= 5; cpass++ {
+		if cpass == 5 && gN > 0 {
 			rebalance(items, order, asg, cl, sl, count)
 		}
 		for _, k := range order {
 			it := items[k]
 			onChain := it.nparts > 1 || it.serial
-			want := 4
+			want := 5
 			switch {
 			case it.pin && !onChain:
 				want = 1
 			case it.pin && onChain:
 				want = 2
-			case onChain:
+			case onChain && it.tgroup != "":
 				want = 3
+			case onChain:
+				want = 4
 			}
 			if want != cpass {
 				continue

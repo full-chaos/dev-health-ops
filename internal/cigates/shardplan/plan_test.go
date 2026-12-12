@@ -402,6 +402,31 @@ func TestTheChainPlanKeepsApartPackagesOffEachOthersShards(t *testing.T) {
 	}
 }
 
+// CHAOS-15354: the chain plan places the parts of the test apart packages before the other chain items. In weight order the
+// heavy serial package took a shard first, the first apart package took the other two, and the last one found only that shard
+// free of a group: both of its parts chained behind the serial package (320 here; 607 s on test shard 1/13 of the real tables).
+func TestTheChainPlanPlacesApartPartsBeforeTheOtherChainItems(t *testing.T) {
+	t.Parallel()
+	ts := tbl("ts", "a\tTestA1\t70\na\tTestA2\t70\nb\tTestB1\t60\nb\tTestB2\t60\n")
+	c := shardplan.Config{Mod: mod, Chain: "1", Defw: "1", Serial: "s", Splits: tbl("sp", "a\t2\nb\t2\n"), Tests: ts,
+		Tapart: tbl("ta", "a\tr\nb\tr\n"), Weights: tbl("w", "a\t140\nb\t120\ns\t200\n")}
+	weight := map[string]int{mod + "/a": 70, mod + "/b": 60, mod + "/s": 200}
+	legs, warns := raceLegs(t, c, mod+"/a\n"+mod+"/b\n"+mod+"/s\n", 3)
+	if warns != "" {
+		t.Errorf("3 legs warned: %q", warns)
+	}
+	for i, leg := range legs {
+		load := 0
+		for _, line := range leg {
+			p, _, _ := strings.Cut(line, "\t")
+			load += weight[p]
+		}
+		if load > 270 {
+			t.Errorf("leg %d/3 chains %d s (%v): the serial package must share its leg with one apart part only, at most 270 s", i+1, load, leg)
+		}
+	}
+}
+
 // CHAOS-8166: the providersync slices partition the listed Test names, balance by weight, and weigh an unlisted test defw.
 func TestProvidersyncShardsPartitionTheNamesAndBalance(t *testing.T) {
 	t.Parallel()

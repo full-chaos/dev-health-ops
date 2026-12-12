@@ -5,7 +5,7 @@
 # internal/cigates/testshard checks the rule. Which packages are listed, and their order, change the whole plan (the rule moves every
 # other part): at 13 legs the modelled wall of a leg must stay under 600 s, and at 3 legs (the merge-group cells) no leg may hold both
 # internal/providersync parts (one go test -run of both is over the 128 KiB single-argument limit: E2BIG, CHAOS-14513 run 45095446776).
-# Measured over the subsets of the 7 candidates: testshard + checkgo + racescope + integrationshards 555 s at 13 legs, one providersync
+# Measured over the subsets of the 7 candidates: testshard + checkgo + racescope + integrationshards 568 s at 13 legs (CHAOS-15354: apart parts first), one providersync
 # part per leg at 3 legs; listing splitshards puts both providersync parts on one 3-leg leg, so it stays unlisted (it can share a leg with checkgo or racescope).
 internal/cigates/testshard	shells out to check_go.sh shard plans; 310-374 s on the 819-935 s legs
 internal/cigates/checkgo	shells out to check_go.sh; 211-249 s over 2 parts on the 819-935 s test shard 6/13 legs

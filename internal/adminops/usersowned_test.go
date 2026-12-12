@@ -6,14 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/apiservice/admin"
 	"github.com/full-chaos/dev-health-ops/internal/cli"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 func TestReportAnswersARefusedExitForTheUsersOwnedSwitch(t *testing.T) {
@@ -94,44 +95,69 @@ func TestUsersVerbsStillDialWhenNoUsersWriteIsRefused(t *testing.T) {
 
 // A verb that calls an operator method which writes users must be in
 // usersWriteVerbs, so a new write verb cannot skip the pre-dial refusal.
+var usersWriteCallRule = astcensus.Rule{
+	Dirs:     []string{"internal/adminops"},
+	MinFiles: 10,
+	SkipDir:  func(rel string) bool { return rel != "internal/adminops" },
+	Match:    matchUsersWriteCall,
+}
+
+func matchUsersWriteCall(_ *ast.File, stack []ast.Node) []string {
+	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	switch sel.Sel.Name {
+	case "CreateUser", "UpdateUser", "DeleteUser":
+		return []string{"calls Operator." + sel.Sel.Name}
+	}
+	return nil
+}
+
+var usersWriteCalls = map[string]astcensus.Row{
+	astcensus.Key("internal/adminops/users.go", "runUsersUpdate", "calls Operator.UpdateUser"): {
+		Count: 1, Why: "the update verb; its profile and password rows are in usersWriteVerbs",
+	},
+}
+
 func TestEveryUsersWriteVerbIsInTheRefusalTable(t *testing.T) {
-	covered := map[string]bool{"runUsersCreate": true, "runUsersUpdate": true, "runUsersDelete": true}
-	files, err := filepath.Glob("*.go")
+	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-					switch sel.Sel.Name {
-					case "CreateUser", "UpdateUser", "DeleteUser":
-						if !covered[fn.Name.Name] {
-							t.Errorf("%s in %s calls Operator.%s but is not in the users-write refusal table", fn.Name.Name, file, sel.Sel.Name)
-						}
-					}
-				}
-				return true
-			})
-		}
-	}
+	astcensus.Check(t, root, usersWriteCallRule, usersWriteCalls)
 	if len(usersWriteVerbs) != 5 {
 		t.Fatalf("usersWriteVerbs holds %d rows, want create, update profile, update password, delete, delete force", len(usersWriteVerbs))
+	}
+}
+
+func TestUsersWriteCallCensusNamesAPlantedVerb(t *testing.T) {
+	root := t.TempDir()
+	for rel, source := range map[string]string{
+		"internal/adminops/x.go":     "package adminops\n\nfunc runUsersPurge(op *Operator) {\n\top.DeleteUser(nil)\n}\n",
+		"internal/adminops/sub/y.go": "package sub\n\nfunc skipped(op *Operator) {\n\top.DeleteUser(nil)\n}\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := usersWriteCallRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := astcensus.Key("internal/adminops/x.go", "runUsersPurge", "calls Operator.DeleteUser") + ": found 1, no row"
+	if len(problems) != 1 || problems[0] != want {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
 	}
 }
 

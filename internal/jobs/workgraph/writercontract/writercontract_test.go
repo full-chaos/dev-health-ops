@@ -2,11 +2,8 @@ package writercontract
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
+	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +15,8 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/jobs/workgraph/issuepredges"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/workgraph/issueprlinks"
 	"github.com/full-chaos/dev-health-ops/internal/jobs/workgraph/prcommit"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
 // acr's work_graph.v1 read (CHAOS-10730) keeps a pr-sourced edge only when its
@@ -105,69 +104,99 @@ func TestIssueCommitEdgesRepoIDIsSourceRepo(t *testing.T) {
 
 // Census guard: operational, flag-guard and issue-issue writers are not
 // pr/commit-sourced by census. Every composite literal setting a pr/commit
-// SourceType must live in a covered deriver file or a pinned non-writer. A
+// SourceType must be a row of a covered deriver or a pinned non-writer. A
 // SourceType taken from a variable is out of scope.
-func TestEveryPRAndCommitSourcedWriterIsCovered(t *testing.T) {
-	covered := map[string]bool{
-		"jobs/workgraph/issuepredges/issuepredges.go":         true,
-		"jobs/workgraph/issuepredges/heuristic.go":            true,
-		"jobs/workgraph/prcommit/fastpath.go":                 true,
-		"jobs/workgraph/issuecommitedges/issuecommitedges.go": true,
-	}
-	notWriters := map[string]string{
-		"queryapi/investmentexplain/quotetitles.go": "read-side explain quote lookup key, not a work_graph_edges writer",
-	}
-	root := filepath.Join("..", "..", "..")
-	found := map[string]bool{}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
-		}
-		file, perr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if perr != nil {
-			return perr
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			lit, ok := n.(*ast.CompositeLit)
-			if !ok {
-				return true
-			}
-			for _, elt := range lit.Elts {
-				kv, ok := elt.(*ast.KeyValueExpr)
-				if !ok {
-					continue
-				}
-				if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "SourceType" && isPRorCommit(kv.Value) {
-					rel, _ := filepath.Rel(root, path)
-					found[filepath.ToSlash(rel)] = true
-				}
-			}
-			return true
-		})
+const setsPRorCommitKind = "sets a pr/commit SourceType"
+
+var writerRule = astcensus.Rule{
+	Dirs:         []string{"internal"},
+	KeepTestdata: true,
+	MinFiles:     1000,
+	Match:        matchPRorCommitSourceType,
+}
+
+func matchPRorCommitSourceType(_ *ast.File, stack []ast.Node) []string {
+	lit, ok := stack[len(stack)-1].(*ast.CompositeLit)
+	if !ok {
 		return nil
-	})
+	}
+	var kinds []string
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "SourceType" && isPRorCommit(kv.Value) {
+			kinds = append(kinds, setsPRorCommitKind)
+		}
+	}
+	return kinds
+}
+
+// coveredWriters are the deriver files the repo_id contract cells above run.
+var coveredWriters = map[string]astcensus.Row{
+	astcensus.Key("internal/jobs/workgraph/issuecommitedges/issuecommitedges.go", "appendEdge", setsPRorCommitKind): {
+		Count: 1, Why: "covered by TestIssueCommitEdgesRepoIDIsSourceRepo",
+	},
+	astcensus.Key("internal/jobs/workgraph/issuepredges/heuristic.go", "DeriveHeuristicEdges", setsPRorCommitKind): {
+		Count: 1, Why: "covered by TestIssuePRHeuristicRepoIDIsSourceRepo",
+	},
+	astcensus.Key("internal/jobs/workgraph/issuepredges/issuepredges.go", "DeriveFastPathEdges", setsPRorCommitKind): {
+		Count: 1, Why: "covered by TestIssuePRFastPathRepoIDIsSourceRepo",
+	},
+	astcensus.Key("internal/jobs/workgraph/issuepredges/issuepredges.go", "DeriveTextParseEdges", setsPRorCommitKind): {
+		Count: 1, Why: "covered by TestIssuePRTextParseRepoIDIsSourceRepo",
+	},
+	astcensus.Key("internal/jobs/workgraph/prcommit/fastpath.go", "BuildFastPathEdges", setsPRorCommitKind): {
+		Count: 1, Why: "covered by TestPRCommitFastPathRepoIDIsSourceRepo",
+	},
+}
+
+// notWriters are files that set a pr/commit SourceType without writing work_graph_edges.
+var notWriters = map[string]astcensus.Row{
+	astcensus.Key("internal/queryapi/investmentexplain/quotetitles.go", "Reader.quoteSourceTitles", setsPRorCommitKind): {
+		Count: 1, Why: "read-side explain quote lookup key, not a work_graph_edges writer",
+	},
+}
+
+func TestEveryPRAndCommitSourcedWriterIsCovered(t *testing.T) {
+	root, err := moduleroot.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var unknown []string
-	for file := range found {
-		if !covered[file] && notWriters[file] == "" {
-			unknown = append(unknown, file)
+	rows := map[string]astcensus.Row{}
+	for key, row := range coveredWriters {
+		rows[key] = row
+	}
+	for key, row := range notWriters {
+		rows[key] = row
+	}
+	astcensus.Check(t, root, writerRule, rows)
+}
+
+func TestWriterCensusNamesAPlantedSourceType(t *testing.T) {
+	root := t.TempDir()
+	for rel, source := range map[string]string{
+		"internal/x/x.go": "package x\n\nimport \"example.test/edges\"\n\nfunc Planted() edges.Row {\n\treturn edges.Row{SourceType: edges.NodeTypePR}\n}\n",
+		"internal/y/y.go": "package y\n\nimport \"example.test/edges\"\n\nfunc FromVariable(kind string) edges.Row {\n\treturn edges.Row{SourceType: kind}\n}\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
-	sort.Strings(unknown)
-	if len(unknown) > 0 {
-		t.Errorf("pr/commit-sourced work_graph_edges writer not in the repo_id contract test: %v", unknown)
+	rule := writerRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for file := range covered {
-		if !found[file] {
-			t.Errorf("covered deriver %s no longer builds a pr/commit-sourced edges.Row: update the contract test", file)
-		}
-	}
-	for file, reason := range notWriters {
-		if !found[file] {
-			t.Errorf("pinned non-writer %s (%s) no longer sets a pr/commit SourceType: drop the pin", file, reason)
-		}
+	want := astcensus.Key("internal/x/x.go", "Planted", setsPRorCommitKind) + ": found 1, no row"
+	if len(problems) != 1 || problems[0] != want {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
 	}
 }
 

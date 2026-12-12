@@ -215,7 +215,9 @@ func CheckExclusionIntegrity(
 // needed), and structs/maps/slices recurse. Struct fields are named by
 // their `json:"..."` tag (falling back to the Go field name, matching
 // encoding/json's own default) so the wire field names match what the row
-// actually persists as.
+// actually persists as. An anonymous struct field with no name in its json
+// tag adds its own fields to the row's, as encoding/json does
+// (embeddedStructField).
 //
 // Because this walks reflect.Type's fields EXHAUSTIVELY -- there is no
 // mechanism to skip one -- a caller cannot construct a "narrowed" struct
@@ -268,18 +270,7 @@ func TypedEncode(t *testing.T, v reflect.Value) any {
 		return map[string]any{"t": "float", "v": strconv.FormatFloat(v.Float(), 'g', -1, 64)}
 	case reflect.Struct:
 		result := make(map[string]any, v.NumField())
-		structType := v.Type()
-		for i := 0; i < v.NumField(); i++ {
-			field := structType.Field(i)
-			if field.PkgPath != "" {
-				continue // unexported: not part of the persisted row.
-			}
-			name := jsonFieldName(field)
-			if name == "-" {
-				continue
-			}
-			result[name] = TypedEncode(t, v.Field(i))
-		}
+		typedEncodeFields(t, v, result)
 		return result
 	case reflect.Map:
 		result := make(map[string]any, v.Len())
@@ -325,6 +316,10 @@ func EncodedFieldNames(rowType reflect.Type) []string {
 	names := make([]string, 0, rowType.NumField())
 	for i := 0; i < rowType.NumField(); i++ {
 		field := rowType.Field(i)
+		if embeddedStructField(field) {
+			names = append(names, EncodedFieldNames(field.Type)...)
+			continue
+		}
 		if field.PkgPath != "" {
 			continue // unexported: not part of the persisted row.
 		}
@@ -335,6 +330,39 @@ func EncodedFieldNames(rowType reflect.Type) []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// typedEncodeFields adds the wire fields of the struct v to result, the
+// fields of each embedded struct (embeddedStructField) among them.
+func typedEncodeFields(t *testing.T, v reflect.Value, result map[string]any) {
+	t.Helper()
+	structType := v.Type()
+	for i := 0; i < v.NumField(); i++ {
+		field := structType.Field(i)
+		if embeddedStructField(field) {
+			typedEncodeFields(t, v.Field(i), result)
+			continue
+		}
+		if field.PkgPath != "" {
+			continue // unexported: not part of the persisted row.
+		}
+		name := jsonFieldName(field)
+		if name == "-" {
+			continue
+		}
+		result[name] = TypedEncode(t, v.Field(i))
+	}
+}
+
+// embeddedStructField reports whether field is an anonymous struct field with
+// no name in its json tag. encoding/json writes the fields of such a field as
+// fields of the outer struct, at its place in the order, whether its type is
+// exported or not (jsonTagNames in internal/providersync follows the same
+// rule). It is checked before the PkgPath check, since the field of an
+// embedded unexported type is itself unexported.
+func embeddedStructField(field reflect.StructField) bool {
+	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+	return field.Anonymous && field.Type.Kind() == reflect.Struct && name == ""
 }
 
 func jsonFieldName(field reflect.StructField) string {

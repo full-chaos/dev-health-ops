@@ -2,26 +2,39 @@ package platformrole
 
 import (
 	"bufio"
-	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
-// superuserSite is one function that decides on platform power today: it reads
-// IsSuperuser or names the policy.Superuser guard level.
-type superuserSite struct {
-	file, function string
-	reads          int
+const readsSuperuser = "reads IsSuperuser or names policy.Superuser"
+
+// superuserCensusRule reads every non-test Go file under cmd and internal, testdata too.
+func superuserCensusRule(match func(*ast.File, []ast.Node) []string) astcensus.Rule {
+	return astcensus.Rule{Dirs: []string{"cmd", "internal"}, MinFiles: 2500, Match: match, KeepTestdata: true}
+}
+
+// checkSuperuserCensus fails t for every problem of rule against rows, with fix: what to do about it.
+func checkSuperuserCensus(t *testing.T, rule astcensus.Rule, rows map[string]astcensus.Row, fix string) {
+	t.Helper()
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems, err := astcensus.CheckProblems(root, rule, rows)
+	if err != nil {
+		t.Fatalf("ast census: %v", err)
+	}
+	for _, p := range problems {
+		t.Errorf("%s (%s)", p, fix)
+	}
 }
 
 // TestEverySuperuserDecisionSiteIsListed is the census of the decision sites:
@@ -31,92 +44,68 @@ type superuserSite struct {
 // organization power decide by an explicit platform action now
 // (TestEveryPlatformActionSiteIsListed).
 func TestEverySuperuserDecisionSiteIsListed(t *testing.T) {
-	root, err := moduleroot.Root()
+	checkSuperuserCensus(t, superuserCensusRule(matchSuperuserRead), readCensusRows(t, "superuser_sites.tsv", readsSuperuser),
+		"update testdata/superuser_sites.tsv; a site that decides must name an explicit platform action and be listed in "+
+			"platform_action_sites.tsv")
+}
+
+// matchSuperuserRead finds a read of an IsSuperuser field and a use of
+// policy.Superuser. An assignment to IsSuperuser is a write, not a decision,
+// and is not counted.
+func matchSuperuserRead(_ *ast.File, stack []ast.Node) []string {
+	sel, ok := stack[len(stack)-1].(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	if assign, ok := stack[len(stack)-2].(*ast.AssignStmt); ok && slices.Contains(assign.Lhs, ast.Expr(sel)) {
+		return nil
+	}
+	x, _ := sel.X.(*ast.Ident)
+	if sel.Sel.Name == "IsSuperuser" || (x != nil && x.Name == "policy" && sel.Sel.Name == "Superuser") {
+		return []string{readsSuperuser}
+	}
+	return nil
+}
+
+func TestSuperuserSiteCensusNamesAPlantedRead(t *testing.T) {
+	const reads = "\t_ = u.IsSuperuser\n\t_ = policy.Superuser\n"
+	const planted = "package x\n\nfunc (s *svc[K, V]) planted() {\n" + reads + "\tu.IsSuperuser = true\n\tu.IsSuperuser, n = ok, 1\n" +
+		"\tok := a.b.IsSuperuser\n\tgo func() { _ = c.IsSuperuser }()\n\t_ = other.Superuser\n\t_ = policy.SuperuserX\n" +
+		"\t_ = IsSuperuser\n\t_ = T{IsSuperuser: ok}\n}\n"
+	root := plantSuperuserTree(t, map[string]string{
+		"internal/x/x.go":          planted,
+		"internal/x/decl.go":       "package x\n\nvar flag = u.IsSuperuser\n",
+		"internal/x/testdata/t.go": "package t\n\nfunc plantedData() {\n" + reads + "}\n",
+		"internal/x/x_test.go":     "package x\n\nfunc plantedTest() {\n" + reads + "}\n",
+		"cmd/c/main.go":            "package main\n\nfunc main() {\n" + reads + "}\n",
+		"other/o.go":               "package other\n\nfunc outside() {\n" + reads + "}\n",
+	})
+	rule := superuserCensusRule(matchSuperuserRead)
+	rule.MinFiles = 0
+	rows := map[string]astcensus.Row{
+		astcensus.Key("cmd/c/main.go", "main", readsSuperuser): {
+			Count: 2, Why: "planted and listed",
+		},
+		astcensus.Key("internal/x/decl.go", "<decl>", readsSuperuser): {
+			Count: 2, Why: "planted, listed with another count",
+		},
+		astcensus.Key("internal/x/gone.go", "gone", readsSuperuser): {
+			Count: 1, Why: "a site that went away",
+		},
+	}
+	problems, err := astcensus.CheckProblems(root, rule, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed := readSuperuserSites(t)
-	found := map[string]int{}
-	fset := token.NewFileSet()
-	for _, dir := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
-			for function, n := range superuserReads(file) {
-				found[rel+"\t"+function] += n
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	want := []string{
+		astcensus.Key("internal/x/decl.go", "<decl>", readsSuperuser) + ": found 1, row says 2",
+		astcensus.Key("internal/x/gone.go", "gone", readsSuperuser) + ": row (a site that went away) matches no site",
+		astcensus.Key("internal/x/testdata/t.go", "plantedData", readsSuperuser) + ": found 2, no row",
+		astcensus.Key("internal/x/x.go", "svc.planted", readsSuperuser) + ": found 4, no row",
 	}
-	for key, site := range listed {
-		if got := found[key]; got != site.reads {
-			t.Errorf("%s %s: %d superuser reads, listed %d (a site moved, changed or went away: update the census)", site.file, site.function, got, site.reads)
-		}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
 	}
-	var unlisted []string
-	for key, n := range found {
-		if _, ok := listed[key]; !ok {
-			unlisted = append(unlisted, fmt.Sprintf("%s\t%d", key, n))
-		}
-	}
-	sort.Strings(unlisted)
-	for _, row := range unlisted {
-		t.Errorf("unlisted superuser decision site (add it to testdata/superuser_sites.tsv; a site that decides must name an explicit platform action and be listed in platform_action_sites.tsv): %s", row)
-	}
-}
-
-// superuserReads counts, per function, the reads of an IsSuperuser field and
-// the uses of policy.Superuser. Assignments to IsSuperuser are writes, not
-// decisions, and are not counted.
-func superuserReads(file *ast.File) map[string]int {
-	counts := map[string]int{}
-	written := map[*ast.SelectorExpr]bool{}
-	count := func(scope string, node ast.Node) {
-		ast.Inspect(node, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.AssignStmt:
-				for _, lhs := range n.Lhs {
-					if sel, ok := lhs.(*ast.SelectorExpr); ok {
-						written[sel] = true
-					}
-				}
-			case *ast.SelectorExpr:
-				if written[n] {
-					return true
-				}
-				if n.Sel.Name == "IsSuperuser" {
-					counts[scope]++
-				}
-				if x, ok := n.X.(*ast.Ident); ok && x.Name == "policy" && n.Sel.Name == "Superuser" {
-					counts[scope]++
-				}
-			}
-			return true
-		})
-	}
-	for _, decl := range file.Decls {
-		switch decl := decl.(type) {
-		case *ast.FuncDecl:
-			count(funcName(decl), decl)
-		case *ast.GenDecl:
-			count("-", decl)
-		}
-	}
-	for scope, n := range counts {
-		if n == 0 {
-			delete(counts, scope)
-		}
-	}
-	return counts
 }
 
 func funcName(decl *ast.FuncDecl) string {
@@ -136,14 +125,16 @@ func funcName(decl *ast.FuncDecl) string {
 	return decl.Name.Name
 }
 
-func readSuperuserSites(t *testing.T) map[string]superuserSite {
+// readCensusRows reads testdata/name, rows of file, function (<decl> for a
+// package-level declaration), count and reason, as census rows of kind.
+func readCensusRows(t *testing.T, name, kind string) map[string]astcensus.Row {
 	t.Helper()
-	f, err := os.Open(filepath.Join("testdata", "superuser_sites.tsv"))
+	f, err := os.Open(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	sites := map[string]superuserSite{}
+	rows := map[string]astcensus.Row{}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -151,21 +142,48 @@ func readSuperuserSites(t *testing.T) map[string]superuserSite {
 			continue
 		}
 		fields := strings.Split(line, "\t")
-		if len(fields) != 3 {
-			t.Fatalf("superuser_sites.tsv: %q is not file, function, reads", line)
+		if len(fields) != 4 || fields[3] == "" {
+			t.Fatalf("%s: %q is not file, function, count, reason", name, line)
 		}
-		reads, err := strconv.Atoi(fields[2])
-		if err != nil || reads < 1 {
-			t.Fatalf("superuser_sites.tsv: %q: reads must be a positive count", line)
+		n, err := strconv.Atoi(fields[2])
+		if err != nil || n < 1 {
+			t.Fatalf("%s: %q: count must be a positive number", name, line)
 		}
-		key := fields[0] + "\t" + fields[1]
-		if _, dup := sites[key]; dup {
-			t.Fatalf("superuser_sites.tsv: %s listed twice", key)
+		key := astcensus.Key(fields[0], fields[1], kind)
+		if _, dup := rows[key]; dup {
+			t.Fatalf("%s: %s %s listed twice", name, fields[0], fields[1])
 		}
-		sites[key] = superuserSite{file: fields[0], function: fields[1], reads: reads}
+		rows[key] = astcensus.Row{Count: n, Why: fields[3]}
 	}
 	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
 	}
+	return rows
+}
+
+// readSuperuserSites is the set of the listed superuser decision sites, by
+// file and function.
+func readSuperuserSites(t *testing.T) map[string]bool {
+	t.Helper()
+	sites := map[string]bool{}
+	for key := range readCensusRows(t, "superuser_sites.tsv", readsSuperuser) {
+		file, function, _ := strings.Cut(strings.TrimSuffix(key, "|"+readsSuperuser), " ")
+		sites[file+"\t"+function] = true
+	}
 	return sites
+}
+
+func plantSuperuserTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, source := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
 }

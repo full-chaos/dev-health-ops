@@ -2,21 +2,26 @@ package platformrole
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"io/fs"
-	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+)
+
+const (
+	fillsSuperuser  = "fills a superuser value"
+	wideReadOfUsers = "wide read of users: "
 )
 
 // wideUsersRead is a statement shape that carries every column of users,
 // is_superuser included, into Go without naming it.
 var wideUsersRead = regexp.MustCompile(`(?i)\b(?:users|u)\.\*|select\s+\*\s+from\s+(?:public\.)?users\b|returning\s+\*|returning[^;]*\bis_superuser\b`)
+
+// superuserName is the name of a superuser value: a field or variable named *superuser*.
+var superuserName = regexp.MustCompile(`(?i)superuser`)
 
 // TestNoWideReadOfUsers: no non-test string literal reads users wide
 // (users.*, u.*, SELECT * FROM users, RETURNING * or RETURNING is_superuser).
@@ -25,14 +30,18 @@ var wideUsersRead = regexp.MustCompile(`(?i)\b(?:users|u)\.\*|select\s+\*\s+from
 // TestEveryPublicSuperuserLiteralIsListed sees; a read into a superuser field,
 // however its SQL is built, is TestEverySuperuserFillIsListed's.
 func TestNoWideReadOfUsers(t *testing.T) {
-	walkGo(t, func(rel string, file *ast.File) {
-		ast.Inspect(file, func(n ast.Node) bool {
-			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && wideUsersRead.MatchString(lit.Value) {
-				t.Errorf("%s: a wide read of users (%s); name the columns, and read is_superuser through policy.PlatformRoleRead", rel, firstLine(lit.Value))
-			}
-			return true
-		})
-	})
+	checkSuperuserCensus(t, superuserCensusRule(matchWideUsersRead), nil,
+		"name the columns, and read is_superuser through policy.PlatformRoleRead")
+}
+
+// matchWideUsersRead finds a string literal that reads users wide; its kind
+// carries the literal's first line.
+func matchWideUsersRead(_ *ast.File, stack []ast.Node) []string {
+	lit, ok := stack[len(stack)-1].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING || !wideUsersRead.MatchString(lit.Value) {
+		return nil
+	}
+	return []string{wideReadOfUsers + firstLine(lit.Value)}
 }
 
 // TestEverySuperuserFillIsListed is the census of the Go values filled from
@@ -42,88 +51,35 @@ func TestNoWideReadOfUsers(t *testing.T) {
 // A fill of is_superuser outside the switched reads fails here until it is
 // classified.
 func TestEverySuperuserFillIsListed(t *testing.T) {
-	listed := readLiteralRowsFrom(t, "superuser_fills.tsv")
-	found := map[string]int{}
-	walkGo(t, func(rel string, file *ast.File) {
-		for function, n := range superuserFills(file) {
-			found[rel+"\t"+function] += n
-		}
-	})
-	for key, row := range listed {
-		if got := found[key]; got != row.count {
-			t.Errorf("%s: %d superuser fills, listed %d (%s): update the census", strings.ReplaceAll(key, "\t", " "), got, row.count, row.kind)
-		}
-	}
-	var unlisted []string
-	for key := range found {
-		if _, ok := listed[key]; !ok {
-			unlisted = append(unlisted, key)
-		}
-	}
-	sort.Strings(unlisted)
-	for _, key := range unlisted {
-		t.Errorf("unlisted fill of a superuser value (classify it in testdata/superuser_fills.tsv; a read of the column goes through policy.PlatformRoleRead): %s\t%d", key, found[key])
-	}
+	checkSuperuserCensus(t, superuserCensusRule(matchSuperuserFill), readCensusRows(t, "superuser_fills.tsv", fillsSuperuser),
+		"classify it in testdata/superuser_fills.tsv; a read of the column goes through policy.PlatformRoleRead")
 }
 
-func superuserFills(file *ast.File) map[string]int {
-	counts := map[string]int{}
-	superuserName := regexp.MustCompile(`(?i)superuser`)
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok {
-			continue
-		}
-		ast.Inspect(fn, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			for _, arg := range call.Args {
-				unary, ok := arg.(*ast.UnaryExpr)
-				if !ok || unary.Op != token.AND {
-					continue
-				}
-				switch x := unary.X.(type) {
-				case *ast.SelectorExpr:
-					if superuserName.MatchString(x.Sel.Name) {
-						counts[funcName(fn)]++
-					}
-				case *ast.Ident:
-					if superuserName.MatchString(x.Name) {
-						counts[funcName(fn)]++
-					}
-				}
-			}
-			return true
-		})
+// matchSuperuserFill finds, inside a function, a call argument that takes the
+// address of a superuser value.
+func matchSuperuserFill(_ *ast.File, stack []ast.Node) []string {
+	unary, ok := stack[len(stack)-1].(*ast.UnaryExpr)
+	if !ok || unary.Op != token.AND {
+		return nil
 	}
-	return counts
-}
-
-func walkGo(t *testing.T, visit func(rel string, file *ast.File)) {
-	t.Helper()
-	root, err := moduleroot.Root()
-	if err != nil {
-		t.Fatal(err)
+	call, ok := stack[len(stack)-2].(*ast.CallExpr)
+	if !ok || !slices.Contains(call.Args, ast.Expr(unary)) {
+		return nil
 	}
-	fset := token.NewFileSet()
-	for _, dir := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			visit(filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator))), file)
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	if !slices.ContainsFunc(stack, func(n ast.Node) bool { _, ok := n.(*ast.FuncDecl); return ok }) {
+		return nil
 	}
+	name := ""
+	switch x := unary.X.(type) {
+	case *ast.SelectorExpr:
+		name = x.Sel.Name
+	case *ast.Ident:
+		name = x.Name
+	}
+	if !superuserName.MatchString(name) {
+		return nil
+	}
+	return []string{fillsSuperuser}
 }
 
 func firstLine(s string) string {
@@ -131,6 +87,70 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+func TestSuperuserFillCensusNamesAPlantedFill(t *testing.T) {
+	const fills = "\trow.Scan(&u.IsSuperuser, &isSuperuser)\n"
+	const planted = "package x\n\nvar early = scan(&isSuperuser)\n\nfunc (s *svc) planted() {\n" + fills +
+		"\trow.Scan(&rolsuper, &superuserCount, &u.SuperUser)\n\tgo func() { _ = f(&u.Superuser) }()\n\tp := &u.IsSuperuser\n" +
+		"\tf(*p, u.IsSuperuser, isSuperuser)\n}\n"
+	root := plantSuperuserTree(t, map[string]string{
+		"internal/x/x.go":          planted,
+		"internal/x/testdata/t.go": "package t\n\nfunc plantedData() {\n" + fills + "}\n",
+		"internal/x/x_test.go":     "package x\n\nfunc plantedTest() {\n" + fills + "}\n",
+		"cmd/c/main.go":            "package main\n\nfunc main() {\n" + fills + "}\n",
+		"other/o.go":               "package other\n\nfunc outside() {\n" + fills + "}\n",
+	})
+	rule := superuserCensusRule(matchSuperuserFill)
+	rule.MinFiles = 0
+	rows := map[string]astcensus.Row{
+		astcensus.Key("cmd/c/main.go", "main", fillsSuperuser): {
+			Count: 2, Why: "planted and listed",
+		},
+	}
+	problems, err := astcensus.CheckProblems(root, rule, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		astcensus.Key("internal/x/testdata/t.go", "plantedData", fillsSuperuser) + ": found 2, no row",
+		astcensus.Key("internal/x/x.go", "svc.planted", fillsSuperuser) + ": found 5, no row",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
+}
+
+func TestWideUsersReadCensusNamesAPlantedRead(t *testing.T) {
+	const wide = "\t_ = \"SELECT * FROM users WHERE id = $1\"\n"
+	const planted = "package x\n\ntype T struct {\n\tA bool `sql:\"u.*\"`\n}\n\nvar q = \"SELECT * FROM users\"\n\n" +
+		"func planted() {\n" + wide + "\t_ = `SELECT u.*\nFROM users u`\n\t_ = \"SELECT id, email FROM users\"\n" +
+		"\t_ = \"RETURNING id\"\n\t_ = \"SELECT * FROM organizations\"\n}\n"
+	root := plantSuperuserTree(t, map[string]string{
+		"internal/x/x.go":          planted,
+		"internal/x/testdata/t.go": "package t\n\nfunc plantedData() {\n" + wide + "}\n",
+		"internal/x/x_test.go":     "package x\n\nfunc plantedTest() {\n" + wide + "}\n",
+		"cmd/c/main.go":            "package main\n\nfunc main() {\n" + wide + "}\n",
+		"other/o.go":               "package other\n\nfunc outside() {\n" + wide + "}\n",
+	})
+	rule := superuserCensusRule(matchWideUsersRead)
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selectAll := wideReadOfUsers + `"SELECT * FROM users WHERE id = $1"`
+	want := []string{
+		astcensus.Key("cmd/c/main.go", "main", selectAll) + ": found 1, no row",
+		astcensus.Key("internal/x/testdata/t.go", "plantedData", selectAll) + ": found 1, no row",
+		astcensus.Key("internal/x/x.go", "<decl>", wideReadOfUsers+`"SELECT * FROM users"`) + ": found 1, no row",
+		astcensus.Key("internal/x/x.go", "<decl>", wideReadOfUsers+"`sql:\"u.*\"`") + ": found 1, no row",
+		astcensus.Key("internal/x/x.go", "planted", selectAll) + ": found 1, no row",
+		astcensus.Key("internal/x/x.go", "planted", wideReadOfUsers+"`SELECT u.*") + ": found 1, no row",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
 }
 
 // The census probes see the shapes they name, and only those.
@@ -152,11 +172,14 @@ func f(row Row, u *User) {
 	row.Scan(&active, &isSuperuser)
 	row.Scan(&u.IsSuperuser, &u.Superuser, &u.Email)
 }`
-	file, err := parser.ParseFile(token.NewFileSet(), "p.go", src, parser.SkipObjectResolution)
+	root := plantSuperuserTree(t, map[string]string{"internal/p/p.go": src, "cmd/c/main.go": "package main\n"})
+	rule := superuserCensusRule(matchSuperuserFill)
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := superuserFills(file); got["f"] != 3 || len(got) != 1 {
-		t.Errorf("superuserFills = %v, want f: 3", got)
+	if want := []string{astcensus.Key("internal/p/p.go", "f", fillsSuperuser) + ": found 3, no row"}; !slices.Equal(problems, want) {
+		t.Errorf("problems %q, want exactly %q", problems, want)
 	}
 }

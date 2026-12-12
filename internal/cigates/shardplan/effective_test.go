@@ -453,3 +453,26 @@ func TestWeightsEffectiveWritesTheUnroundedShareAsTheRowWeight(t *testing.T) {
 		t.Errorf("artifact-origin rows %q, want %q", got, want)
 	}
 }
+
+// CHAOS-15209 S3c PR3a review r1 P2-1: the form band is SharesSumLow .. SharesSumHigh x the package weight, both ends included,
+// compared in hundredths as the share sum is (round2): 0.8 x 3 is 2.4000000000000004 in float64, so a sum of exactly 2.4 must
+// pass. 1.25 x pw is exact in float64; the high end is pinned beside it.
+func TestWeightsEffectiveAcceptsASumExactlyAtEitherEndOfTheFormBand(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, pkg, shares, source string }{
+		{"exactly the low end", "a\t3\t0\t3.00\n", "a\tTestA1\t1\t0\t1.20\na\tTestA2\t1\t0\t1.20\n", "a\tartifact\tstreak 3 age 0"},
+		{"one hundredth under the low end", "a\t3\t0\t3.00\n", "a\tTestA1\t1\t0\t1.20\na\tTestA2\t1\t0\t1.19\n", "a\tcommitted\tform shares 2.39 package 3"},
+		{"exactly the high end", "a\t3\t0\t3.00\n", "a\tTestA1\t2\t0\t1.25\na\tTestA2\t3\t0\t2.50\n", "a\tartifact\tstreak 3 age 0"},
+		{"one hundredth over the high end", "a\t3\t0\t3.00\n", "a\tTestA1\t2\t0\t1.25\na\tTestA2\t3\t0\t2.51\n", "a\tcommitted\tform shares 3.76 package 3"},
+	} {
+		out := effective(t, shardplan.EffectiveConfig{
+			Artifact: artifactTables(tc.pkg, "", ""),
+			Splits:   tbl("splits.tsv", "a\t2\n"),
+			Shares:   true,
+			V2:       v2Tables(tc.shares, "a\tyes\t3\t0\t1.00\n"),
+		})
+		if got := dataRows(out[shardplan.EffectiveSplitSource]); len(got) != 1 || got[0] != tc.source {
+			t.Errorf("%s: split source %q, want %q", tc.name, got, tc.source)
+		}
+	}
+}

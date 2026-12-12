@@ -492,6 +492,30 @@ func TestGateCensusPlantsAreSeen(t *testing.T) {
 			astcensus.Key("internal/z/z.go", "Use", "plant_alpha")+": found 1, no row",
 			astcensus.Key("internal/z/z.go", "<decl>", "plant_alpha")+": found 1, no row")
 	})
+	t.Run("a removed gate call fails its own function's row when another function shares the family and key", func(t *testing.T) {
+		rel := "internal/x/x.go"
+		gated := func(name string) string {
+			return "func " + name + "(ctx Ctx, db DB, org string) {\n\tlicensing.OrgHasFeature(ctx, db, org, plantFeature)\n}\n"
+		}
+		bare := func(name string) string {
+			return "func " + name + "(ctx Ctx, db DB, org string) {\n}\n"
+		}
+		rowOf := func(fn string) string {
+			return astcensus.Key(rel, fn, "gate:OrgHasFeature:plant_alpha")
+		}
+		rows := map[string]astcensus.Row{
+			rowOf("First"):  {Count: 1, Why: "the gate call"},
+			rowOf("Second"): {Count: 1, Why: "the gate call"},
+		}
+		intact := plantHeader + gated("First") + "\n" + gated("Second")
+		wantProblems(t, plantProblems(t, map[string]string{rel: intact}, rows))
+		removed := plantHeader + gated("First") + "\n" + bare("Second")
+		got := plantProblems(t, map[string]string{rel: removed}, rows)
+		wantProblems(t, got, rowOf("Second")+": row (the gate call) matches no site")
+		if strings.Contains(strings.Join(got, "\n"), rowOf("First")) {
+			t.Errorf("problems = %q, name the intact function's row", got)
+		}
+	})
 	t.Run("a walk under its floors is a finding", func(t *testing.T) {
 		root := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {

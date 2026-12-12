@@ -1,21 +1,35 @@
 package authconfig
 
 import (
+	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"io/fs"
+	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/auth/ownedswitch"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
 )
 
-// usersOwnedCensusMin is the fewest production files each root must hold, so a scan that read (nearly) nothing fails.
-var usersOwnedCensusMin = map[string]int{"internal/auth": 350, "cmd/auth-migrate": 10, "cmd/auth-service": 1, "internal/storage/postgres/authschema": 20}
+const (
+	notOwnedName       = "users-not-owned name "
+	namesIgnoredMetric = "names IgnoredMetric"
+	callsWarnInvalid   = "calls WarnInvalidOwnedSwitches "
+)
+
+// usersOwnedCensusRules are the roots both censuses read, one Rule per root, so each root keeps its own floor: a root
+// that read (nearly) nothing fails even when the others are full.
+var usersOwnedCensusRules = []astcensus.Rule{
+	{Dirs: []string{"internal/auth"}, MinFiles: 350},
+	{Dirs: []string{"cmd/auth-migrate"}, MinFiles: 10},
+	{Dirs: []string{"cmd/auth-service"}, MinFiles: 1},
+	{Dirs: []string{"internal/storage/postgres/authschema"}, MinFiles: 20},
+}
 
 // notOwnedNames are the names of the deleted users-not-owned branches: the store switches, the refusal, the users
 // guard, the 503 credentials stub, the grants switch and the flip-back retention of the grants pass.
@@ -27,196 +41,225 @@ var notOwnedNames = map[string]bool{
 	"excuseRetained": true,
 }
 
-type usersOwnedCensus struct {
-	files    map[string]int
-	notOwned []string
-}
-
-func declName(decl ast.Decl) string {
-	switch d := decl.(type) {
-	case *ast.FuncDecl:
-		return d.Name.Name
-	case *ast.GenDecl:
-		return d.Tok.String()
-	}
-	return ""
-}
-
-func scanUsersOwnedCensus(t *testing.T, root string) usersOwnedCensus {
-	t.Helper()
-	census := usersOwnedCensus{files: map[string]int{}}
-	fset := token.NewFileSet()
-	for _, dir := range []string{"internal/auth", "cmd/auth-migrate", "cmd/auth-service", "internal/storage/postgres/authschema"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() && d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			rel, err := filepath.Rel(root, path)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
-			file, err := parser.ParseFile(fset, path, nil, 0)
-			if err != nil {
-				return err
-			}
-			census.files[dir]++
-			inSession := file.Name.Name == "session"
-			for _, decl := range file.Decls {
-				selected := map[*ast.Ident]bool{}
-				ast.Inspect(decl, func(node ast.Node) bool {
-					switch n := node.(type) {
-					case *ast.SelectorExpr:
-						selected[n.Sel] = true
-						x, _ := n.X.(*ast.Ident)
-						switch {
-						case n.Sel.Name == "ErrNotOwned" && x != nil && x.Name == "session":
-						case notOwnedNames[n.Sel.Name]:
-							census.notOwned = append(census.notOwned, rel+":"+strconv.Itoa(fset.Position(n.Pos()).Line)+" "+n.Sel.Name)
-						}
-					case *ast.Ident:
-						if selected[n] {
-							return true
-						}
-						switch {
-						case n.Name == "ErrNotOwned" && inSession:
-						case notOwnedNames[n.Name]:
-							census.notOwned = append(census.notOwned, rel+":"+strconv.Itoa(fset.Position(n.Pos()).Line)+" "+n.Name)
-						}
-					}
-					return true
-				})
-			}
-			return nil
-		})
+// usersOwnedProblems scans each rule with match, checks its floor, and checks the sites of all rules against rows.
+func usersOwnedProblems(
+	root string, rules []astcensus.Rule, match func(*ast.File, []ast.Node) []string, rows map[string]astcensus.Row,
+) ([]string, error) {
+	found := map[string]int{}
+	var problems []string
+	for _, rule := range rules {
+		rule.Match = match
+		sites, files, err := astcensus.Scan(root, rule)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
+		}
+		if files < rule.MinFiles {
+			problems = append(problems, fmt.Sprintf(
+				"scanned %d production files under %s, want at least %d: the census would pass vacuously",
+				files, strings.Join(rule.Dirs, ","), rule.MinFiles))
+		}
+		for key, n := range sites {
+			found[key] += n
 		}
 	}
-	return census
+	return append(problems, astcensus.Problems(found, rows)...), nil
+}
+
+func checkUsersOwnedCensus(t *testing.T, match func(*ast.File, []ast.Node) []string, rows map[string]astcensus.Row) {
+	t.Helper()
+	root, err := moduleroot.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems, err := usersOwnedProblems(root, usersOwnedCensusRules, match, rows)
+	if err != nil {
+		t.Fatalf("ast census: %v", err)
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+}
+
+// matchNotOwnedName finds a notOwnedNames identifier, as a selector or alone, but session.ErrNotOwned and ErrNotOwned
+// inside package session.
+func matchNotOwnedName(f *ast.File, stack []ast.Node) []string {
+	ident, ok := stack[len(stack)-1].(*ast.Ident)
+	if !ok || ident == f.Name || !notOwnedNames[ident.Name] {
+		return nil
+	}
+	if sel, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && sel.Sel == ident {
+		if x, ok := sel.X.(*ast.Ident); ok && x.Name == "session" && ident.Name == "ErrNotOwned" {
+			return nil
+		}
+		return []string{notOwnedName + ident.Name}
+	}
+	if ident.Name == "ErrNotOwned" && f.Name.Name == "session" {
+		return nil
+	}
+	return []string{notOwnedName + ident.Name}
 }
 
 // auth-service, auth-migrate and their libraries hold no users-not-owned branch: no store switch, no ErrNotOwned refusal
 // outside the platform-roles one of the session package, no users guard and no caller of the 503 credentials stub. The
 // one reader of AUTH_USERS_OWNED is checked by internal/platform/usersownedswitch.
 func TestNoUsersNotOwnedBranchInAuthServiceAndAuthMigrate(t *testing.T) {
-	census := scanUsersOwnedCensus(t, filepath.Join("..", "..", ".."))
-	for dir, min := range usersOwnedCensusMin {
-		if census.files[dir] < min {
-			t.Fatalf("scanned %d production files under %s, want at least %d: the census would pass vacuously", census.files[dir], dir, min)
-		}
+	checkUsersOwnedCensus(t, matchNotOwnedName, nil)
+}
+
+func TestUsersNotOwnedCensusNamesAPlantedBranch(t *testing.T) {
+	root := plantUsersOwnedTree(t, map[string]string{
+		"internal/auth/x/x.go": "package x\n\nfunc planted() {\n\t_ = store.OwnsUsers\n\t_ = UsersOwned\n\t_ = session.ErrNotOwned\n" +
+			"\t_ = other.ErrNotOwned\n\t_ = ErrNotOwned\n\t_ = usersOwned.Field\n\t_ = OwnsUsersX\n}\n",
+		"internal/auth/session/s.go":                "package session\n\nfunc plantedSession() {\n\t_ = ErrNotOwned\n\t_ = session.ErrNotOwned\n\t_ = DeferNarrowing\n}\n",
+		"internal/auth/usersowned/p.go":             "package usersOwned\n",
+		"internal/auth/x/x_test.go":                 "package x\n\nvar _ = OwnsUsers\n",
+		"internal/auth/x/testdata/t.go":             "package t\n\nvar _ = OwnsUsers\n",
+		"cmd/auth-migrate/m.go":                     "package main\n\nvar ownsUsers = 1\n",
+		"cmd/auth-service/main.go":                  "package main\n\nfunc main() {\n\texcuseRetained()\n}\n",
+		"cmd/other/o.go":                            "package main\n\nvar _ = OwnsUsers\n",
+		"internal/storage/postgres/authschema/a.go": "package authschema\n\ntype T struct{ UsersOwnedByAuth bool }\n",
+	})
+	problems, err := usersOwnedProblems(root, plantedUsersOwnedRules(map[string]int{"cmd/auth-service": 2}), matchNotOwnedName, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, use := range census.notOwned {
-		t.Errorf("%s: a users-not-owned branch name; users are always owned", use)
+	want := []string{
+		"scanned 1 production files under cmd/auth-service, want at least 2: the census would pass vacuously",
+		astcensus.Key("cmd/auth-migrate/m.go", "<decl>", notOwnedName+"ownsUsers") + ": found 1, no row",
+		astcensus.Key("cmd/auth-service/main.go", "main", notOwnedName+"excuseRetained") + ": found 1, no row",
+		astcensus.Key("internal/auth/session/s.go", "plantedSession", notOwnedName+"DeferNarrowing") + ": found 1, no row",
+		astcensus.Key("internal/auth/x/x.go", "planted", notOwnedName+"ErrNotOwned") + ": found 2, no row",
+		astcensus.Key("internal/auth/x/x.go", "planted", notOwnedName+"OwnsUsers") + ": found 1, no row",
+		astcensus.Key("internal/auth/x/x.go", "planted", notOwnedName+"UsersOwned") + ": found 1, no row",
+		astcensus.Key("internal/auth/x/x.go", "planted", notOwnedName+"usersOwned") + ": found 1, no row",
+		astcensus.Key("internal/storage/postgres/authschema/a.go", "<decl>", notOwnedName+"UsersOwnedByAuth") + ": found 1, no row",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
 	}
 }
 
-// ownedSwitchWarnCallers are the only calls of authconfig.WarnInvalidOwnedSwitches, by file|declaration, the count
-// argument and the switch names: auth-service ticks the counter, auth-migrate (no metrics provider) writes the WARN
-// only, and every name is an authconfig switch constant, so the counter's name label holds one of three values.
-var ownedSwitchWarnCallers = []string{
-	"cmd/auth-migrate/main.go|execute count=false names=EnvSSOProvidersOwned,EnvOrgWritesOwned",
-	"internal/auth/authruntime/runtime.go|Execute count=true names=EnvSSOProvidersOwned,EnvOrgWritesOwned,EnvSSODomainProofs",
+// matchOwnedSwitchCounter finds a call of WarnInvalidOwnedSwitches, with its count argument and switch names in the
+// kind, and a name of the counter: its literal value or an IgnoredMetric or OwnedSwitchIgnoredMetric identifier.
+func matchOwnedSwitchCounter(f *ast.File, stack []ast.Node) []string {
+	switch n := stack[len(stack)-1].(type) {
+	case *ast.BasicLit:
+		if value, err := strconv.Unquote(n.Value); n.Kind == token.STRING && err == nil && strings.Contains(value, ownedswitch.IgnoredMetric) {
+			return []string{namesIgnoredMetric}
+		}
+	case *ast.Ident:
+		if n != f.Name && (n.Name == "IgnoredMetric" || n.Name == "OwnedSwitchIgnoredMetric") {
+			return []string{namesIgnoredMetric}
+		}
+	case *ast.CallExpr:
+		name := ""
+		switch fun := n.Fun.(type) {
+		case *ast.SelectorExpr:
+			name = fun.Sel.Name
+		case *ast.Ident:
+			name = fun.Name
+		}
+		if name != "WarnInvalidOwnedSwitches" {
+			return nil
+		}
+		count := "?"
+		if len(n.Args) > 2 {
+			if id, ok := n.Args[2].(*ast.Ident); ok {
+				count = id.Name
+			}
+		}
+		var names []string
+		for _, arg := range n.Args[min(3, len(n.Args)):] {
+			sel, ok := arg.(*ast.SelectorExpr)
+			if !ok {
+				names = append(names, "?")
+				continue
+			}
+			names = append(names, sel.Sel.Name)
+		}
+		return []string{callsWarnInvalid + "count=" + count + " names=" + strings.Join(names, ",")}
+	}
+	return nil
+}
+
+// ownedSwitchCounterSites are the only calls of authconfig.WarnInvalidOwnedSwitches, with the count argument and the
+// switch names: auth-service ticks the counter, auth-migrate (no metrics provider) writes the WARN only, and every name
+// is an authconfig switch constant, so the counter's name label holds one of three values. The ownedswitch package
+// (its constant and ownedswitch.Warn) is the only code that names the counter.
+var ownedSwitchCounterSites = map[string]astcensus.Row{
+	astcensus.Key("cmd/auth-migrate/main.go", "execute", callsWarnInvalid+"count=false names=EnvSSOProvidersOwned,EnvOrgWritesOwned"): {
+		Count: 1, Why: "auth-migrate has no metrics provider: it writes the WARN only",
+	},
+	astcensus.Key("internal/auth/authruntime/runtime.go", "Execute",
+		callsWarnInvalid+"count=true names=EnvSSOProvidersOwned,EnvOrgWritesOwned,EnvSSODomainProofs"): {
+		Count: 1, Why: "auth-service ticks the counter for its three owned switches",
+	},
+	astcensus.Key("internal/auth/ownedswitch/ownedswitch.go", "<decl>", namesIgnoredMetric): {
+		Count: 2, Why: "the counter's name constant and its value",
+	},
+	astcensus.Key("internal/auth/ownedswitch/ownedswitch.go", "Warn", namesIgnoredMetric): {
+		Count: 2, Why: "ownedswitch.Warn registers and names the counter",
+	},
 }
 
 // One writer of auth_owned_switch_ignored_total: the ownedswitch package (its constant and ownedswitch.Warn) is the only
 // code that names the counter (its constant or its literal), and WarnInvalidOwnedSwitches is called once by auth-service
 // (counting) and once by auth-migrate (WARN only). platformrole's owned_parse census pins every ownedswitch.Warn caller.
 func TestOnlyWarnInvalidOwnedSwitchesWritesTheOwnedSwitchCounter(t *testing.T) {
-	root := filepath.Join("..", "..", "..")
-	files := map[string]int{}
-	var callers, namers []string
-	fset := token.NewFileSet()
-	for _, dir := range []string{"internal/auth", "cmd/auth-migrate", "cmd/auth-service", "internal/storage/postgres/authschema"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() && d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			rel, err := filepath.Rel(root, path)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
-			file, err := parser.ParseFile(fset, path, nil, 0)
-			if err != nil {
-				return err
-			}
-			files[dir]++
-			for _, decl := range file.Decls {
-				owner := rel + "|" + declName(decl)
-				ast.Inspect(decl, func(node ast.Node) bool {
-					switch n := node.(type) {
-					case *ast.BasicLit:
-						if value, err := strconv.Unquote(n.Value); n.Kind == token.STRING && err == nil && strings.Contains(value, ownedswitch.IgnoredMetric) {
-							namers = append(namers, owner)
-						}
-					case *ast.Ident:
-						if n.Name == "IgnoredMetric" || n.Name == "OwnedSwitchIgnoredMetric" {
-							namers = append(namers, owner)
-						}
-					case *ast.CallExpr:
-						name := ""
-						switch fun := n.Fun.(type) {
-						case *ast.SelectorExpr:
-							name = fun.Sel.Name
-						case *ast.Ident:
-							name = fun.Name
-						}
-						if name == "WarnInvalidOwnedSwitches" {
-							count := "?"
-							if len(n.Args) > 2 {
-								if id, ok := n.Args[2].(*ast.Ident); ok {
-									count = id.Name
-								}
-							}
-							var names []string
-							for _, arg := range n.Args[min(3, len(n.Args)):] {
-								sel, ok := arg.(*ast.SelectorExpr)
-								if !ok {
-									names = append(names, "?")
-									continue
-								}
-								names = append(names, sel.Sel.Name)
-							}
-							callers = append(callers, owner+" count="+count+" names="+strings.Join(names, ","))
-						}
-					}
-					return true
-				})
-			}
-			return nil
-		})
-		if err != nil {
+	checkUsersOwnedCensus(t, matchOwnedSwitchCounter, ownedSwitchCounterSites)
+}
+
+func TestOwnedSwitchCounterCensusNamesAPlantedWriter(t *testing.T) {
+	const metric = "auth_owned_switch_ignored_total"
+	root := plantUsersOwnedTree(t, map[string]string{
+		"cmd/auth-migrate/main.go": "package main\n\nfunc execute() {\n\tauthconfig.WarnInvalidOwnedSwitches(lookup, logger, false, " +
+			"authconfig.EnvSSOProvidersOwned, authconfig.EnvOrgWritesOwned)\n}\n",
+		"internal/auth/authruntime/runtime.go": "package authruntime\n\nfunc Execute() {\n\tauthconfig.WarnInvalidOwnedSwitches(l, logger, true, " +
+			"authconfig.EnvSSOProvidersOwned, authconfig.EnvOrgWritesOwned, authconfig.EnvSSODomainProofs)\n}\n",
+		"internal/auth/ownedswitch/ownedswitch.go": "package ownedswitch\n\nconst IgnoredMetric = \"" + metric + "\"\n\n" +
+			"func Warn() {\n\tcount(IgnoredMetric)\n\tlog(IgnoredMetric + \" counter\")\n}\n",
+		"internal/auth/x/x.go": "package x\n\nfunc (s *svc) planted() {\n\tWarnInvalidOwnedSwitches(l, logger, yes(), EnvA, authconfig.EnvB)\n" +
+			"\t_ = \"a " + metric + " b\"\n\t_ = metrics.OwnedSwitchIgnoredMetric\n\t_ = IgnoredMetricX\n\t_ = \"auth_owned_switch\"\n}\n",
+		"cmd/auth-service/main.go":                  "package main\n\nvar short = f(authconfig.WarnInvalidOwnedSwitches(l))\n",
+		"internal/auth/x/x_test.go":                 "package x\n\nvar _ = IgnoredMetric\n",
+		"internal/auth/x/testdata/t.go":             "package t\n\nvar _ = IgnoredMetric\n",
+		"internal/other/o.go":                       "package other\n\nvar _ = IgnoredMetric\n",
+		"internal/storage/postgres/authschema/a.go": "package authschema\n\nvar _ = \"auth_owned_switch\"\n",
+	})
+	problems, err := usersOwnedProblems(root, plantedUsersOwnedRules(nil), matchOwnedSwitchCounter, ownedSwitchCounterSites)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		astcensus.Key("cmd/auth-service/main.go", "<decl>", callsWarnInvalid+"count=? names=") + ": found 1, no row",
+		astcensus.Key("internal/auth/x/x.go", "svc.planted", callsWarnInvalid+"count=? names=?,EnvB") + ": found 1, no row",
+		astcensus.Key("internal/auth/x/x.go", "svc.planted", namesIgnoredMetric) + ": found 2, no row",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
+}
+
+// plantedUsersOwnedRules are the census rules with the floors of floors (0 for a root it does not name).
+func plantedUsersOwnedRules(floors map[string]int) []astcensus.Rule {
+	rules := slices.Clone(usersOwnedCensusRules)
+	for i := range rules {
+		rules[i].MinFiles = floors[rules[i].Dirs[0]]
+	}
+	return rules
+}
+
+func plantUsersOwnedTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, source := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(source), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for dir, min := range usersOwnedCensusMin {
-		if files[dir] < min {
-			t.Fatalf("scanned %d production files under %s, want at least %d: the census would pass vacuously", files[dir], dir, min)
-		}
-	}
-	sort.Strings(callers)
-	if strings.Join(callers, ",") != strings.Join(ownedSwitchWarnCallers, ",") {
-		t.Errorf("authconfig.WarnInvalidOwnedSwitches is called from %v, want only %v", callers, ownedSwitchWarnCallers)
-	}
-	for _, namer := range namers {
-		if !strings.HasPrefix(namer, "internal/auth/ownedswitch/ownedswitch.go|") {
-			t.Errorf("%s names %s; only ownedswitch.Warn writes it", namer, ownedswitch.IgnoredMetric)
-		}
-	}
-	if len(namers) == 0 {
-		t.Errorf("no declaration names %s: the census read nothing", ownedswitch.IgnoredMetric)
-	}
+	return root
 }

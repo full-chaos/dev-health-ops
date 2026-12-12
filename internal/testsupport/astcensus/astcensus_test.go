@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -207,15 +208,24 @@ func TestFuncNameNamesMethodsByReceiver(t *testing.T) {
 	}
 }
 
-func TestImportNameReadsTheLocalName(t *testing.T) {
-	f := parseSrc(t, "package a\n\nimport (\n\tal \"example.com/x/aliased\"\n\t\"example.com/x/plain\"\n)\n")
-	for path, want := range map[string]string{
-		"example.com/x/aliased": "al",
-		"example.com/x/plain":   "plain",
-		"example.com/x/absent":  "",
+func TestImportNamesReadsEveryLocalName(t *testing.T) {
+	f := parseSrc(t, "package a\n\nimport (\n\t\"example.com/x/plain\"\n\tal \"example.com/x/aliased\"\n\t\"example.com/x/twice\"\n\tagain \"example.com/x/twice\"\n\t. \"example.com/x/dotted\"\n\t_ \"example.com/x/blank\"\n\t\"example.com/y/other\"\n)\n")
+	for _, tc := range []struct {
+		path  string
+		names []string
+		dot   bool
+	}{
+		{"example.com/x/plain", []string{"plain"}, false},
+		{"example.com/x/aliased", []string{"al"}, false},
+		{"example.com/x/twice", []string{"twice", "again"}, false},
+		{"example.com/x/dotted", nil, true},
+		{"example.com/x/blank", nil, false},
+		{"example.com/y/other", []string{"other"}, false},
+		{"example.com/x/absent", nil, false},
 	} {
-		if got := ImportName(f, path); got != want {
-			t.Errorf("ImportName(%q) = %q, want %q", path, got, want)
+		names, dot := ImportNames(f, tc.path)
+		if !slices.Equal(names, tc.names) || dot != tc.dot {
+			t.Errorf("ImportNames(%q) = %q, %v; want %q, %v", tc.path, names, dot, tc.names, tc.dot)
 		}
 	}
 }

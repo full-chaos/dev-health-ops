@@ -6,8 +6,10 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
@@ -25,23 +27,51 @@ var scopeRule = astcensus.Rule{
 	Match:    matchScopeCall,
 }
 
+// packageFuncs is every exported package-level func of pepgate: the names a dot-import file calls bare.
+var packageFuncs = sync.OnceValue(func() map[string]bool {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		panic(err)
+	}
+	funcs := map[string]bool{}
+	fset := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			panic(err)
+		}
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.IsExported() {
+				funcs[fn.Name.Name] = true
+			}
+		}
+	}
+	return funcs
+})
+
 func matchScopeCall(f *ast.File, stack []ast.Node) []string {
 	call, ok := stack[len(stack)-1].(*ast.CallExpr)
 	if !ok {
 		return nil
 	}
-	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-	if !ok {
-		return nil
+	switch fun := ast.Unparen(call.Fun).(type) {
+	case *ast.SelectorExpr:
+		pkg, ok := ast.Unparen(fun.X).(*ast.Ident)
+		if !ok {
+			return nil
+		}
+		if names, _ := astcensus.ImportNames(f, importPath); slices.Contains(names, pkg.Name) {
+			return []string{"call pepgate." + fun.Sel.Name}
+		}
+	case *ast.Ident:
+		if _, dot := astcensus.ImportNames(f, importPath); dot && packageFuncs()[fun.Name] {
+			return []string{"call pepgate." + fun.Name}
+		}
 	}
-	pkg, ok := ast.Unparen(sel.X).(*ast.Ident)
-	if !ok {
-		return nil
-	}
-	if local := astcensus.ImportName(f, importPath); local == "" || pkg.Name != local {
-		return nil
-	}
-	return []string{"call pepgate." + sel.Sel.Name}
+	return nil
 }
 
 // scopeSites is the closed list of production call sites that build a scope, one row per enclosing function and
@@ -126,6 +156,47 @@ func TestScopeCensusNamesAnUnknownConstructor(t *testing.T) {
 	key := astcensus.Key("internal/x/x.go", "Planted", "call pepgate.Other")
 	if len(problems) != 1 || !strings.Contains(problems[0], key) {
 		t.Fatalf("problems = %q, want exactly one naming %q", problems, key)
+	}
+}
+
+// A dot import calls a constructor bare and a second import name calls it through that name: both build a scope.
+func TestScopeCensusNamesADotImportAndASecondImportName(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "internal", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{
+		"dot.go":    "package x\n\nimport . \"" + importPath + "\"\n\nfunc local() {}\n\nfunc Dotted() {\n\tLegacy(\"o\")\n\tlocal()\n}\n",
+		"second.go": "package x\n\nimport (\n\t\"" + importPath + "\"\n\tscope \"" + importPath + "\"\n)\n\nfunc Second() {\n\tpepgate.Organization(\"o\")\n\tscope.Allowlist(\"o\", nil)\n}\n",
+	}
+	for name, src := range sources {
+		if err := os.WriteFile(filepath.Join(root, "internal", "x", name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := scopeRule
+	rule.Dirs = []string{"internal/x"}
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		astcensus.Key("internal/x/dot.go", "Dotted", "call pepgate.Legacy"),
+		astcensus.Key("internal/x/second.go", "Second", "call pepgate.Organization"),
+		astcensus.Key("internal/x/second.go", "Second", "call pepgate.Allowlist"),
+	}
+	if len(problems) != len(keys) {
+		t.Fatalf("problems = %q, want exactly %d (the bare call of local is no scope)", problems, len(keys))
+	}
+	for _, key := range keys {
+		found := false
+		for _, problem := range problems {
+			found = found || strings.Contains(problem, key)
+		}
+		if !found {
+			t.Errorf("no problem names %q in %q", key, problems)
+		}
 	}
 }
 

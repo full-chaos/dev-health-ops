@@ -445,3 +445,88 @@ func TestTheApartRuleKeepsListedPartsOffEachOthersShards(t *testing.T) {
 		}
 	}
 }
+
+// CHAOS-15354: the test plan sat a few seconds under plannedWallCap, so one row less in ci/go_test_split_weights.tsv (16 s)
+// re-cut it to 648 s on test shard 1/13. Each row is removed in turn and the legs are planned in this process with the real
+// tables: every shard must keep the wall model. A row whose removal leaves its package fewer rows than parts is skipped: the cut
+// refuses that table on its own.
+func TestTheTestPlanKeepsTheWallModelWhenAnyOneSplitWeightRowIsRemoved(t *testing.T) {
+	t.Parallel()
+	mod, pkgs := goList(t)
+	root := repoRoot(t)
+	text := func(b []byte, err error) string {
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	serial := serialHeavyKey(t, mod)
+	c := shardplan.Config{Mod: mod, Count: strconv.Itoa(shardCount), Chain: "1", Defw: "1", Serial: serial}
+	c.Weights = shardplan.Table{Path: "ci/go_test_weights.tsv", Text: text(os.ReadFile(filepath.Join(root, "ci", "go_test_weights.tsv")))}
+	c.Pin = shardplan.Table{Path: "ci/go_test_pins.tsv", Text: text(os.ReadFile(filepath.Join(root, "ci", "go_test_pins.tsv")))}
+	c.Splits = shardplan.Table{Path: "ci/go_test_splits.tsv", Text: text(os.ReadFile(filepath.Join(root, "ci", "go_test_splits.tsv")))}
+	c.Tests = shardplan.Table{Path: "ci/go_test_split_weights.tsv", Text: text(os.ReadFile(filepath.Join(root, "ci", "go_test_split_weights.tsv")))}
+	c.Tapart = shardplan.Table{Path: "ci/go_test_apart.tsv", Text: text(os.ReadFile(filepath.Join(root, "ci", "go_test_apart.tsv")))}
+	weights := map[string]int{}
+	for _, r := range weightRows(t) {
+		weights[r.pkg] = r.seconds
+	}
+	splits, rows := splitRows(t), splitWeightRows(t)
+	input := strings.Join(pkgs, "\n") + "\n"
+	lines := strings.SplitAfter(c.Tests.Text, "\n")
+	planned, over := 0, 0
+	for i, line := range lines {
+		row := strings.TrimSuffix(line, "\n")
+		f := strings.Split(row, "\t")
+		if len(f) != 3 || strings.HasPrefix(row, "#") {
+			continue
+		}
+		left := map[string]map[string]int{}
+		for key, tests := range rows {
+			left[key] = tests
+		}
+		left[f[0]] = map[string]int{}
+		for name, s := range rows[f[0]] {
+			if name != f[1] {
+				left[f[0]][name] = s
+			}
+		}
+		if len(left[f[0]]) < splits[f[0]] {
+			continue
+		}
+		rc := c
+		rc.Tests.Text = strings.Join(lines[:i], "") + strings.Join(lines[i+1:], "")
+		partWeights := withPartWeights(weights, derivedPartWeights(left, splits, weights))
+		var shards []chainLoad
+		for k := 1; k <= shardCount; k++ {
+			rc.Shard = strconv.Itoa(k)
+			r := shardplan.Plan(rc, input)
+			if err := planErr(r); err != nil {
+				t.Fatalf("without row %q: test shard %d/%d: %v", row, k, shardCount, err)
+			}
+			var items []planItem
+			for _, l := range strings.Split(strings.TrimSpace(r.Stdout), "\n") {
+				if l == "" {
+					continue
+				}
+				fl := strings.Split(l, "\t")
+				it := planItem{key: keyOf(mod, fl[0])}
+				if len(fl) == 3 {
+					it.part, _ = strconv.Atoi(fl[1])
+					it.parts, _ = strconv.Atoi(fl[2])
+				}
+				items = append(items, it)
+			}
+			shards = append(shards, chainLoadOf(items, partWeights, serial))
+		}
+		planned++
+		if d := chainPlanDefects(shards, plannedWallCap); len(d) > 0 {
+			over++
+			t.Errorf("without row %q:\n%s", row, strings.Join(d, "\n"))
+		}
+	}
+	if planned == 0 {
+		t.Fatal("no row of ci/go_test_split_weights.tsv was planned")
+	}
+	t.Logf("%d one-row removals planned, %d over the wall model", planned, over)
+}

@@ -91,6 +91,9 @@ func TestTheCensusFindsEveryFormOfAReferenceToNew(t *testing.T) {
 		"a call":           {`package p; import "` + acrmintImportPath + `"; var _, _ = acrmint.New(acrmint.Config{})`, found},
 		"a function value": {`package p; import "` + acrmintImportPath + `"; var f = acrmint.New`, found},
 		"an alias":         {`package p; import m "` + acrmintImportPath + `"; var f = m.New`, found},
+		"a blank first":    {`package p; import (_ "` + acrmintImportPath + `"; "` + acrmintImportPath + `"); var f = acrmint.New`, found},
+		"two aliases":      {`package p; import (a "` + acrmintImportPath + `"; b "` + acrmintImportPath + `"); var f = b.New`, found},
+		"a dot import":     {`package p; import . "` + acrmintImportPath + `"; var f = New`, found},
 		"the checker":      {`package p; import "` + acrmintImportPath + `"; var c = acrmint.PGImpersonation{}`, nil},
 		"another New":      {`package p; import "errors"; var e = errors.New("x")`, nil},
 	} {

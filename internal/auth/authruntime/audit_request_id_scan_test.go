@@ -35,7 +35,7 @@ func matchAuditEventLiteral(f *ast.File, stack []ast.Node) []string {
 	if !ok || selector.Sel.Name != "AuditEvent" {
 		return nil
 	}
-	if pkg, ok := selector.X.(*ast.Ident); !ok || !slices.Contains(auditImportNames(f), pkg.Name) {
+	if pkg, ok := ast.Unparen(selector.X).(*ast.Ident); !ok || !slices.Contains(auditImportNames(f), pkg.Name) {
 		return nil
 	}
 	for _, element := range literal.Elts {
@@ -153,5 +153,40 @@ func TestAuditRequestIDCensusNamesAPlantedEvent(t *testing.T) {
 	}
 	if !slices.Equal(problems, want) {
 		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
+}
+
+func TestAuditRequestIDCensusLooksThroughParentheses(t *testing.T) {
+	const imports = "import (\n\t\"github.com/full-chaos/dev-health-ops/internal/audit\"\n\tother \"example.com/audit\"\n)\n\n"
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"parenthesized package with RequestID", "return (audit).AuditEvent{RequestID: r}", auditEventWithRequestID, 1},
+		{"parenthesized package without RequestID", "return (audit).AuditEvent{Action: a}", auditEventNoRequestID, 1},
+		{"doubly parenthesized package", "return ((audit)).AuditEvent{}", auditEventNoRequestID, 1},
+		{"plain package control", "return audit.AuditEvent{}", auditEventNoRequestID, 1},
+		{"parenthesized other package control", "return (other).AuditEvent{}", "", 0},
+		{"parenthesized other type control", "return (audit).Event{}", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantCensusTree(t, map[string]string{
+				"internal/auth/session/x.go": "package session\n\n" + imports + "func planted() any {\n\t" + tc.body + "\n}\n",
+			})
+			rule := auditRequestIDRule
+			rule.Dirs = []string{"internal/auth/session"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found > 0 {
+				want = []string{astcensus.Key("internal/auth/session/x.go", "planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"}
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
 	}
 }

@@ -43,12 +43,20 @@ func matchHS256Verify(_ *ast.File, stack []ast.Node) []string {
 	return nil
 }
 
-// calleeOf is the call whose callee is the node on top of stack, nil when the node is held as a value.
+// calleeOf is the call whose callee is the node on top of stack, through the parentheses around it; nil when the node is
+// held as a value.
 func calleeOf(stack []ast.Node) *ast.CallExpr {
-	if len(stack) < 2 {
+	top := len(stack) - 1
+	for top > 0 {
+		if _, ok := stack[top-1].(*ast.ParenExpr); !ok {
+			break
+		}
+		top--
+	}
+	if top == 0 {
 		return nil
 	}
-	if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok && call.Fun == stack[len(stack)-1] {
+	if call, ok := stack[top-1].(*ast.CallExpr); ok && call.Fun == stack[top] {
 		return call
 	}
 	return nil
@@ -133,6 +141,47 @@ func TestHS256VerifyCensusNamesEveryReferenceForm(t *testing.T) {
 		{"WithValidMethods EdDSA call control", "jwt.WithValidMethods([]string{\"EdDSA\"})", "", 0},
 		{"unqualified CheckClaims control", "CheckClaims()\n\tuse(CheckClaims)", "", 0},
 		{"other method value control", "use(v.Check)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantCensusTree(t, map[string]string{
+				"internal/a/a.go": "package a\n\nfunc planted(v verifier) {\n\t" + tc.body + "\n}\n",
+			})
+			rule := hs256VerifyRule
+			rule.Dirs = []string{"internal"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.found == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/a/a.go", "planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}
+
+func TestHS256VerifyCensusLooksThroughParentheses(t *testing.T) {
+	const hs = "[]string{\"HS256\"}"
+	const eddsa = "[]string{\"EdDSA\"}"
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"parenthesized CheckClaims callee", "(v.CheckClaims)()", callsCheckClaims, 1},
+		{"parenthesized CheckClaims receiver", "(v).CheckClaims()", callsCheckClaims, 1},
+		{"parenthesized WithValidMethods HS256 call", "(jwt.WithValidMethods)(" + hs + ")", acceptsHS256, 1},
+		{"doubly parenthesized WithValidMethods HS256 call", "((jwt.WithValidMethods))(" + hs + ")", acceptsHS256, 1},
+		{"parenthesized WithValidMethods EdDSA call control", "(jwt.WithValidMethods)(" + eddsa + ")", "", 0},
+		{"doubly parenthesized WithValidMethods EdDSA call control", "((jwt.WithValidMethods))(" + eddsa + ")", "", 0},
+		{"parenthesized unqualified CheckClaims control", "(CheckClaims)()", "", 0},
+		{"parenthesized other method control", "(v.Check)()", "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := plantCensusTree(t, map[string]string{

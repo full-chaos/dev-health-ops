@@ -52,7 +52,7 @@ func matchWithoutFeed(f *ast.File, stack []ast.Node) []string {
 		}
 		return []string{namesWithoutFeed}
 	case *ast.CallExpr:
-		id, ok := n.Fun.(*ast.Ident)
+		id, ok := ast.Unparen(n.Fun).(*ast.Ident)
 		if !ok || id.Name != "authorizeRoutes" || len(n.Args) <= 6 || f.Name.Name != "authruntime" {
 			return nil
 		}
@@ -108,5 +108,39 @@ func TestWithoutFeedCensusNamesAPlantedCaller(t *testing.T) {
 	}
 	if !slices.Equal(problems, want) {
 		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
+}
+
+func TestWithoutFeedCensusLooksThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"parenthesized authorizeRoutes callee with a wrap", "(authorizeRoutes)(1, 2, 3, 4, 5, 6, 7)", callsAuthorizeWithWrap, 1},
+		{"doubly parenthesized authorizeRoutes callee with a wrap", "((authorizeRoutes))(1, 2, 3, 4, 5, 6, 7)", callsAuthorizeWithWrap, 1},
+		{"plain authorizeRoutes call with a wrap control", "authorizeRoutes(1, 2, 3, 4, 5, 6, 7)", callsAuthorizeWithWrap, 1},
+		{"parenthesized authorizeRoutes callee without a wrap control", "(authorizeRoutes)(1, 2, 3, 4, 5, 6)", "", 0},
+		{"parenthesized AuthorizeRoutesWithoutFeed callee", "(AuthorizeRoutesWithoutFeed)(1)", namesWithoutFeed, 1},
+		{"parenthesized qualified AuthorizeRoutesWithoutFeed callee", "(authruntime.AuthorizeRoutesWithoutFeed)(1)", namesWithoutFeed, 1},
+		{"parenthesized other callee control", "(other)(1, 2, 3, 4, 5, 6, 7)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantCensusTree(t, map[string]string{
+				authruntimeDir + "/x.go": "package authruntime\n\nfunc planted() {\n\t" + tc.body + "\n}\n",
+			})
+			rule := withoutFeedRule
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found > 0 {
+				want = []string{astcensus.Key(authruntimeDir+"/x.go", "planted", tc.kind) + ": found 1, no row"}
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
 	}
 }

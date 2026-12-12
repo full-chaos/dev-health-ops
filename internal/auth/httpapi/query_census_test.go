@@ -29,12 +29,20 @@ func matchQueryRead(_ *ast.File, stack []ast.Node) []string {
 	return nil
 }
 
-// calleeOf is the call whose callee is the node on top of stack, nil when the node is held as a value.
+// calleeOf is the call whose callee is the node on top of stack, through the parentheses around it; nil when the node is
+// held as a value.
 func calleeOf(stack []ast.Node) *ast.CallExpr {
-	if len(stack) < 2 {
+	top := len(stack) - 1
+	for top > 0 {
+		if _, ok := stack[top-1].(*ast.ParenExpr); !ok {
+			break
+		}
+		top--
+	}
+	if top == 0 {
 		return nil
 	}
-	if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok && call.Fun == stack[len(stack)-1] {
+	if call, ok := stack[top-1].(*ast.CallExpr); ok && call.Fun == stack[top] {
 		return call
 	}
 	return nil
@@ -104,16 +112,17 @@ func TestQueryReadCensusNamesAPlantedRead(t *testing.T) {
 func queryReadKind(sel *ast.SelectorExpr, call *ast.CallExpr) string {
 	switch sel.Sel.Name {
 	case "Query":
-		if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "URL" && (call == nil || len(call.Args) == 0) {
+		recv, star := receiverOf(sel.X)
+		if inner, ok := recv.(*ast.SelectorExpr); ok && inner.Sel.Name == "URL" && (call == nil || len(call.Args) == 0 || star) {
 			return "URL.Query()"
 		}
 	case "ParseQuery":
-		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "url" {
+		if pkg, ok := ast.Unparen(sel.X).(*ast.Ident); ok && pkg.Name == "url" {
 			if call == nil {
 				return "ParseQuery(RawQuery)"
 			}
 			if len(call.Args) == 1 {
-				if arg, ok := call.Args[0].(*ast.SelectorExpr); ok && arg.Sel.Name == "RawQuery" {
+				if arg, ok := ast.Unparen(call.Args[0]).(*ast.SelectorExpr); ok && arg.Sel.Name == "RawQuery" {
 					return "ParseQuery(RawQuery)"
 				}
 			}
@@ -122,6 +131,21 @@ func queryReadKind(sel *ast.SelectorExpr, call *ast.CallExpr) string {
 		return sel.Sel.Name
 	}
 	return ""
+}
+
+// receiverOf is x without its parentheses and dereferences; star is true when it had a dereference: (*url.URL).Query is a
+// method expression, whose first argument is the receiver, so its arguments are not the method's.
+func receiverOf(x ast.Expr) (recv ast.Expr, star bool) {
+	for {
+		switch n := x.(type) {
+		case *ast.ParenExpr:
+			x = n.X
+		case *ast.StarExpr:
+			x, star = n.X, true
+		default:
+			return x, star
+		}
+	}
 }
 
 func TestQueryReadCensusNamesEveryReferenceForm(t *testing.T) {
@@ -144,6 +168,51 @@ func TestQueryReadCensusNamesEveryReferenceForm(t *testing.T) {
 		{"other package ParseQuery value control", "use(other.ParseQuery)", "", 0},
 		{"ParseQuery of a variable control", "_, _ = url.ParseQuery(raw)", "", 0},
 		{"unqualified Query control", "_ = Query(r)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantCensusTree(t, map[string]string{
+				"internal/api/a.go": "package a\n\nfunc (h handler) planted() {\n\t" + tc.body + "\n}\n",
+			})
+			rule := queryReadRule
+			rule.Dirs = []string{"internal/api"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.found == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/api/a.go", "handler.planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}
+
+func TestQueryReadCensusLooksThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"parenthesized URL.Query callee", "_ = (r.URL.Query)()", "URL.Query()", 1},
+		{"parenthesized URL base", "_ = (r.URL).Query()", "URL.Query()", 1},
+		{"parenthesized callee of a parenthesized base", "_ = ((r.URL).Query)()", "URL.Query()", 1},
+		{"URL.Query method expression called", "_ = (*url.URL).Query(u)", "URL.Query()", 1},
+		{"URL.Query method expression value", "use((*url.URL).Query)", "URL.Query()", 1},
+		{"dereferenced URL base", "_ = (*r.URL).Query()", "URL.Query()", 1},
+		{"parenthesized url package", "_, _ = (url).ParseQuery(r.URL.RawQuery)", "ParseQuery(RawQuery)", 1},
+		{"parenthesized ParseQuery callee", "_, _ = (url.ParseQuery)(r.URL.RawQuery)", "ParseQuery(RawQuery)", 1},
+		{"parenthesized RawQuery argument", "_, _ = url.ParseQuery((r.URL.RawQuery))", "ParseQuery(RawQuery)", 1},
+		{"parenthesized ParseQuery callee of a variable control", "_, _ = (url.ParseQuery)(raw)", "", 0},
+		{"parenthesized url package of a variable control", "_, _ = (url).ParseQuery(raw)", "", 0},
+		{"parenthesized other package control", "_, _ = (other).ParseQuery(r.URL.RawQuery)", "", 0},
+		{"parenthesized other Query control", "_ = (u.Query)()", "", 0},
+		{"other method expression control", "_ = (*other.T).Query(u)", "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := plantCensusTree(t, map[string]string{

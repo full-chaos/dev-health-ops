@@ -54,7 +54,7 @@ func matchPlatformAction(_ *ast.File, stack []ast.Node) []string {
 	}
 	// A decision names its action in the first argument: a Holds call, or a platform
 	// wrap of a route (WrapPlatform, WrapAdminOr and the body-first forms).
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok || !actionTakingCalls[sel.Sel.Name] || (sel.Sel.Name == "Holds" && len(call.Args) != 1) {
 		return nil
 	}
@@ -66,7 +66,7 @@ func matchPlatformAction(_ *ast.File, stack []ast.Node) []string {
 	if actionLastCalls[sel.Sel.Name] {
 		actionArg = call.Args[len(call.Args)-1]
 	}
-	switch arg := actionArg.(type) {
+	switch arg := ast.Unparen(actionArg).(type) {
 	case *ast.Ident:
 		name = arg.Name
 	case *ast.SelectorExpr:
@@ -257,5 +257,42 @@ func TestTheCrossCheckJoinsADecidingMethodOfEveryReceiverForm(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("problems %q, want exactly %q", got, want)
+	}
+}
+
+func TestPlatformActionCensusLooksThroughParentheses(t *testing.T) {
+	orgs := decidesBy + "admin.orgs"
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"parenthesized Holds callee", "(p.Holds)(ActionAdminOrgs)", orgs, 1},
+		{"parenthesized Holds receiver", "(p).Holds(ActionAdminOrgs)", orgs, 1},
+		{"parenthesized action", "p.Holds((ActionAdminOrgs))", orgs, 1},
+		{"parenthesized qualified action", "p.Holds((rule.ActionAdminOrgs))", orgs, 1},
+		{"parenthesized last action", "policy.HoldsPlatform(ctx, u, (ActionAdminOrgs))", orgs, 1},
+		{"parenthesized callee of a last action", "(policy.HoldsPlatform)(ctx, u, ActionAdminOrgs)", orgs, 1},
+		{"parenthesized non-admin action control", "p.Holds((ActionOrgRead))", "", 0},
+		{"parenthesized other callee control", "(p.Other)(ActionAdminOrgs)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantSuperuserTree(t, map[string]string{
+				"internal/x/x.go": "package x\n\nfunc planted() {\n\t" + tc.body + "\n}\n",
+			})
+			census := superuserCensusRule(matchPlatformAction)
+			census.Dirs = []string{"internal"}
+			census.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, census, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found > 0 {
+				want = []string{astcensus.Key("internal/x/x.go", "planted", tc.kind) + ": found 1, no row"}
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
 	}
 }

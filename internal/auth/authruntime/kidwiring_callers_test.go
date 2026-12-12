@@ -23,7 +23,7 @@ func matchNewAccessIssuerCall(_ *ast.File, stack []ast.Node) []string {
 	if !ok {
 		return nil
 	}
-	if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "newAccessIssuer" {
+	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); !ok || id.Name != "newAccessIssuer" {
 		return nil
 	}
 	return []string{callsNewAccessIssuer}
@@ -66,5 +66,37 @@ func TestNewAccessIssuerCensusNamesAPlantedCaller(t *testing.T) {
 	}
 	if !slices.Equal(problems, want) {
 		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
+}
+
+func TestNewAccessIssuerCensusLooksThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		found      int
+	}{
+		{"parenthesized callee", "_, _ = (newAccessIssuer)(1, 2)", 1},
+		{"doubly parenthesized callee", "_, _ = ((newAccessIssuer))(1, 2)", 1},
+		{"plain call control", "_, _ = newAccessIssuer(1, 2)", 1},
+		{"parenthesized method callee control", "_, _ = (s.newAccessIssuer)(1, 2)", 0},
+		{"parenthesized other callee control", "_, _ = (other)(1, 2)", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantCensusTree(t, map[string]string{
+				authruntimeDir + "/x.go": "package authruntime\n\nfunc planted() {\n\t" + tc.body + "\n}\n",
+			})
+			rule := newAccessIssuerRule
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found > 0 {
+				want = []string{astcensus.Key(authruntimeDir+"/x.go", "planted", callsNewAccessIssuer) + ": found 1, no row"}
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
 	}
 }

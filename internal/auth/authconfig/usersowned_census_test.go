@@ -88,7 +88,7 @@ func matchNotOwnedName(f *ast.File, stack []ast.Node) []string {
 		return nil
 	}
 	if sel, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && sel.Sel == ident {
-		if x, ok := sel.X.(*ast.Ident); ok && x.Name == "session" && ident.Name == "ErrNotOwned" {
+		if x, ok := ast.Unparen(sel.X).(*ast.Ident); ok && x.Name == "session" && ident.Name == "ErrNotOwned" {
 			return nil
 		}
 		return []string{notOwnedName + ident.Name}
@@ -170,13 +170,13 @@ func warnInvalidKind(call *ast.CallExpr) string {
 	}
 	count := "?"
 	if len(call.Args) > 2 {
-		if id, ok := call.Args[2].(*ast.Ident); ok {
+		if id, ok := ast.Unparen(call.Args[2]).(*ast.Ident); ok {
 			count = id.Name
 		}
 	}
 	var names []string
 	for _, arg := range call.Args[min(3, len(call.Args)):] {
-		sel, ok := arg.(*ast.SelectorExpr)
+		sel, ok := ast.Unparen(arg).(*ast.SelectorExpr)
 		if !ok {
 			names = append(names, "?")
 			continue
@@ -186,12 +186,20 @@ func warnInvalidKind(call *ast.CallExpr) string {
 	return callsWarnInvalid + "count=" + count + " names=" + strings.Join(names, ",")
 }
 
-// calleeOf is the call whose callee is the node on top of stack, nil when the node is held as a value.
+// calleeOf is the call whose callee is the node on top of stack, through the parentheses around it; nil when the node is
+// held as a value.
 func calleeOf(stack []ast.Node) *ast.CallExpr {
-	if len(stack) < 2 {
+	top := len(stack) - 1
+	for top > 0 {
+		if _, ok := stack[top-1].(*ast.ParenExpr); !ok {
+			break
+		}
+		top--
+	}
+	if top == 0 {
 		return nil
 	}
-	if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok && call.Fun == stack[len(stack)-1] {
+	if call, ok := stack[top-1].(*ast.CallExpr); ok && call.Fun == stack[top] {
 		return call
 	}
 	return nil
@@ -328,6 +336,50 @@ func TestOwnedSwitchCounterCensusNamesEveryReferenceForm(t *testing.T) {
 			slices.Sort(tc.want)
 			if !slices.Equal(problems, tc.want) && !(len(problems) == 0 && len(tc.want) == 0) {
 				t.Fatalf("problems = %q, want exactly %q", problems, tc.want)
+			}
+		})
+	}
+}
+
+func TestUsersOwnedCensusesLookThroughParentheses(t *testing.T) {
+	const called = callsWarnInvalid + "count=true names=EnvA,EnvB"
+	for _, tc := range []struct {
+		name, src, kind string
+		match           func(*ast.File, []ast.Node) []string
+		found           int
+	}{
+		{"parenthesized session base control", "_ = (session).ErrNotOwned", "", matchNotOwnedName, 0},
+		{"doubly parenthesized session base control", "_ = ((session)).ErrNotOwned", "", matchNotOwnedName, 0},
+		{"parenthesized other base", "_ = (other).ErrNotOwned", notOwnedName + "ErrNotOwned", matchNotOwnedName, 1},
+		{"plain session base control", "_ = session.ErrNotOwned", "", matchNotOwnedName, 0},
+		{"parenthesized selector callee", "(authconfig.WarnInvalidOwnedSwitches)(l, logger, true, authconfig.EnvA, authconfig.EnvB)", called,
+			matchOwnedSwitchCounter, 1},
+		{"parenthesized unqualified callee", "(WarnInvalidOwnedSwitches)(l, logger, true, authconfig.EnvA, authconfig.EnvB)", called,
+			matchOwnedSwitchCounter, 1},
+		{"parenthesized receiver", "(authconfig).WarnInvalidOwnedSwitches(l, logger, true, authconfig.EnvA, authconfig.EnvB)", called,
+			matchOwnedSwitchCounter, 1},
+		{"parenthesized count argument", "authconfig.WarnInvalidOwnedSwitches(l, logger, (true), authconfig.EnvA, authconfig.EnvB)", called,
+			matchOwnedSwitchCounter, 1},
+		{"parenthesized name arguments", "authconfig.WarnInvalidOwnedSwitches(l, logger, true, (authconfig.EnvA), ((authconfig.EnvB)))", called,
+			matchOwnedSwitchCounter, 1},
+		{"plain call control", "authconfig.WarnInvalidOwnedSwitches(l, logger, true, authconfig.EnvA, authconfig.EnvB)", called,
+			matchOwnedSwitchCounter, 1},
+		{"parenthesized other callee control", "(authconfig.WarnOther)(l, logger, true, authconfig.EnvA)", "", matchOwnedSwitchCounter, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantUsersOwnedTree(t, map[string]string{
+				"internal/auth/x/x.go": "package x\n\nfunc planted() {\n\t" + tc.src + "\n}\n",
+			})
+			problems, err := usersOwnedProblems(root, plantedUsersOwnedRules(nil)[:1], tc.match, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found > 0 {
+				want = []string{astcensus.Key("internal/auth/x/x.go", "planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"}
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
 			}
 		})
 	}

@@ -428,7 +428,8 @@ func plantedLower() string {
 
 // A remover whose verb sits in another literal of the same call, a parenthesized + chain or a format argument
 // is found, upper or lower case; an ALTER TABLE that adds a column is no remover, even when a DELETE word sits
-// in the body of its if (the read stops at the statement).
+// in the body of its if (with the ALTER in the if init or in the condition) or in a function literal argument
+// of its call (the read stops at the statement and skips function literals).
 func TestTeamRepoOwnershipRemoverCensusReadsTheEnclosingCall(t *testing.T) {
 	root := writeTeamRepoOwnershipPlant(t, map[string]string{
 		"planted_remover_call.go": `package providersync
@@ -463,6 +464,20 @@ func plantedAddThenDeleteWord(exec func(string) error, table string) error {
 		return fmt.Errorf("delete: %v", err)
 	}
 	return nil
+}
+
+func plantedAddInConditionThenDeleteWord(exec func(string) error, table string) error {
+	if exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN x UInt8", table)) != nil {
+		return fmt.Errorf("delete")
+	}
+	if exec("ALTER TABLE "+table+" ADD COLUMN y UInt8") != nil {
+		return fmt.Errorf("delete")
+	}
+	return nil
+}
+
+func plantedAddWithDeleteInFuncLit(run func(string, func() error) error, table string) error {
+	return run(fmt.Sprintf("ALTER TABLE %s ADD COLUMN x UInt8", table), func() error { return fmt.Errorf("delete") })
 }
 `,
 	})

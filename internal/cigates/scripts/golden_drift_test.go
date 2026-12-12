@@ -3,6 +3,7 @@ package scripts_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -155,6 +156,52 @@ func TestGoldenDriftRegistryMatchesRealTests(t *testing.T) {
 	}
 }
 
+// realGoPassThrough is a fake go's line that hands env, build and list to the real go with the test's caches: shardplan_bin of
+// ci/check_go.sh keys and builds its program with them.
+func realGoPassThrough(t *testing.T) string {
+	t.Helper()
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(realGo, "env", "GOCACHE", "GOMODCACHE", "GOPATH").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(dirs) != 3 {
+		t.Fatalf("go env GOCACHE GOMODCACHE GOPATH printed %q", out)
+	}
+	return "case \"$1\" in env | build | list) exec env GOCACHE='" + dirs[0] + "' GOMODCACHE='" + dirs[1] + "' GOPATH='" + dirs[2] + "' '" +
+		realGo + "' \"$@\" ;; esac\n"
+}
+
+// withRealGo puts realGoPassThrough after the first line (the #!) of a fake go.
+func withRealGo(t *testing.T, fake string) []byte {
+	first, rest, _ := strings.Cut(fake, "\n")
+	return []byte(first + "\n" + realGoPassThrough(t) + rest)
+}
+
+// bashDir is the directory of the bash that runs the test: the nested bash of ci/check_go.sh needs a bash with BASHPID.
+func bashDir(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Dir(p)
+}
+
+// sha256sumDir is the directory of the sha256sum on the test's PATH: shardplan_bin keys its build with it.
+func sha256sumDir(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("sha256sum")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Dir(p)
+}
+
 const fakeGo = `#!/bin/bash
 echo "go $*" >> "${FAKE_GO_LOG}"
 last="${@: -1}"
@@ -168,7 +215,7 @@ esac
 func runGoldenDrift(t *testing.T, rows string, mode, failPkg string) (cmdResult, string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(fakeGo), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go"), withRealGo(t, fakeGo), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	rf := filepath.Join(t.TempDir(), "rows.tsv")
@@ -176,7 +223,7 @@ func runGoldenDrift(t *testing.T, rows string, mode, failPkg string) (cmdResult,
 		t.Fatal(err)
 	}
 	logf := filepath.Join(t.TempDir(), "go.log")
-	res := cmdSpec{dir: t.TempDir(), env: []string{"PATH=" + dir + ":/usr/bin:/bin", "FAKE_GO_LOG=" + logf, "FAKE_GO_MODE=" + mode, "FAKE_GO_FAIL_PKG=" + failPkg}}.run("bash", filepath.Join(repoRoot(t), "ci", "check_golden_drift.sh"), "run", rf)
+	res := cmdSpec{dir: t.TempDir(), env: []string{"PATH=" + dir + ":" + bashDir(t) + ":/usr/bin:/bin:" + sha256sumDir(t), "FAKE_GO_LOG=" + logf, "FAKE_GO_MODE=" + mode, "FAKE_GO_FAIL_PKG=" + failPkg}}.run("bash", filepath.Join(repoRoot(t), "ci", "check_golden_drift.sh"), "run", rf)
 	b, _ := os.ReadFile(logf)
 	return res, string(b)
 }
@@ -519,7 +566,7 @@ func TestGoldenDriftRunFollowsTheJobBudget(t *testing.T) {
 	rows := "VERDICT select 1 of 1\nROW\tinternal/adminops\t^TestA$\n"
 	run := func(nowOffset int) (cmdResult, string) {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "go"), []byte(fakeGo), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "go"), withRealGo(t, fakeGo), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		rf := filepath.Join(t.TempDir(), "rows.tsv")
@@ -527,7 +574,7 @@ func TestGoldenDriftRunFollowsTheJobBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		logf := filepath.Join(t.TempDir(), "go.log")
-		env := []string{"PATH=" + dir + ":/usr/bin:/bin", "FAKE_GO_LOG=" + logf, "FAKE_GO_MODE=pass",
+		env := []string{"PATH=" + dir + ":" + bashDir(t) + ":/usr/bin:/bin:" + sha256sumDir(t), "FAKE_GO_LOG=" + logf, "FAKE_GO_MODE=pass",
 			"CHECK_GO_JOB_CAP_MIN=25", fmt.Sprintf("CHECK_GO_JOB_START=%d", t0), fmt.Sprintf("CHECK_GO_NOW_EPOCH=%d", t0+nowOffset)}
 		res := cmdSpec{dir: t.TempDir(), env: env}.run("bash", filepath.Join(repoRoot(t), "ci", "check_golden_drift.sh"), "run", rf)
 		b, _ := os.ReadFile(logf)
@@ -557,7 +604,7 @@ func TestGoldenDriftRowsShareOneJobStart(t *testing.T) {
 	const t0 = 1700000000
 	run := func(rows string) (cmdResult, []string, string) {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "go"), []byte(clockFakeGo), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "go"), withRealGo(t, clockFakeGo), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		work := t.TempDir()
@@ -573,7 +620,7 @@ func TestGoldenDriftRowsShareOneJobStart(t *testing.T) {
 			}
 		}
 		logf := filepath.Join(work, "go.log")
-		env := []string{"PATH=" + dir + ":/usr/bin:/bin", "FAKE_GO_LOG=" + logf, "CHECK_GO_JOB_CAP_MIN=25", "CHECK_GO_NOW_EPOCH_FILE=" + clock,
+		env := []string{"PATH=" + dir + ":" + bashDir(t) + ":/usr/bin:/bin:" + sha256sumDir(t), "FAKE_GO_LOG=" + logf, "CHECK_GO_JOB_CAP_MIN=25", "CHECK_GO_NOW_EPOCH_FILE=" + clock,
 			"FAKE_ADVANCE=1200", "GITHUB_ENV=" + ghEnv}
 		res := cmdSpec{dir: t.TempDir(), env: env}.run("bash", filepath.Join(repoRoot(t), "ci", "check_golden_drift.sh"), "run", rf)
 		raw, _ := os.ReadFile(logf)

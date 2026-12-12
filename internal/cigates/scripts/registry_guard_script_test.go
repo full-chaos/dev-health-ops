@@ -167,7 +167,7 @@ const venueFakeGo = `#!/usr/bin/env bash
 case "$1" in
   version) echo "go version __GO_TOOLCHAIN__ linux/amd64"; exit 0 ;;
   env) echo "${FAKE_GOROOT}"; exit 0 ;;
-  run) exec "__REAL_GO__" "$@" ;;
+  run | build) exec "__REAL_GO__" "$@" ;;
 esac
 pattern="" ; pkg=""
 while [ "$#" -gt 0 ]; do

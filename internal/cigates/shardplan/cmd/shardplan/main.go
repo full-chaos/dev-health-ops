@@ -456,9 +456,15 @@ func runJobTimeout(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 	constMin := fs.String("min", "", "the constant -timeout of the call, in minutes")
 	capMin := fs.String("cap", "", "the job cap in minutes (CHECK_GO_JOB_CAP_MIN); empty: no cap")
 	start := fs.String("start", "", "the job start in epoch seconds (CHECK_GO_JOB_START)")
-	now := fs.Int64("now", 0, "the time now in epoch seconds")
+	now := fs.String("now", "", "the time now in epoch seconds")
 	ci := fs.String("ci", "", "1 in CI (GITHUB_ACTIONS=true), where no cap refuses; else 0")
 	if !parse(fs, args, stderr) || !zeroOrOne("shardplan job-timeout", "-ci", *ci, stderr) {
+		return 2
+	}
+	nowSet := false
+	fs.Visit(func(f *flag.Flag) { nowSet = nowSet || f.Name == "now" })
+	if !nowSet {
+		fmt.Fprintln(stderr, "shardplan job-timeout: -now is required")
 		return 2
 	}
 	tmo, err := shardplan.JobTimeout(*constMin, *capMin, *start, *now, *ci == "1")

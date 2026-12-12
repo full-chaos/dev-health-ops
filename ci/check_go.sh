@@ -8,14 +8,76 @@ ROOT="$(cd -- "${SCRIPT_DIR}/.." >/dev/null 2>&1 && pwd -P)"
 GO_TOOLCHAIN="go1.27.5"
 export GOTOOLCHAIN="${GO_TOOLCHAIN}"
 
+die() {
+  printf 'ERROR: %s\n' "$1" >&2
+  exit 2
+}
+
+# --- Ambient-env scrub (CHAOS-3988). ------------------------------------------------
+# This script previously had NO scrub at all -- it inherited the caller's shell
+# environment wholesale into every `go` invocation below. ops/.env's direnv setup
+# exports GO_PROVIDER_ROUTES=all and DEV_HEALTH_ENV=local for local `dev-hops` CLI
+# convenience:
+#   - internal/platform/config (config.go:58-59) reads both directly via
+#     os.LookupEnv to enable the "local all-routes" preset for the Go worker's own
+#     typed config, exercised anywhere `go test ./...` builds that package.
+#   - a live-Python oracle (since deleted) used to shell out to `python3`, whose
+#     side treated the SAME pair as its own "local all-routes" preset, so the two
+#     planners disagreed and the oracle went false-red -- an ambient-env
+#     artifact (CHAOS-3988). See
+#     ci/local_validate.sh's PROXY_OFF for the matching pytest-side scrub and the
+#     fuller incident history (CHAOS-3986, CHAOS-3987, two lanes in one morning on
+#     2026-08-21).
+# Mirrors PROXY_OFF's mechanism exactly (an `env -u` array prefixed onto every
+# invocation) rather than inventing a second one. Applied uniformly to every `go`
+# call in this script, not only the one confirmed offender: none of these gate
+# stages need either var, and CI never sets them, so scrubbing everywhere keeps
+# this script's signal CI-equivalent by construction instead of by memory.
+#
+# GOFLAGS and GOEXPERIMENT are scrubbed for a sharper reason (CHAOS-4778): GOFLAGS
+# is inherited by every `go` invocation, so an ambient `GOFLAGS=-tags=integration`
+# turned `check_go.sh test` -- a verb CI declares container-free -- into a full
+# integration run that starts Testcontainers. A caller's environment must not be
+# able to change which suite a verb runs.
+# CHAOS-11745: GO_TEST_LEG_JSON_DIR and DEV_HEALTH_GO_FRESH_SECURITY belong to the leg: a test that starts check_go.sh as a child
+# must not empty the leg's -json file (its receipt reads it) or run in the leg's merge_group mode.
+GO_ENV_OFF=(env -u GO_PROVIDER_ROUTES -u DEV_HEALTH_ENV -u GOFLAGS -u GOEXPERIMENT -u CHECK_GO_FRESH -u GO_TEST_LEG_JSON_DIR -u GO_TEST_COVER_DIR -u DEV_HEALTH_GO_FRESH_SECURITY)
+
+# shardplan_bin prints the path of internal/cigates/shardplan/cmd/shardplan (the shard planners: plan, cut, providersync, missing-rows,
+# unweighted-slow, test-plan, test-split-rows, test-unweighted-slow, split-manifest, split-plan, integration-check, integration-plan, integration-matrix) built from this tree, building it once per source and Go version, as
+# gotestfuncs_bin builds its tool. The program imports the standard library and internal/cigates/shardplan only
+# (TestTheProgramImportsTheStandardLibraryAndShardplanOnly). A scratch tree without the source builds it from VENUE_PLAN_MODULE.
+SHARDPLAN_BIN=""
+shardplan_bin() {
+  local source="internal/cigates/shardplan/cmd/shardplan" mod key target tmp built
+  if [ -z "${SHARDPLAN_BIN:-}" ]; then
+    mod="${VENUE_PLAN_MODULE:-${ROOT}}"
+    [ -f "${mod}/${source}/main.go" ] || die "${source}/main.go is missing"
+    key="$(cd "${mod}" && { sha256sum internal/cigates/shardplan/*.go "${source}"/*.go; "${GO_ENV_OFF[@]}" GOWORK=off go env GOVERSION; } | sha256sum | cut -c1-16)" \
+      || die "could not key the shardplan build"
+    target="${TMPDIR:-/tmp}/dev-health-shardplan-${key}"
+    if [ ! -x "${target}" ]; then
+      # The name is fixed here: inside the ( ) below BASHPID is the subshell's pid, not this one.
+      tmp="${target}.${BASHPID}"
+      built="$(date +%s)"
+      (cd "${mod}" && "${GO_ENV_OFF[@]}" GOWORK=off go build -mod=readonly -trimpath -o "${tmp}" "./${source}") \
+        || die "go build of ${source} failed"
+      printf 'shardplan build: %ss\n' "$(($(date +%s) - built))" >&2
+      mv -f "${tmp}" "${target}"
+    fi
+    SHARDPLAN_BIN="${target}"
+  fi
+  printf '%s\n' "${SHARDPLAN_BIN}"
+}
+
 # CHAOS-11794: the job deadline. A go test -timeout that is only a constant can sit past the end of the job: a call that starts
 # late in a 25 min job with a 22 min -timeout is cancelled by the job cap before its own timeout prints the goroutines. Every
-# integration go test call takes `job_go_test_timeout N` instead: min(N min, CHECK_GO_JOB_CAP_MIN - elapsed - 3 min) in seconds.
-# CHECK_GO_JOB_CAP_MIN is the job's own timeout-minutes (a job-level env in the workflow; a test pins the two equal). The job
-# start is taken at the first check_go.sh call of the job (CHECK_GO_JOB_START, appended to GITHUB_ENV for the later steps); it
-# misses the checkout and setup steps, which the 3 min margin absorbs. No budget left: a named line and rc 2, never an unbounded
-# call. A hosted run without the cap refuses too; outside CI without the cap the constants apply. CHECK_GO_NOW_EPOCH(_FILE) is a
-# test clock, honoured only when GITHUB_ACTIONS is not true.
+# integration go test call takes `job_go_test_timeout N` instead: min(N min, CHECK_GO_JOB_CAP_MIN - elapsed - 3 min) in seconds,
+# computed by `shardplan job-timeout` (shardplan.JobTimeout). CHECK_GO_JOB_CAP_MIN is the job's own timeout-minutes (a job-level
+# env in the workflow; a test pins the two equal). The job start is taken at the first check_go.sh call of the job
+# (CHECK_GO_JOB_START, appended to GITHUB_ENV for the later steps); it misses the checkout and setup steps, which the 3 min margin
+# absorbs. No budget left: a named line and rc 2, never an unbounded call. A hosted run without the cap refuses too; outside CI
+# without the cap the constants apply. CHECK_GO_NOW_EPOCH(_FILE) is a test clock, honoured only when GITHUB_ACTIONS is not true.
 job_budget_init() {
   [ -n "${CHECK_GO_JOB_CAP_MIN:-}" ] || return 0
   if [ -z "${CHECK_GO_JOB_START:-}" ]; then
@@ -49,24 +111,11 @@ job_budget_remaining() {
 }
 
 job_go_test_timeout() {
-  local const_min="${1:-}" cap="${CHECK_GO_JOB_CAP_MIN:-}" remaining secs
-  case "${const_min}" in ''|*[!0-9]*) echo "check_go.sh: job_go_test_timeout needs a whole number of minutes" >&2; return 2 ;; esac
-  if [ -z "${cap}" ]; then
-    if [ "${GITHUB_ACTIONS:-}" = true ]; then
-      echo "check_go.sh: CHECK_GO_JOB_CAP_MIN is not set for a guarded step; the job must carry its own timeout-minutes as that env value, so the go test is not started" >&2
-      return 2
-    fi
-    printf '%ss\n' "$((const_min * 60))"
-    return 0
-  fi
-  remaining="$(job_budget_remaining)" || return 2
-  if [ "${remaining}" -le 0 ]; then
-    echo "check_go.sh: job time budget exhausted before this go test call (its limit is ${const_min}m): cap ${cap}m, elapsed $((cap * 60 - 180 - remaining))s, 3 min kept back; the call is not started" >&2
-    return 2
-  fi
-  secs=$((const_min * 60))
-  [ "${remaining}" -ge "${secs}" ] || secs="${remaining}"
-  printf '%ss\n' "${secs}"
+  local ci=0
+  job_budget_init
+  [ "${GITHUB_ACTIONS:-}" != true ] || ci=1
+  shardplan_bin >/dev/null
+  "${SHARDPLAN_BIN}" job-timeout -min "${1:-}" -cap "${CHECK_GO_JOB_CAP_MIN:-}" -start "${CHECK_GO_JOB_START:-}" -now "$(job_budget_now)" -ci "${ci}"
 }
 
 job_budget_init
@@ -127,36 +176,6 @@ DEV_HEALTH_GO_WORKERSERVICE_TEST_SHARD_MANIFEST="${DEV_HEALTH_GO_WORKERSERVICE_T
 DEV_HEALTH_GO_QAPISERVER_TEST_SHARD_MANIFEST="${DEV_HEALTH_GO_QAPISERVER_TEST_SHARD_MANIFEST:-${ROOT}/ci/go_queryapi_server_test_shards.tsv}"
 DEV_HEALTH_GO_REMAINING_TEST_SHARD_MANIFEST="${DEV_HEALTH_GO_REMAINING_TEST_SHARD_MANIFEST:-${ROOT}/ci/go_remaining_test_shards.tsv}"
 INTEGRATION_CONTAINER_HARNESS="${ROOT}/internal/testsupport/containers/harness.go"
-
-# --- Ambient-env scrub (CHAOS-3988). ------------------------------------------------
-# This script previously had NO scrub at all -- it inherited the caller's shell
-# environment wholesale into every `go` invocation below. ops/.env's direnv setup
-# exports GO_PROVIDER_ROUTES=all and DEV_HEALTH_ENV=local for local `dev-hops` CLI
-# convenience:
-#   - internal/platform/config (config.go:58-59) reads both directly via
-#     os.LookupEnv to enable the "local all-routes" preset for the Go worker's own
-#     typed config, exercised anywhere `go test ./...` builds that package.
-#   - a live-Python oracle (since deleted) used to shell out to `python3`, whose
-#     side treated the SAME pair as its own "local all-routes" preset, so the two
-#     planners disagreed and the oracle went false-red -- an ambient-env
-#     artifact (CHAOS-3988). See
-#     ci/local_validate.sh's PROXY_OFF for the matching pytest-side scrub and the
-#     fuller incident history (CHAOS-3986, CHAOS-3987, two lanes in one morning on
-#     2026-08-21).
-# Mirrors PROXY_OFF's mechanism exactly (an `env -u` array prefixed onto every
-# invocation) rather than inventing a second one. Applied uniformly to every `go`
-# call in this script, not only the one confirmed offender: none of these gate
-# stages need either var, and CI never sets them, so scrubbing everywhere keeps
-# this script's signal CI-equivalent by construction instead of by memory.
-#
-# GOFLAGS and GOEXPERIMENT are scrubbed for a sharper reason (CHAOS-4778): GOFLAGS
-# is inherited by every `go` invocation, so an ambient `GOFLAGS=-tags=integration`
-# turned `check_go.sh test` -- a verb CI declares container-free -- into a full
-# integration run that starts Testcontainers. A caller's environment must not be
-# able to change which suite a verb runs.
-# CHAOS-11745: GO_TEST_LEG_JSON_DIR and DEV_HEALTH_GO_FRESH_SECURITY belong to the leg: a test that starts check_go.sh as a child
-# must not empty the leg's -json file (its receipt reads it) or run in the leg's merge_group mode.
-GO_ENV_OFF=(env -u GO_PROVIDER_ROUTES -u DEV_HEALTH_ENV -u GOFLAGS -u GOEXPERIMENT -u CHECK_GO_FRESH -u GO_TEST_LEG_JSON_DIR -u GO_TEST_COVER_DIR -u DEV_HEALTH_GO_FRESH_SECURITY)
 
 # INTEGRATION_TEST_ENV (CHAOS-6634): environment for the MULTI-PACKAGE
 # `go test -tags=integration pkgA pkgB ...` invocations below (integration and
@@ -799,11 +818,6 @@ usage() {
          signal `ci` cannot be, since `ci` stays PLAN-only by design.'
 }
 
-die() {
-  printf 'ERROR: %s\n' "$1" >&2
-  exit 2
-}
-
 # CHAOS-11725: CHECK_GO_FRESH=1 is for plain local runs: GO_ENV_OFF sets GOFLAGS=-count=1 again after its scrub, so every go
 # call runs its tests and none passes from the test cache (a test that reads a file through a child process, such as helm or
 # bash, otherwise reads "ok (cached)" after an edit of only that file). Refused under CI=true or GITHUB_ACTIONS=true: hosted legs
@@ -1329,32 +1343,6 @@ SHARD_WEIGHTS_G2_RECEIPT=""
 # wall and fails past GO_TEST_SHARD_WALL_FAIL_SECONDS, so a slow runner warns and a shard plan that no longer fits fails.
 GO_TEST_SHARD_WALL_WARN_SECONDS="${GO_TEST_SHARD_WALL_WARN_SECONDS:-600}"
 GO_TEST_SHARD_WALL_FAIL_SECONDS="${GO_TEST_SHARD_WALL_FAIL_SECONDS:-900}"
-
-# shardplan_bin prints the path of internal/cigates/shardplan/cmd/shardplan (the shard planners: plan, cut, providersync, missing-rows,
-# unweighted-slow, test-plan, test-split-rows, test-unweighted-slow, split-manifest, split-plan, integration-check, integration-plan, integration-matrix) built from this tree, building it once per source and Go version, as
-# gotestfuncs_bin builds its tool. The program imports the standard library and internal/cigates/shardplan only
-# (TestTheProgramImportsTheStandardLibraryAndShardplanOnly).
-SHARDPLAN_BIN=""
-shardplan_bin() {
-  local source="internal/cigates/shardplan/cmd/shardplan" key target tmp built
-  if [ -z "${SHARDPLAN_BIN:-}" ]; then
-    [ -f "${ROOT}/${source}/main.go" ] || die "${source}/main.go is missing"
-    key="$(cd "${ROOT}" && { sha256sum internal/cigates/shardplan/*.go "${source}"/*.go; "${GO_ENV_OFF[@]}" GOWORK=off go env GOVERSION; } | sha256sum | cut -c1-16)" \
-      || die "could not key the shardplan build"
-    target="${TMPDIR:-/tmp}/dev-health-shardplan-${key}"
-    if [ ! -x "${target}" ]; then
-      # The name is fixed here: inside the ( ) below BASHPID is the subshell's pid, not this one.
-      tmp="${target}.${BASHPID}"
-      built="$(date +%s)"
-      (cd "${ROOT}" && "${GO_ENV_OFF[@]}" GOWORK=off go build -mod=readonly -trimpath -o "${tmp}" "./${source}") \
-        || die "go build of ${source} failed"
-      printf 'shardplan build: %ss\n' "$(($(date +%s) - built))" >&2
-      mv -f "${tmp}" "${target}"
-    fi
-    SHARDPLAN_BIN="${target}"
-  fi
-  printf '%s\n' "${SHARDPLAN_BIN}"
-}
 
 check_test_shard_args() {
   local shard="${1:-}" count="${2:-}"
@@ -4840,25 +4828,14 @@ check_auth_history() {
 }
 
 # auth_race_timeout_min (CHAOS-12938): the per-package go test -timeout of the auth race leg, in whole minutes: the heaviest race
-# weight (ci/go_race_weights.d) of a package under AUTH_PACKAGES, times 1.5, rounded up, never under 10. The go default of 10 min
-# timed out internal/auth/authapi (hosted race runs of 459 to 600 s). No row under AUTH_PACKAGES refuses: the budget has no source.
+# weight (ci/go_race_weights.d) of a package under AUTH_PACKAGES, times 1.5, rounded up, never under 10, computed by
+# `shardplan auth-race-timeout` (shardplan.AuthRaceTimeoutMin). The go default of 10 min timed out internal/auth/authapi (hosted
+# race runs of 459 to 600 s). No row under AUTH_PACKAGES refuses: the budget has no source.
 auth_race_timeout_min() {
-  local pkg pat rows heaviest
-  local -a pats=()
-  for pkg in "${AUTH_PACKAGES[@]}"; do
-    pat="${pkg#./}"
-    case "${pat}" in */...) pat="${pat%/...}/" ;; *) pat="${pat}"$'\t' ;; esac
-    pats+=("${pat}")
-  done
+  local rows
   rows="$(race_weights_rows)" || return 2
-  heaviest="$(printf '%s\n' "${rows}" | awk -F'\t' -v pats="$(printf '%s\n' "${pats[@]}")" '
-    BEGIN { n = split(pats, p, "\n") }
-    $2 ~ /^[0-9]+$/ { for (i = 1; i <= n; i++) { k = $1 (substr(p[i], length(p[i])) == "\t" ? "\t" : "/"); if (index(k, p[i]) == 1 && $2 + 0 > max) max = $2 + 0 } }
-    END { print max + 0 }')"
-  [ "${heaviest}" -gt 0 ] || die "auth race: no race weight row under AUTH_PACKAGES in ci/go_race_weights.d; the go test -timeout has no source"
-  local min=$(((heaviest * 3 + 119) / 120))
-  [ "${min}" -ge 10 ] || min=10
-  printf '%s\n' "${min}"
+  shardplan_bin >/dev/null
+  printf '%s\n' "${rows}" | "${SHARDPLAN_BIN}" auth-race-timeout -weights /dev/stdin -packages "${AUTH_PACKAGES[*]}"
 }
 
 check_auth_race() {

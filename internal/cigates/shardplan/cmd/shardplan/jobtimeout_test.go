@@ -12,16 +12,24 @@ func TestTheJobTimeoutVerbPrintsTheTimeoutOrTheRefusalLine(t *testing.T) {
 		out, errs string
 		code      int
 	}{
-		{[]string{"-min", "22", "-ci", "0"}, "1320s\n", "", 0},
-		{[]string{"-min", "22", "-ci", "1"}, "", "check_go.sh: CHECK_GO_JOB_CAP_MIN is not set for a guarded step; the job must carry its own timeout-minutes as that env value, so the go test is not started\n", 2},
+		{[]string{"-min", "22", "-now", "1700000000", "-ci", "0"}, "1320s\n", "", 0},
+		{[]string{"-min", "22", "-now", "1700000000", "-ci", "1"}, "", "check_go.sh: CHECK_GO_JOB_CAP_MIN is not set for a guarded step; the job must carry its own timeout-minutes as that env value, so the go test is not started\n", 2},
 		{[]string{"-min", "22", "-cap", "25", "-start", "1700000000", "-now", "1700000600", "-ci", "1"}, "720s\n", "", 0},
 		{[]string{"-min", "22", "-cap", "25", "-start", "1700000000", "-now", "1700001320", "-ci", "0"}, "", "check_go.sh: job time budget exhausted before this go test call (its limit is 22m): cap 25m, elapsed 1320s, 3 min kept back; the call is not started\n", 2},
-		{[]string{"-min", "x", "-ci", "0"}, "", "check_go.sh: job_go_test_timeout needs a whole number of minutes\n", 2},
+		{[]string{"-min", "x", "-now", "1700000000", "-ci", "0"}, "", "check_go.sh: job_go_test_timeout needs a whole number of minutes\n", 2},
 	} {
 		out, errs, code := runVerb(t, "", append([]string{"job-timeout"}, tc.args...)...)
 		if out != tc.out || errs != tc.errs || code != tc.code {
 			t.Errorf("%q: stdout %q, stderr %q, exit %d; want %q, %q, %d", tc.args, out, errs, code, tc.out, tc.errs, tc.code)
 		}
+	}
+}
+
+func TestJobTimeoutWithNoNowRefuses(t *testing.T) {
+	t.Parallel()
+	out, errs, code := runVerb(t, "", "job-timeout", "-min", "22", "-cap", "25", "-start", "1700000000", "-ci", "0")
+	if want := "shardplan job-timeout: -now is required\n"; out != "" || errs != want || code != 2 {
+		t.Errorf("stdout %q, stderr %q, exit %d; want the usage line %q and exit 2", out, errs, code, want)
 	}
 }
 

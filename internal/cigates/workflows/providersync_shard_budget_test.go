@@ -640,6 +640,26 @@ func gitlabCapViolations(t *testing.T, root string) []string {
 	return out
 }
 
+// realGoPassThrough is a fake go's line that hands env, build and list to the real go with the test's caches: shardplan_bin of
+// ci/check_go.sh keys and builds its program with them.
+func realGoPassThrough(t *testing.T) string {
+	t.Helper()
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(realGo, "env", "GOCACHE", "GOMODCACHE", "GOPATH").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(dirs) != 3 {
+		t.Fatalf("go env GOCACHE GOMODCACHE GOPATH printed %q", out)
+	}
+	return "case \"$1\" in env | build | list) exec env GOCACHE='" + dirs[0] + "' GOMODCACHE='" + dirs[1] + "' GOPATH='" + dirs[2] + "' '" +
+		realGo + "' \"$@\" ;; esac\n"
+}
+
 // The freeze workflow's own go test call takes its -timeout from the job budget: six minutes into its 30 min job it gets 1260 s, not 25 min.
 func TestFreezeProviderWorldsCallFollowsTheJobBudget(t *testing.T) {
 	root := repoRoot(t)
@@ -660,7 +680,7 @@ func TestFreezeProviderWorldsCallFollowsTheJobBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		log := filepath.Join(dir, "go.log")
-		fake := "#!/bin/sh\necho \"$*\" >> " + log + "\nexit 0\n"
+		fake := "#!/bin/sh\n" + realGoPassThrough(t) + "echo \"$*\" >> " + log + "\nexit 0\n"
 		if err := writeExecFile(filepath.Join(bin, "go"), []byte(fake), 0o755); err != nil {
 			t.Fatal(err)
 		}

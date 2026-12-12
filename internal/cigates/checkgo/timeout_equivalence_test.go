@@ -11,8 +11,8 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/cigates/shardplan"
 )
 
-// Each row runs through job_go_test_timeout of ci/check_go.sh and through shardplan.JobTimeout: the exit code, the stdout and
-// the refusal line of both are the row's.
+// Each row runs through `check_go.sh job-timeout` (job_go_test_timeout and its shardplan call) and through shardplan.JobTimeout:
+// the exit code, the stdout and the refusal line of both are the row's.
 func TestJobTimeoutEqualsTheShellFunction(t *testing.T) {
 	t.Parallel()
 	t0 := strconv.Itoa(jobDeadlineT0)
@@ -53,14 +53,20 @@ func TestJobTimeoutEqualsTheShellFunction(t *testing.T) {
 		{"a negative remaining refuses", "22", "25", t0, 1500, false, "", exhausted + "1500" + kept},
 		{"0 minutes under a cap", "0", "25", t0, 0, false, "0s", ""},
 		{"a 0 min cap refuses at once", "1", "0", t0, 0, false, "", "check_go.sh: job time budget exhausted before this go test call (its limit is 1m): cap 0m, elapsed 0" + kept},
+		{"minutes with a leading zero", "010", "", "", 0, false, "", noMinutes},
+		{"minutes 08", "08", "", "", 0, false, "", noMinutes},
+		{"minutes over int64", "9223372036854775808", "", "", 0, false, "", noMinutes},
+		{"a cap with a leading zero", "22", "025", t0, 0, false, "", "check_go.sh: CHECK_GO_JOB_CAP_MIN must be a whole number of minutes, got '025'"},
+		{"a cap over int64", "22", "9223372036854775808", t0, 0, false, "", "check_go.sh: CHECK_GO_JOB_CAP_MIN must be a whole number of minutes, got '9223372036854775808'"},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 			now := int64(jobDeadlineT0) + r.at
 			// An empty clock leaves the start empty after job_budget_init: the one way the shell reaches an empty start.
-			clock := ""
-			if r.start != "" {
-				clock = strconv.FormatInt(now, 10)
+			// A row with no cap reads the clock as the -now of the call only.
+			clock := strconv.FormatInt(now, 10)
+			if r.start == "" && r.cap != "" {
+				clock = ""
 			}
 			clockFile := filepath.Join(t.TempDir(), "clock")
 			if err := os.WriteFile(clockFile, []byte(clock), 0o644); err != nil {
@@ -80,11 +86,11 @@ func TestJobTimeoutEqualsTheShellFunction(t *testing.T) {
 			if r.wantErr != "" {
 				wantCode, wantErr = 2, r.wantErr+"\n"
 			}
-			code, out, errText := runJobFn(t, env, "job_go_test_timeout '"+r.min+"'")
+			code, out, errText := runJobTimeoutScript(t, env, r.min)
 			if code != wantCode || out != r.wantOut || errText != wantErr {
 				t.Errorf("job_go_test_timeout: rc %d stdout %q stderr %q; want rc %d stdout %q stderr %q", code, out, errText, wantCode, r.wantOut, wantErr)
 			}
-			goOut, err := shardplan.JobTimeout(r.min, r.cap, r.start, now, r.ci)
+			goOut, err := shardplan.JobTimeout(r.min, r.cap, r.start, strconv.FormatInt(now, 10), r.ci)
 			goCode, goErr := 0, ""
 			if err != nil {
 				goCode, goErr = 2, err.Error()+"\n"
@@ -110,13 +116,14 @@ func scriptPart(t *testing.T, s, start, end string) string {
 	return s[i+1 : i+1+j+len(end)]
 }
 
-// Each row runs through auth_race_timeout_min of ci/check_go.sh (its die, a race_weights_rows printing the row's rows, and
-// AUTH_PACKAGES as the script sets it, or the row's own entries) and through shardplan.AuthRaceTimeoutMin: the exit code, the
-// stdout and the refusal line of both are the row's.
+// Each row runs through auth_race_timeout_min of ci/check_go.sh (its die and shardplan_bin, a race_weights_rows printing the
+// row's rows, and AUTH_PACKAGES as the script sets it, or the row's own entries) and through shardplan.AuthRaceTimeoutMin: the
+// exit code, the stdout and the refusal line of both are the row's.
 func TestAuthRaceTimeoutMinEqualsTheShellFunction(t *testing.T) {
 	t.Parallel()
 	s := readText(t, scriptPath(t, "ci/check_go.sh"))
 	die := scriptPart(t, s, "die() {", "\n}\n")
+	planner := scriptPart(t, s, "SHARDPLAN_BIN=\"\"", "\n}\n") + "SHARDPLAN_BIN=" + strconv.Quote(cellShardplan(t)) + "\n"
 	fn := scriptPart(t, s, "auth_race_timeout_min() {", "\n}\n")
 	array := scriptPart(t, s, "AUTH_PACKAGES=(", "\n)\n")
 	authPackages := strings.Fields(strings.TrimSuffix(strings.TrimPrefix(array, "AUTH_PACKAGES=("), ")\n"))
@@ -159,7 +166,7 @@ func TestAuthRaceTimeoutMinEqualsTheShellFunction(t *testing.T) {
 			if len(r.rows) > 0 {
 				rows = strings.Join(r.rows, "\n") + "\n"
 			}
-			script := "set -uo pipefail\n" + die + "race_weights_rows() { printf '%s' \"${AUTH_ROWS}\"; }\n" + arrayText + fn + "auth_race_timeout_min\n"
+			script := "set -uo pipefail\n" + die + planner + "race_weights_rows() { printf '%s' \"${AUTH_ROWS}\"; }\n" + arrayText + fn + "auth_race_timeout_min\n"
 			cmd := exec.Command("bash", "-c", script)
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "AUTH_ROWS=" + rows}
 			var so, se strings.Builder

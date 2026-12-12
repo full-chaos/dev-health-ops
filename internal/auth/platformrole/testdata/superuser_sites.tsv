@@ -11,53 +11,53 @@
 # carrierElevatedClaims reads the X-DH-Internal-* header carrier's stated superuser flag only to REFUSE it (403 elevated_claim
 # on the MCP and internal listeners; it grants nothing), and annotateCarrierSpan records it as a bounded span attribute.
 # TestEverySuperuserDecisionSiteIsListed holds this list.
-# file	function	reads
-internal/adminops/users.go	runUsersList	1
-internal/api/authprovision/users.go	UsersClient.UpdateUser	2
-internal/api/policy/accessroute.go	Scope.mayImpersonate	1
-internal/api/policy/accessroute_user.go	Authenticator.accessTokenUser	1
-internal/api/policy/principal.go	User.Holds	1
-internal/api/session/login.go	handlers.loginInTx	1
-internal/api/session/onboarding.go	handlers.buildOnboardingState	2
-internal/api/session/routes.go	handlers.me	1
-internal/api/session/routes.go	handlers.switchOrg	1
-internal/api/session/social.go	handlers.socialLogin	1
-internal/api/session/store.go	scanUsers	1
-internal/api/session/store.go	userRow.Holds	1
-internal/api/session/tokens.go	userInfo	1
-internal/apiservice/admin/guards.go	handlers.refuseSuperuserWrite	1
-internal/apiservice/admin/impersonation.go	handlers.startImpersonation	1
-internal/apiservice/admin/impersonation_delegated.go	handlers.startDelegatedImpersonation	1
-internal/apiservice/admin/operator.go	userView	1
-internal/apiservice/admin/store.go	pgStore.userByID	1
-internal/apiservice/admin/users.go	userResponseObject	1
-internal/apiservice/admin/users_owned_forward.go	decideUserUpdate	3
-internal/apiservice/admin/users_owned_forward.go	handlers.createUserInAuth	3
-internal/apiservice/admin/users_owned_forward.go	handlers.deleteUserInAuth	1
-internal/apiservice/admin/users_owned_forward.go	handlers.setUserPasswordInAuth	1
-internal/apiservice/admin/users_owned_forward.go	handlers.updateUserInAuth	3
-internal/apiservice/admin/userstore.go	scanFullUser	1
-internal/auth/authapi/compat.go	refreshUserInfo	1
-internal/auth/authapi/credentials.go	credentialHandlers.changed	1
-internal/auth/authapi/login.go	compatHandlers.loginSucceeded	1
-internal/auth/authapi/login.go	userInfo	1
-internal/auth/authapi/provisioning.go	provisioningHandlers.targetsRule	1
-internal/auth/authapi/social.go	compatHandlers.socialSignedIn	1
-internal/auth/authapi/users.go	PGUsers.StateOn	1
-internal/auth/authapi/users.go	UserState.Holds	1
-internal/auth/decisionstate/decisionstate.go	txReader.principal	1
-internal/auth/decisionstate/decisionstate.go	txReader.Unfed	1
-internal/queryapi/authctx/authctx.go	Claims.Holds	1
-internal/queryapi/datahealth/datahealth.go	Principal.Holds	1
-internal/queryapi/graph/field_precheck.go	-	2
-internal/queryapi/graph/operation_org_guard.go	orglessPlatformCaller	1
-internal/queryapi/graph/schema.resolvers.go	queryResolver.DataHealth	1
-internal/queryapi/graph/schema.resolvers.go	queryResolver.ProductTelemetryPlatformDashboard	1
-internal/queryapi/producttelemetry/platform.go	Principal.Holds	1
-internal/queryapi/principal/edge_access.go	EdgeVerifier.VerifyRouted	1
-internal/queryapi/server/carrier_claims.go	annotateCarrierSpan	1
-internal/queryapi/server/carrier_claims.go	carrierElevatedClaims	1
-internal/queryapi/server/graphql_edge_route.go	authenticateGraphQLEdge	1
-internal/queryapi/server/internal_auth.go	checkEdgeCarrier	2
-internal/testsupport/venueoracle/gosubstrate.go	Venue.mintGo	1
-internal/testsupport/venueoracle/gosubstrate.go	legacyClaims.recordedIdentity	1
+# file	function	reads	reason
+internal/adminops/users.go	runUsersList	1	the operator users list prints the flag as a column (display only)
+internal/api/authprovision/users.go	UsersClient.UpdateUser	2	copies the optional flag into the auth-service users update request (a platform_admin grant or revoke)
+internal/api/policy/accessroute.go	Scope.mayImpersonate	1	claim peek: decides only whether the full user read is needed; it grants nothing
+internal/api/policy/accessroute_user.go	Authenticator.accessTokenUser	1	copies the users row state into the User (carriage)
+internal/api/policy/principal.go	User.Holds	1	derives the platform actions from the flag (rule.Holds)
+internal/api/session/login.go	handlers.loginInTx	1	needs_onboarding of the login response: an org-less superuser skips onboarding (no power)
+internal/api/session/onboarding.go	handlers.buildOnboardingState	2	onboarding next step: a superuser goes to the dashboard (no power)
+internal/api/session/routes.go	handlers.me	1	wire field is_superuser of the /auth/me response
+internal/api/session/routes.go	handlers.switchOrg	1	row scan of the user (Scan destination)
+internal/api/session/social.go	handlers.socialLogin	1	needs_onboarding of the social login response (no power)
+internal/api/session/store.go	scanUsers	1	row scan of users (Scan destination)
+internal/api/session/store.go	userRow.Holds	1	derives the platform actions from the flag (rule.Holds)
+internal/api/session/tokens.go	userInfo	1	wire field is_superuser of the token response user
+internal/apiservice/admin/guards.go	handlers.refuseSuperuserWrite	1	superuser-write guard: only a superuser caller may set the flag or write a superuser target
+internal/apiservice/admin/impersonation.go	handlers.startImpersonation	1	refuses to impersonate a superuser target (403)
+internal/apiservice/admin/impersonation_delegated.go	handlers.startDelegatedImpersonation	1	refuses to impersonate a superuser target (403)
+internal/apiservice/admin/operator.go	userView	1	copies the flag into the operator user view (wire field)
+internal/apiservice/admin/store.go	pgStore.userByID	1	row scan of the target user (Scan destination)
+internal/apiservice/admin/users.go	userResponseObject	1	wire field is_superuser of the admin users response
+internal/apiservice/admin/users_owned_forward.go	decideUserUpdate	3	detects a flag change of the patch against the stored flag
+internal/apiservice/admin/users_owned_forward.go	handlers.createUserInAuth	3	refuses a superuser create while platform roles are not owned, runs the superuser-write guard and forwards the grant
+internal/apiservice/admin/users_owned_forward.go	handlers.deleteUserInAuth	1	stored target flag for the superuser-write guard
+internal/apiservice/admin/users_owned_forward.go	handlers.setUserPasswordInAuth	1	stored target flag for the superuser-write guard
+internal/apiservice/admin/users_owned_forward.go	handlers.updateUserInAuth	3	stored flag and patch for the superuser-write guard; forwards the patch flag while owned
+internal/apiservice/admin/userstore.go	scanFullUser	1	row scan of the full user (Scan destination)
+internal/auth/authapi/compat.go	refreshUserInfo	1	wire field is_superuser of the refresh response user
+internal/auth/authapi/credentials.go	credentialHandlers.changed	1	needs_onboarding of the change-password response (no power)
+internal/auth/authapi/login.go	compatHandlers.loginSucceeded	1	needs_onboarding of the login response (no power)
+internal/auth/authapi/login.go	userInfo	1	wire field is_superuser of the login response user
+internal/auth/authapi/provisioning.go	provisioningHandlers.targetsRule	1	the target's flag, not the caller's power: a superuser target is refused superuser_required
+internal/auth/authapi/social.go	compatHandlers.socialSignedIn	1	needs_onboarding of the social sign-in response (no power)
+internal/auth/authapi/users.go	PGUsers.StateOn	1	row scan of the user state (Scan destination)
+internal/auth/authapi/users.go	UserState.Holds	1	derives the platform actions from the flag (rule.Holds)
+internal/auth/decisionstate/decisionstate.go	txReader.principal	1	maps the flag to the platform_admin role of the decision state
+internal/auth/decisionstate/decisionstate.go	txReader.Unfed	1	carries the flag as the unfed superuser input while platform roles are not owned
+internal/queryapi/authctx/authctx.go	Claims.Holds	1	derives the platform actions from the flag (rule.Holds)
+internal/queryapi/datahealth/datahealth.go	Principal.Holds	1	derives the platform actions from the flag (rule.Holds)
+internal/queryapi/graph/field_precheck.go	<decl>	2	field prechecks copy the claims flag into the datahealth and producttelemetry principals
+internal/queryapi/graph/operation_org_guard.go	orglessPlatformCaller	1	an org-less caller with a platform set and no flag (the flag keeps the older path)
+internal/queryapi/graph/schema.resolvers.go	queryResolver.DataHealth	1	copies the claims flag into the datahealth principal
+internal/queryapi/graph/schema.resolvers.go	queryResolver.ProductTelemetryPlatformDashboard	1	copies the claims flag into the producttelemetry principal
+internal/queryapi/producttelemetry/platform.go	Principal.Holds	1	derives the platform actions from the flag (rule.Holds)
+internal/queryapi/principal/edge_access.go	EdgeVerifier.VerifyRouted	1	an org-less edge caller passes only with the flag (else OrgRequiredError)
+internal/queryapi/server/carrier_claims.go	annotateCarrierSpan	1	records the carrier's stated flag as a bounded span attribute
+internal/queryapi/server/carrier_claims.go	carrierElevatedClaims	1	refuses a carrier that states the flag (403 elevated_claim; grants nothing)
+internal/queryapi/server/graphql_edge_route.go	authenticateGraphQLEdge	1	debug log field is_superuser
+internal/queryapi/server/internal_auth.go	checkEdgeCarrier	2	edge_org_missing refusal unless the flag or a platform set; copies the flag into the claims
+internal/testsupport/venueoracle/gosubstrate.go	Venue.mintGo	1	test support: a frozen venue token named an org-less superuser must carry the flag
+internal/testsupport/venueoracle/gosubstrate.go	legacyClaims.recordedIdentity	1	test support: claim is_superuser of the recorded legacy token

@@ -1,21 +1,16 @@
 package platformrole
 
 import (
-	"bufio"
-	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"sort"
-	"strconv"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/full-chaos/dev-health-ops/internal/testsupport/moduleroot"
+	"github.com/full-chaos/dev-health-ops/internal/testsupport/astcensus"
 )
+
+const namesSuperuserColumn = "names is_superuser"
 
 // TestEveryPublicSuperuserLiteralIsListed is the census of the code that
 // names the public column: every non-test string literal containing
@@ -25,121 +20,58 @@ import (
 // policy's or the minter's switched statements); a new literal fails here
 // until it is classified.
 func TestEveryPublicSuperuserLiteralIsListed(t *testing.T) {
-	root, err := moduleroot.Root()
-	if err != nil {
-		t.Fatal(err)
+	checkSuperuserCensus(t, superuserCensusRule(matchSuperuserLiteral),
+		readCensusRows(t, "superuser_literals.tsv", namesSuperuserColumn),
+		"classify it in testdata/superuser_literals.tsv; a read that decides platform power goes through policy.PlatformRoleRead")
+}
+
+// matchSuperuserLiteral finds a string literal that contains is_superuser.
+// Struct tags and import paths are not counted.
+func matchSuperuserLiteral(_ *ast.File, stack []ast.Node) []string {
+	lit, ok := stack[len(stack)-1].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING || !strings.Contains(lit.Value, "is_superuser") {
+		return nil
 	}
-	listed := readLiteralRows(t)
-	found := map[string]int{}
-	fset := token.NewFileSet()
-	for _, dir := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
-			for function, n := range superuserLiterals(file) {
-				found[rel+"\t"+function] += n
-			}
+	switch parent := stack[len(stack)-2].(type) {
+	case *ast.Field:
+		if parent.Tag == lit {
 			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
 		}
+	case *ast.ImportSpec:
+		return nil
 	}
-	for key, row := range listed {
-		if got := found[key]; got != row.count {
-			t.Errorf("%s: %d is_superuser literals, listed %d (%s): update the census", strings.ReplaceAll(key, "\t", " "), got, row.count, row.kind)
-		}
-	}
-	var unlisted []string
-	for key, n := range found {
-		if _, ok := listed[key]; !ok {
-			unlisted = append(unlisted, fmt.Sprintf("%s\t%d", key, n))
-		}
-	}
-	sort.Strings(unlisted)
-	for _, row := range unlisted {
-		t.Errorf("unlisted is_superuser literal (classify it in testdata/superuser_literals.tsv; a read that decides platform power goes through policy.PlatformRoleRead): %s", row)
-	}
+	return []string{namesSuperuserColumn}
 }
 
-// superuserLiterals counts, per function, the string literals that contain
-// is_superuser. Struct tags and import paths are not counted.
-func superuserLiterals(file *ast.File) map[string]int {
-	counts := map[string]int{}
-	tags := map[*ast.BasicLit]bool{}
-	ast.Inspect(file, func(n ast.Node) bool {
-		if field, ok := n.(*ast.Field); ok && field.Tag != nil {
-			tags[field.Tag] = true
-		}
-		return true
+func TestSuperuserLiteralCensusNamesAPlantedLiteral(t *testing.T) {
+	const literals = "\t_ = \"SELECT is_superuser FROM users\"\n\t_ = `u.is_superuser`\n"
+	const planted = "package x\n\nimport _ \"example.com/is_superuser\"\n\ntype T struct {\n\tA bool `json:\"is_superuser\"`\n}\n\n" +
+		"var columns = \"id, is_superuser\"\n\nfunc (t T) planted() {\n" + literals + "\t_ = \"IS_SUPERUSER\"\n\t// is_superuser\n" +
+		"\t_ = struct {\n\t\tB bool `db:\"is_superuser\"`\n\t}{}\n\t_ = is_superuser\n}\n"
+	root := plantSuperuserTree(t, map[string]string{
+		"internal/x/x.go":          planted,
+		"internal/x/testdata/t.go": "package t\n\nfunc plantedData() {\n" + literals + "}\n",
+		"internal/x/x_test.go":     "package x\n\nfunc plantedTest() {\n" + literals + "}\n",
+		"cmd/c/main.go":            "package main\n\nfunc main() {\n" + literals + "}\n",
+		"other/o.go":               "package other\n\nfunc outside() {\n" + literals + "}\n",
 	})
-	count := func(scope string, node ast.Node) {
-		ast.Inspect(node, func(n ast.Node) bool {
-			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && !tags[lit] && strings.Contains(lit.Value, "is_superuser") {
-				counts[scope]++
-			}
-			return true
-		})
+	rule := superuserCensusRule(matchSuperuserLiteral)
+	rule.MinFiles = 0
+	rows := map[string]astcensus.Row{
+		astcensus.Key("cmd/c/main.go", "main", namesSuperuserColumn): {
+			Count: 2, Why: "planted and listed",
+		},
 	}
-	for _, decl := range file.Decls {
-		switch decl := decl.(type) {
-		case *ast.FuncDecl:
-			count(funcName(decl), decl)
-		case *ast.GenDecl:
-			if decl.Tok != token.IMPORT {
-				count("-", decl)
-			}
-		}
-	}
-	return counts
-}
-
-type literalRow struct {
-	count int
-	kind  string
-}
-
-func readLiteralRows(t *testing.T) map[string]literalRow {
-	t.Helper()
-	return readLiteralRowsFrom(t, "superuser_literals.tsv")
-}
-
-func readLiteralRowsFrom(t *testing.T, name string) map[string]literalRow {
-	t.Helper()
-	f, err := os.Open(filepath.Join("testdata", name))
+	problems, err := astcensus.CheckProblems(root, rule, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = f.Close() }()
-	rows := map[string]literalRow{}
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Split(line, "\t")
-		if len(fields) != 4 || fields[3] == "" {
-			t.Fatalf("%s: %q is not file, function, count, kind", name, line)
-		}
-		n, err := strconv.Atoi(fields[2])
-		if err != nil || n < 1 {
-			t.Fatalf("%s: %q: count must be a positive number", name, line)
-		}
-		key := fields[0] + "\t" + fields[1]
-		if _, dup := rows[key]; dup {
-			t.Fatalf("%s: %s listed twice", name, key)
-		}
-		rows[key] = literalRow{count: n, kind: fields[3]}
+	want := []string{
+		astcensus.Key("internal/x/testdata/t.go", "plantedData", namesSuperuserColumn) + ": found 2, no row",
+		astcensus.Key("internal/x/x.go", "<decl>", namesSuperuserColumn) + ": found 1, no row",
+		astcensus.Key("internal/x/x.go", "T.planted", namesSuperuserColumn) + ": found 2, no row",
 	}
-	if err := scanner.Err(); err != nil {
-		t.Fatal(err)
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
 	}
-	return rows
 }

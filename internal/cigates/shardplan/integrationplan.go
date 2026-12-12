@@ -3,6 +3,7 @@ package shardplan
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -457,10 +458,10 @@ func (r integrationRow) partText() string {
 // discovers and checks module by module; the caller discovers every module first.
 func IntegrationPlan(s IntegrationSetup, names map[string][]string) (Result, IntegrationState) {
 	m := s.Manifest
-	count, err := strconv.Atoi(strconv.FormatInt(m.Shards, 10))
-	if err != nil {
+	if m.Shards < 0 || m.Shards > math.MaxInt32 {
 		return dieResult("", integrationManifestHead+"declares more shards than runnable packages"), newIntegrationState()
 	}
+	count := int(m.Shards)
 	st := newIntegrationState()
 	st.Count, st.Weights, st.Targets, st.SplitParts = count, m.Weights, s.Targets, m.SplitParts
 	denied := map[string]bool{}

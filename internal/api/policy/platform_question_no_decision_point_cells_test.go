@@ -121,14 +121,18 @@ var noDecisionPointReasonRule = astcensus.Rule{
 	Match:    matchNoDecisionPointReason,
 }
 
-func matchNoDecisionPointReason(_ *ast.File, stack []ast.Node) []string {
+func matchNoDecisionPointReason(file *ast.File, stack []ast.Node) []string {
 	switch n := stack[len(stack)-1].(type) {
 	case *ast.BasicLit:
-		if n.Kind != token.STRING || n.Value != strconv.Quote(enforceNoDecisionPointReason) {
+		if n.Kind != token.STRING {
 			return nil
 		}
-		for _, outer := range stack {
-			if spec, ok := outer.(*ast.ValueSpec); ok && specDeclares(spec, "enforceNoDecisionPointReason") {
+		if text, err := strconv.Unquote(n.Value); err != nil || text != enforceNoDecisionPointReason {
+			return nil
+		}
+		for i, outer := range stack {
+			spec, ok := outer.(*ast.ValueSpec)
+			if ok && specDeclares(spec, "enforceNoDecisionPointReason") && i >= 2 && stack[i-2] == ast.Node(file) {
 				return nil
 			}
 		}

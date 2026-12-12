@@ -141,20 +141,41 @@ func proseValue(text string, start, end int, cutAllowed, cross bool) (proseSpan,
 }
 
 // decideProse drops a value a labeled match covers or a pass span holds whole; spans it holds,
-// overlaps or (a credential) touches are dropped and the value grows over them.
+// overlaps or (a credential) touches are dropped and the value grows over them. A value that
+// overlaps a chosen value joins it.
 func decideProse(found []proseSpan, spans []piiSpan, extents [][2]int) ([]proseSpan, []bool) {
 	dropped := make([]bool, len(spans))
 	var chosen []proseSpan
 	for _, v := range found {
-		grown, merged, ok := proseGrow(v, spans, extents, dropped, chosen)
+		grown, merged, ok := proseGrow(v, spans, extents, dropped)
 		if !ok && v.alt != nil {
-			grown, merged, ok = proseGrow(*v.alt, spans, extents, dropped, chosen)
+			grown, merged, ok = proseGrow(*v.alt, spans, extents, dropped)
 		}
 		if !ok {
 			continue
 		}
 		for _, i := range merged {
 			dropped[i] = true
+		}
+		for joined := true; joined; {
+			joined = false
+			kept := chosen[:0]
+			for _, c := range chosen {
+				if grown.start < c.end && c.start < grown.end {
+					grown.start, grown.end = min(grown.start, c.start), max(grown.end, c.end)
+					grown.counted = grown.counted || c.counted
+					joined = true
+					continue
+				}
+				kept = append(kept, c)
+			}
+			chosen = kept
+			if joined {
+				grown, merged, _ = proseSpread(grown, spans, dropped)
+				for _, i := range merged {
+					dropped[i] = true
+				}
+			}
 		}
 		chosen = append(chosen, grown)
 	}
@@ -163,20 +184,30 @@ func decideProse(found []proseSpan, spans []piiSpan, extents [][2]int) ([]proseS
 
 // proseGrow grows v over the spans it overlaps or (a credential) touches; ok is false when v is dropped.
 func proseGrow(
-	v proseSpan, spans []piiSpan, extents [][2]int, dropped []bool, chosen []proseSpan,
+	v proseSpan, spans []piiSpan, extents [][2]int, dropped []bool,
 ) (proseSpan, []int, bool) {
 	if intersectsAny(v, extents) {
 		return v, nil, false
 	}
+	v, merged, held := proseSpread(v, spans, dropped)
+	if held {
+		return v, nil, false
+	}
+	return v, merged, true
+}
+
+// proseSpread grows v over every pass span it overlaps and every credential span it touches; held is
+// true when one non-credential span holds v whole.
+func proseSpread(v proseSpan, spans []piiSpan, dropped []bool) (proseSpan, []int, bool) {
 	var merged []int
 	held := false
 	for grown := true; grown && !held; {
 		grown = false
 		for i, s := range spans {
-			if dropped[i] || s.class == classCredential || slices.Contains(merged, i) || s.end <= v.start || v.end <= s.start {
+			if dropped[i] || slices.Contains(merged, i) || s.end <= v.start || v.end <= s.start {
 				continue
 			}
-			if s.start <= v.start && v.end <= s.end {
+			if s.class != classCredential && s.start <= v.start && v.end <= s.end {
 				held = true
 				break
 			}
@@ -188,28 +219,19 @@ func proseGrow(
 	}
 	for i, s := range spans {
 		touches := s.end == v.wstart || s.end == v.start || v.wend == s.start || v.end == s.start
-		if !held && !dropped[i] && s.class == classCredential && touches {
+		if !held && !dropped[i] && s.class == classCredential && touches && !slices.Contains(merged, i) {
 			merged = append(merged, i)
 			v.start, v.end = min(v.start, v.wstart, s.start), max(v.end, v.wend, s.end)
 		}
 	}
-	if held || overlapsChosen(v, chosen) {
-		return v, nil, false
-	}
-	return v, merged, true
-}
-
-func overlapsChosen(v proseSpan, chosen []proseSpan) bool {
-	for _, c := range chosen {
-		if v.start < c.end && c.start < v.end {
-			return true
-		}
-	}
-	return false
+	return v, merged, held
 }
 
 // emit writes the kept spans of one call left to right; ordinals follow the order the passes gave them.
-func (f *Filter) emit(logged string, spans []piiSpan, dropped []bool, chosen []proseSpan) string {
+// A chosen value is one credential however many logging markers it covers.
+func (f *Filter) emit(
+	logged string, spans []piiSpan, dropped []bool, chosen []proseSpan, cutAllowed bool,
+) string {
 	type placement struct {
 		start, end int
 		text       string
@@ -236,7 +258,12 @@ func (f *Filter) emit(logged string, spans []piiSpan, dropped []bool, chosen []p
 		places = append(places, placement{s.start, s.end, text})
 	}
 	for _, v := range chosen {
-		if v.counted {
+		markers := 0
+		if cutAllowed {
+			markers = strings.Count(logged[v.start:v.end], credentialMarker)
+			f.counts.Credentials -= markers
+		}
+		if v.counted || markers > 0 {
 			f.counts.Credentials++
 		}
 		places = append(places, placement{v.start, v.end, credentialMarker})

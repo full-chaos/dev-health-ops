@@ -145,7 +145,7 @@ func (f *Filter) Text(text string) string {
 		*f = *passes
 		return filtered
 	}
-	return f.emit(logged, spans, dropped, chosen)
+	return f.emit(logged, spans, dropped, chosen, !strings.Contains(text, credentialMarker))
 }
 
 func (f *Filter) clone() *Filter {
@@ -196,7 +196,9 @@ func (f *Filter) runPasses(logged string) (string, []piiSpan, [][2]int) {
 
 	edits = nil
 	for _, m := range jiraMentionPattern.FindAllStringIndex(r.text, -1) {
-		value := r.text[m[0]:m[1]]
+		// Keyed by the logged bytes: an e-mail placeholder in r.text is only provisional.
+		s := r.span(m[0], m[1])
+		value := logged[s[0]:s[1]]
 		f.counts.Mentions++
 		edits = append(edits, rewriteEdit{m[0], m[1], "[user-" + strconv.Itoa(ordinal(f.mentions, value)) + "]", classMention, value})
 	}

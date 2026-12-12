@@ -20,10 +20,11 @@ const (
 )
 
 var hs256KeyRule = astcensus.Rule{
-	Dirs:      []string{"internal", "cmd", "deploy"},
-	MinFiles:  10000,
-	Match:     matchRetiredHS256Import,
-	KeepTests: true,
+	Dirs:        []string{"internal", "cmd", "deploy"},
+	MinFiles:    10000,
+	Match:       matchRetiredHS256Import,
+	KeepTests:   true,
+	ImportsOnly: true,
 }
 
 func matchRetiredHS256Import(_ *ast.File, stack []ast.Node) []string {

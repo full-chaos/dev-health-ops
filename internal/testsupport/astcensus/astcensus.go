@@ -80,7 +80,11 @@ func Scan(root string, r Rule) (found map[string]int, files int, err error) {
 			if r.Skip != nil && r.Skip(rel) {
 				return nil
 			}
-			file, perr := parser.ParseFile(fset, full, nil, parser.SkipObjectResolution)
+			mode := parser.SkipObjectResolution
+			if r.ImportsOnly {
+				mode |= parser.ImportsOnly
+			}
+			file, perr := parser.ParseFile(fset, full, nil, mode)
 			if perr != nil {
 				return perr
 			}

@@ -107,6 +107,38 @@ func TestJiraMentionOrdinalIsStableAcrossCalls(t *testing.T) {
 	}
 }
 
+func TestTextSettlesInOneCall(t *testing.T) {
+	checkProseRows(t, []proseRow{
+		{"crossed closer re-pairs a later quote", "\"my token is ab12cd34«x\" and \"the password is \"ef56gh78\"", "\"my token is [REDACTED] and \"the password is \"[REDACTED]\"", Counts{Credentials: 2}},
+		{"crossed star re-pairs a later value", "*the password is (abcd1234* the api key is 2026-10-13(*[phone-2]", "*the password is [REDACTED] the api key is [REDACTED]*[phone-2]", Counts{Credentials: 2}},
+	})
+}
+
+func TestTextSettleCountsEachReplacementOnce(t *testing.T) {
+	f := NewFilter()
+	if got, want := f.Text("[~note:passcode:is:abcd1234"), "[user-1]"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if want := (Counts{Credentials: 1, Mentions: 1}); f.Counts() != want {
+		t.Fatalf("counts = %+v, want %+v", f.Counts(), want)
+	}
+}
+
+func TestTextCountsAnUnsettledTextAtThePassCap(t *testing.T) {
+	defer func(n int) { textMaxPasses = n }(textMaxPasses)
+	textMaxPasses = 2
+	f := NewFilter()
+	if got, want := f.Text("[~note:passcode:is:abcd1234"), "[user-1]"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if want := (Counts{Credentials: 1, Mentions: 1, UnsettledTexts: 1}); f.Counts() != want {
+		t.Fatalf("counts = %+v, want %+v", f.Counts(), want)
+	}
+	if got := f.Counts().Total(); got != 2 {
+		t.Fatalf("total = %d, want 2: an unsettled text is not a replaced value", got)
+	}
+}
+
 func TestProseNamedLimits(t *testing.T) {
 	checkProseRows(t, []proseRow{
 		{"over: a short value keeps its trailing sentence mark", "the password is abc1234.", "the password is [REDACTED]", Counts{Credentials: 1}},

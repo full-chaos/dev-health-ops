@@ -26,12 +26,14 @@ import (
 const credentialMarker = "[REDACTED]"
 
 // Counts is how many values of each class a filter replaced. It never holds a
-// value.
+// value. UnsettledTexts is not a replaced value: it counts texts whose last
+// allowed pass still changed them (see textMaxPasses).
 type Counts struct {
-	Credentials int
-	Emails      int
-	Phones      int
-	Mentions    int
+	Credentials    int
+	Emails         int
+	Phones         int
+	Mentions       int
+	UnsettledTexts int
 }
 
 // Total is the number of replaced values.
@@ -40,10 +42,11 @@ func (c Counts) Total() int { return c.Credentials + c.Emails + c.Phones + c.Men
 // Add returns the sum of two counts.
 func (c Counts) Add(o Counts) Counts {
 	return Counts{
-		Credentials: c.Credentials + o.Credentials,
-		Emails:      c.Emails + o.Emails,
-		Phones:      c.Phones + o.Phones,
-		Mentions:    c.Mentions + o.Mentions,
+		Credentials:    c.Credentials + o.Credentials,
+		Emails:         c.Emails + o.Emails,
+		Phones:         c.Phones + o.Phones,
+		Mentions:       c.Mentions + o.Mentions,
+		UnsettledTexts: c.UnsettledTexts + o.UnsettledTexts,
 	}
 }
 
@@ -125,9 +128,27 @@ func ordinal(seen map[string]int, value string) int {
 	return n
 }
 
-// Text returns text with every supported PII class replaced. Placeholders do
-// not match any pattern, so Text(Text(x)) == Text(x).
+// textMaxPasses bounds the passes of one Text call. A var only so a test can lower it.
+var textMaxPasses = 4
+
+// Text returns text with every supported PII class replaced. A placeholder can
+// change how marks pair or complete a Jira mention, so Text passes the text
+// again until a pass changes nothing: Text(Text(x)) == Text(x). A pass only
+// ever hides more. At textMaxPasses it returns the last pass and counts the
+// text in UnsettledTexts.
 func (f *Filter) Text(text string) string {
+	out := f.pass(text)
+	for n := 1; out != text; n++ {
+		if n == textMaxPasses {
+			f.counts.UnsettledTexts++
+			break
+		}
+		text, out = out, f.pass(out)
+	}
+	return out
+}
+
+func (f *Filter) pass(text string) string {
 	if text == "" {
 		return text
 	}

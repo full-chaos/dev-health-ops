@@ -105,3 +105,38 @@ func plantCensusTree(t *testing.T, files map[string]string) string {
 	}
 	return root
 }
+
+func TestKeyStateSourceCensusLooksThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"parenthesized assign target", "(keyStateSource) = 2", []string{assignsKeyStateSource}},
+		{"doubly parenthesized assign target", "((keyStateSource)) = 2", []string{assignsKeyStateSource}},
+		{"parenthesized target in a tuple", "(keyStateSource), other = 1, 2", []string{assignsKeyStateSource}},
+		{"parenthesized address operand", "_ = &(keyStateSource)", []string{addressesKeyStateSource}},
+		{"parenthesized address", "_ = (&keyStateSource)", []string{addressesKeyStateSource}},
+		{"parenthesized read control", "other := (keyStateSource)", nil},
+		{"parenthesized other target control", "(other) = 2", nil},
+		{"parenthesized other address control", "_ = &(other)", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantCensusTree(t, map[string]string{
+				authruntimeDir + "/x.go": "package authruntime\n\nfunc planted() {\n\t" + tc.body + "\n}\n",
+			})
+			rule := keyStateSourceRule
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			for _, kind := range tc.want {
+				want = append(want, astcensus.Key(authruntimeDir+"/x.go", "planted", kind)+": found 1, no row")
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}

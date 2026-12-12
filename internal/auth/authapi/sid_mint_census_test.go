@@ -250,3 +250,54 @@ func TestBothMintedTokensCarryTheWireSid(t *testing.T) {
 		}
 	}
 }
+
+func TestGrantCensusLooksThroughParenthesizedTypes(t *testing.T) {
+	root := t.TempDir()
+	rel := grantCensusDir + "/paren.go"
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := `package authapi
+
+func parenSlice(id uuid.UUID) [](Grant) { return [](Grant){{SessionID: id}, {PrincipalID: id}} }
+
+func parenPointer(id uuid.UUID) [](*Grant) { return [](*Grant){{SessionID: id}, {PrincipalID: id}} }
+
+func pointerParen(id uuid.UUID) []*(Grant) { return []*(Grant){{SessionID: id}, {PrincipalID: id}} }
+
+func parenArray(id uuid.UUID) [2](Grant) { return [2](Grant){{SessionID: id}, {PrincipalID: id}} }
+
+func parenMapKey(id uuid.UUID) map[(Grant)]int { return map[(Grant)]int{{SessionID: id}: 1, {PrincipalID: id}: 2} }
+
+func parenMapValue(id uuid.UUID) map[string](Grant) {
+	return map[string](Grant){"a": {SessionID: id}, "b": {PrincipalID: id}}
+}
+
+func parenNested(id uuid.UUID) []([]Grant) { return []([]Grant){{{SessionID: id}, {PrincipalID: id}}} }
+
+func parenOtherSlice(id uuid.UUID) [](Other) { return [](Other){{SessionID: id}} }
+`
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rule := grantRule
+	rule.MinFiles = 0
+	problems, err := astcensus.CheckProblems(root, rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, fn := range []string{
+		"parenSlice", "parenPointer", "pointerParen", "parenArray", "parenMapKey", "parenMapValue", "parenNested",
+	} {
+		want = append(want,
+			astcensus.Key(rel, fn, grantNamesSession)+": found 1, no row",
+			astcensus.Key(rel, fn, grantWithoutSession)+": found 1, no row",
+		)
+	}
+	slices.Sort(want)
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want exactly %q", problems, want)
+	}
+}

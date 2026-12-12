@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -181,5 +182,41 @@ func f(row Row, u *User) {
 	}
 	if want := []string{astcensus.Key("internal/p/p.go", "f", fillsSuperuser) + ": found 3, no row"}; !slices.Equal(problems, want) {
 		t.Errorf("problems %q, want exactly %q", problems, want)
+	}
+}
+
+func TestSuperuserFillCensusLooksThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		found      int
+	}{
+		{"parenthesized address argument", "row.Scan((&u.IsSuperuser))", 1},
+		{"parenthesized address operand", "row.Scan(&(u.IsSuperuser))", 1},
+		{"parenthesized variable operand", "row.Scan(&(isSuperuser))", 1},
+		{"two parenthesized fills", "row.Scan((&isSuperuser), (&u.Superuser))", 2},
+		{"doubly parenthesized address argument", "row.Scan(((&u.IsSuperuser)))", 1},
+		{"plain address control", "row.Scan(&u.IsSuperuser)", 1},
+		{"parenthesized other address control", "row.Scan((&u.Email))", 0},
+		{"parenthesized other operand control", "row.Scan(&(u.Email))", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantSuperuserTree(t, map[string]string{
+				"internal/x/x.go": "package x\n\nfunc planted() {\n\t" + tc.body + "\n}\n",
+			})
+			rule := superuserCensusRule(matchSuperuserFill)
+			rule.Dirs = []string{"internal"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found > 0 {
+				want = []string{astcensus.Key("internal/x/x.go", "planted", fillsSuperuser) + ": found " + strconv.Itoa(tc.found) + ", no row"}
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
 	}
 }

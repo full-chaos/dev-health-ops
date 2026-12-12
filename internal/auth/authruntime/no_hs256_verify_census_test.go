@@ -158,3 +158,44 @@ func TestHS256VerifyCensusNamesEveryReferenceForm(t *testing.T) {
 		})
 	}
 }
+
+func TestHS256VerifyCensusLooksThroughParentheses(t *testing.T) {
+	const hs = "[]string{\"HS256\"}"
+	const eddsa = "[]string{\"EdDSA\"}"
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"parenthesized CheckClaims callee", "(v.CheckClaims)()", callsCheckClaims, 1},
+		{"parenthesized CheckClaims receiver", "(v).CheckClaims()", callsCheckClaims, 1},
+		{"parenthesized WithValidMethods HS256 call", "(jwt.WithValidMethods)(" + hs + ")", acceptsHS256, 1},
+		{"doubly parenthesized WithValidMethods HS256 call", "((jwt.WithValidMethods))(" + hs + ")", acceptsHS256, 1},
+		{"parenthesized WithValidMethods EdDSA call control", "(jwt.WithValidMethods)(" + eddsa + ")", "", 0},
+		{"doubly parenthesized WithValidMethods EdDSA call control", "((jwt.WithValidMethods))(" + eddsa + ")", "", 0},
+		{"parenthesized unqualified CheckClaims control", "(CheckClaims)()", "", 0},
+		{"parenthesized other method control", "(v.Check)()", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantCensusTree(t, map[string]string{
+				"internal/a/a.go": "package a\n\nfunc planted(v verifier) {\n\t" + tc.body + "\n}\n",
+			})
+			rule := hs256VerifyRule
+			rule.Dirs = []string{"internal"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.found == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/a/a.go", "planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}

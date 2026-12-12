@@ -169,3 +169,48 @@ func TestQueryReadCensusNamesEveryReferenceForm(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryReadCensusLooksThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"parenthesized URL.Query callee", "_ = (r.URL.Query)()", "URL.Query()", 1},
+		{"parenthesized URL base", "_ = (r.URL).Query()", "URL.Query()", 1},
+		{"parenthesized callee of a parenthesized base", "_ = ((r.URL).Query)()", "URL.Query()", 1},
+		{"URL.Query method expression called", "_ = (*url.URL).Query(u)", "URL.Query()", 1},
+		{"URL.Query method expression value", "use((*url.URL).Query)", "URL.Query()", 1},
+		{"dereferenced URL base", "_ = (*r.URL).Query()", "URL.Query()", 1},
+		{"parenthesized url package", "_, _ = (url).ParseQuery(r.URL.RawQuery)", "ParseQuery(RawQuery)", 1},
+		{"parenthesized ParseQuery callee", "_, _ = (url.ParseQuery)(r.URL.RawQuery)", "ParseQuery(RawQuery)", 1},
+		{"parenthesized RawQuery argument", "_, _ = url.ParseQuery((r.URL.RawQuery))", "ParseQuery(RawQuery)", 1},
+		{"parenthesized ParseQuery callee of a variable control", "_, _ = (url.ParseQuery)(raw)", "", 0},
+		{"parenthesized url package of a variable control", "_, _ = (url).ParseQuery(raw)", "", 0},
+		{"parenthesized other package control", "_, _ = (other).ParseQuery(r.URL.RawQuery)", "", 0},
+		{"parenthesized other Query control", "_ = (u.Query)()", "", 0},
+		{"other method expression control", "_ = (*other.T).Query(u)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantCensusTree(t, map[string]string{
+				"internal/api/a.go": "package a\n\nfunc (h handler) planted() {\n\t" + tc.body + "\n}\n",
+			})
+			rule := queryReadRule
+			rule.Dirs = []string{"internal/api"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.found == 0 {
+				if len(problems) != 0 {
+					t.Fatalf("problems = %q, want none", problems)
+				}
+				return
+			}
+			want := astcensus.Key("internal/api/a.go", "handler.planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"
+			if len(problems) != 1 || problems[0] != want {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}

@@ -213,3 +213,43 @@ func TestOwnedSwitchCensusNamesAPlantedSite(t *testing.T) {
 		t.Fatalf("problems %q, want exactly %q", problems, want)
 	}
 }
+
+func TestOwnedSwitchCensusLooksThroughParentheses(t *testing.T) {
+	const imports = "import (\n\t\"github.com/full-chaos/dev-health-ops/internal/auth/platformrole/rule\"\n" +
+		"\tsw \"github.com/full-chaos/dev-health-ops/internal/auth/ownedswitch\"\n\tother \"example.com/rule\"\n)\n\n"
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"parenthesized OwnedFromLookup callee", "_, _ = (rule.OwnedFromLookup)(lookup)", callsOwnedParse, 1},
+		{"parenthesized package base", "_, _ = (rule).OwnedFromLookup(lookup)", callsOwnedParse, 1},
+		{"parenthesized Warn arguments", "sw.Warn(lookup, logger, (true), (rule.OwnedEnv), on)", "Warn count=true name=rule.OwnedEnv", 1},
+		{"parenthesized Warn callee and package", "(sw).Warn(lookup, logger, true, name, on)", "Warn count=true name=name", 1},
+		{"parenthesized Warn method callee", "(sw.Warn)(lookup, logger, false, name, on)", "Warn count=false name=name", 1},
+		{"parenthesized wrapper count", "authconfig.WarnInvalidPlatformRolesSwitch(lookup, logger, (false))", "WarnInvalidPlatformRolesSwitch count=false", 1},
+		{"parenthesized wrapper callee", "(authconfig.WarnInvalidPlatformRolesSwitch)(lookup, logger, f(x))", "WarnInvalidPlatformRolesSwitch count=f(x)", 1},
+		{"plain wrapper control", "authconfig.WarnInvalidPlatformRolesSwitch(lookup, logger, false)", "WarnInvalidPlatformRolesSwitch count=false", 1},
+		{"parenthesized other package control", "_, _ = (other).OwnedFromLookup(lookup)", "", 0},
+		{"parenthesized other callee control", "(other.OwnedFromLookup)(lookup)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantSuperuserTree(t, map[string]string{
+				"internal/x/x.go": "package x\n\n" + imports + "func planted() {\n\t" + tc.body + "\n}\n",
+			})
+			rule := superuserCensusRule(matchOwnedSwitch)
+			rule.Dirs = []string{"internal"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found > 0 {
+				want = []string{astcensus.Key("internal/x/x.go", "planted", tc.kind) + ": found 1, no row"}
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}

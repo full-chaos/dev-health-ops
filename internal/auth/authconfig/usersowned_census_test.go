@@ -332,3 +332,47 @@ func TestOwnedSwitchCounterCensusNamesEveryReferenceForm(t *testing.T) {
 		})
 	}
 }
+
+func TestUsersOwnedCensusesLookThroughParentheses(t *testing.T) {
+	const called = callsWarnInvalid + "count=true names=EnvA,EnvB"
+	for _, tc := range []struct {
+		name, src, kind string
+		match           func(*ast.File, []ast.Node) []string
+		found           int
+	}{
+		{"parenthesized session base control", "_ = (session).ErrNotOwned", "", matchNotOwnedName, 0},
+		{"doubly parenthesized session base control", "_ = ((session)).ErrNotOwned", "", matchNotOwnedName, 0},
+		{"parenthesized other base", "_ = (other).ErrNotOwned", notOwnedName + "ErrNotOwned", matchNotOwnedName, 1},
+		{"plain session base control", "_ = session.ErrNotOwned", "", matchNotOwnedName, 0},
+		{"parenthesized selector callee", "(authconfig.WarnInvalidOwnedSwitches)(l, logger, true, authconfig.EnvA, authconfig.EnvB)", called,
+			matchOwnedSwitchCounter, 1},
+		{"parenthesized unqualified callee", "(WarnInvalidOwnedSwitches)(l, logger, true, authconfig.EnvA, authconfig.EnvB)", called,
+			matchOwnedSwitchCounter, 1},
+		{"parenthesized receiver", "(authconfig).WarnInvalidOwnedSwitches(l, logger, true, authconfig.EnvA, authconfig.EnvB)", called,
+			matchOwnedSwitchCounter, 1},
+		{"parenthesized count argument", "authconfig.WarnInvalidOwnedSwitches(l, logger, (true), authconfig.EnvA, authconfig.EnvB)", called,
+			matchOwnedSwitchCounter, 1},
+		{"parenthesized name arguments", "authconfig.WarnInvalidOwnedSwitches(l, logger, true, (authconfig.EnvA), ((authconfig.EnvB)))", called,
+			matchOwnedSwitchCounter, 1},
+		{"plain call control", "authconfig.WarnInvalidOwnedSwitches(l, logger, true, authconfig.EnvA, authconfig.EnvB)", called,
+			matchOwnedSwitchCounter, 1},
+		{"parenthesized other callee control", "(authconfig.WarnOther)(l, logger, true, authconfig.EnvA)", "", matchOwnedSwitchCounter, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantUsersOwnedTree(t, map[string]string{
+				"internal/auth/x/x.go": "package x\n\nfunc planted() {\n\t" + tc.src + "\n}\n",
+			})
+			problems, err := usersOwnedProblems(root, plantedUsersOwnedRules(nil)[:1], tc.match, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found > 0 {
+				want = []string{astcensus.Key("internal/auth/x/x.go", "planted", tc.kind) + ": found " + strconv.Itoa(tc.found) + ", no row"}
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}

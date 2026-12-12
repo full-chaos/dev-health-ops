@@ -259,3 +259,40 @@ func TestTheCrossCheckJoinsADecidingMethodOfEveryReceiverForm(t *testing.T) {
 		t.Fatalf("problems %q, want exactly %q", got, want)
 	}
 }
+
+func TestPlatformActionCensusLooksThroughParentheses(t *testing.T) {
+	orgs := decidesBy + "admin.orgs"
+	for _, tc := range []struct {
+		name, body, kind string
+		found            int
+	}{
+		{"parenthesized Holds callee", "(p.Holds)(ActionAdminOrgs)", orgs, 1},
+		{"parenthesized Holds receiver", "(p).Holds(ActionAdminOrgs)", orgs, 1},
+		{"parenthesized action", "p.Holds((ActionAdminOrgs))", orgs, 1},
+		{"parenthesized qualified action", "p.Holds((rule.ActionAdminOrgs))", orgs, 1},
+		{"parenthesized last action", "p.WrapPlatform(h, (ActionAdminOrgs))", orgs, 1},
+		{"parenthesized callee of a last action", "(p.WrapPlatform)(h, ActionAdminOrgs)", orgs, 1},
+		{"parenthesized non-admin action control", "p.Holds((ActionOrgRead))", "", 0},
+		{"parenthesized other callee control", "(p.Other)(ActionAdminOrgs)", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantSuperuserTree(t, map[string]string{
+				"internal/x/x.go": "package x\n\nfunc planted() {\n\t" + tc.body + "\n}\n",
+			})
+			census := superuserCensusRule(matchPlatformAction)
+			census.Dirs = []string{"internal"}
+			census.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, census, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found > 0 {
+				want = []string{astcensus.Key("internal/x/x.go", "planted", tc.kind) + ": found 1, no row"}
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}

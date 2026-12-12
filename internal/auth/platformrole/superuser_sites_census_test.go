@@ -182,3 +182,40 @@ func plantSuperuserTree(t *testing.T, files map[string]string) string {
 	}
 	return root
 }
+
+func TestSuperuserSiteCensusLooksThroughParentheses(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		found      int
+	}{
+		{"parenthesized policy base", "_ = (policy).Superuser", 1},
+		{"parenthesized read", "_ = (u.IsSuperuser)", 1},
+		{"parenthesized receiver read", "_ = (u).IsSuperuser", 1},
+		{"parenthesized write", "(u.IsSuperuser) = true", 0},
+		{"doubly parenthesized write", "((u.IsSuperuser)) = true", 0},
+		{"parenthesized write in a tuple", "(u.IsSuperuser), n = ok, 1", 0},
+		{"parenthesized receiver write", "(u).IsSuperuser = true", 0},
+		{"plain write control", "u.IsSuperuser = true", 0},
+		{"parenthesized other base control", "_ = (other).Superuser", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := plantSuperuserTree(t, map[string]string{
+				"internal/x/x.go": "package x\n\nfunc planted() {\n\t" + tc.body + "\n}\n",
+			})
+			rule := superuserCensusRule(matchSuperuserRead)
+			rule.Dirs = []string{"internal"}
+			rule.MinFiles = 0
+			problems, err := astcensus.CheckProblems(root, rule, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.found > 0 {
+				want = []string{astcensus.Key("internal/x/x.go", "planted", readsSuperuser) + ": found 1, no row"}
+			}
+			if !slices.Equal(problems, want) {
+				t.Fatalf("problems = %q, want exactly %q", problems, want)
+			}
+		})
+	}
+}

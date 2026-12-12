@@ -190,3 +190,24 @@ func TestTheACRMintIsDarkAndItsClassStaysUnconsumed(t *testing.T) {
 		t.Fatal("the registry has no user_access_token row")
 	}
 }
+
+// A parenthesized package name is the same reference as the bare one.
+func TestTheACRMintCensusLooksThroughParentheses(t *testing.T) {
+	found := []string{astcensus.Key("internal/p/p.go", "<decl>", referencesNew) + ": found 1, no row"}
+	for name, tc := range map[string]struct {
+		source string
+		want   []string
+	}{
+		"a parenthesized package":         {`package p; import "` + acrmintImportPath + `"; var f = (acrmint).New`, found},
+		"a doubly parenthesized package":  {`package p; import "` + acrmintImportPath + `"; var f = ((acrmint)).New`, found},
+		"a parenthesized alias":           {`package p; import m "` + acrmintImportPath + `"; var f = (m).New`, found},
+		"a parenthesized selector call":   {`package p; import "` + acrmintImportPath + `"; var _, _ = (acrmint.New)(acrmint.Config{})`, found},
+		"a parenthesized other package":   {`package p; import "errors"; var e = (errors).New("x")`, nil},
+		"a parenthesized unrelated alias": {`package p; import "` + acrmintImportPath + `"; var e = (other).New`, nil},
+	} {
+		root := plantModule(t, map[string]string{"internal/p/p.go": tc.source})
+		if got := plantedProblems(t, root); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: problems %q, want exactly %q", name, got, tc.want)
+		}
+	}
+}

@@ -808,3 +808,65 @@ func TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce(t *testing.T) {
 		})
 	}
 }
+
+// planCountingPlanner stands for the built planner: it logs each plan call (one line) to PLAN_CALL_LOG, then runs the real one.
+const planCountingPlanner = `#!/usr/bin/env bash
+[ "${1:-}" != plan ] || printf '%s\n' "$*" >>"${PLAN_CALL_LOG}"
+exec "${REAL_SHARDPLAN}" "$@"
+`
+
+// One race leg call (race-shard-plan and ci-leg race) makes as many shardplan plan calls at 16 legs as at 8: the providersync
+// off-leg scan plans all legs in one call, so the cost of a leg does not grow with the leg count.
+func TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	if _, errs, err := checkGo(t, []string{"TMPDIR=" + tmp}, "race-shard-plan", "1", "1"); err != nil {
+		t.Fatalf("build the planner: %v\n%s", err, errs)
+	}
+	built, _ := filepath.Glob(filepath.Join(tmp, "dev-health-shardplan-*"))
+	realBin := ""
+	for _, b := range built {
+		if st, err := os.Stat(b); err == nil && !st.IsDir() && !strings.Contains(filepath.Base(b), ".") {
+			realBin = b
+		}
+	}
+	if realBin == "" {
+		t.Fatalf("no built planner in %s (%v)", tmp, built)
+	}
+	// check_go.sh builds the planner into TMPDIR under a key of its sources and reuses it: the stand-in takes that name.
+	moved := filepath.Join(t.TempDir(), "shardplan")
+	if err := os.Rename(realBin, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(realBin, []byte(planCountingPlanner), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	off := providersyncWrite(t, "off.tsv", "# the cell's table\ninternal/cigates/affected\n")
+	planCalls := func(verb string, count int) int {
+		t.Helper()
+		log := filepath.Join(t.TempDir(), "plan-calls")
+		env := []string{"TMPDIR=" + tmp, "REAL_SHARDPLAN=" + moved, "PLAN_CALL_LOG=" + log, "GO_RACE_PROVIDERSYNC_OFF=" + off}
+		n := strconv.Itoa(count)
+		if verb == "race-shard-plan" {
+			if _, errs, err := checkGo(t, env, "race-shard-plan", "1", n); err != nil {
+				t.Fatalf("race-shard-plan 1 %d: %v\n%s", count, err, errs)
+			}
+		} else {
+			// The stand-in go fails the leg's first go test; the off-leg scan runs before any go test of the leg.
+			r := runCheckGo(t, env, true, "ci-leg", "race", "1", n)
+			if len(r.Calls) == 0 {
+				t.Fatalf("ci-leg race 1 %d ran no go test, so it stopped before the off-leg scan: %v\n%s", count, r.Err, tail(r.Stderr))
+			}
+		}
+		b, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatalf("%s 1 %d logged no plan call: %v", verb, count, err)
+		}
+		return strings.Count(string(b), "\n")
+	}
+	for _, verb := range []string{"race-shard-plan", "ci-leg race"} {
+		if at8, at16 := planCalls(verb, 8), planCalls(verb, 16); at16 != at8 {
+			t.Errorf("%s 1 N: %d plan calls at 8 legs, %d at 16: the plan calls of one leg grow with the leg count", verb, at8, at16)
+		}
+	}
+}

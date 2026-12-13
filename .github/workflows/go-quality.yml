@@ -292,7 +292,7 @@ jobs:
     strategy:
       # One red leg must not cancel the others: every leg reports its own signal.
       fail-fast: false
-      # CHAOS-11418: the legs live in ci/go_quality_legs.json (static, plan-reads, test-N-of-20, race-N-of-32; the tooling tests pin the
+      # CHAOS-11418: the legs live in ci/go_quality_legs.json (static, plan-reads, test-N-of-20, race-N-of-36; the tooling tests pin the
       # race and test counts there). go-quality-plan filters them with ci/go_quality_legs.sh: a pull request without the ci:full
       # label starts no race leg (a job cannot read its own matrix in an `if`, so the leg is left out, not started to report a
       # skip). The legs are not required status contexts (the ruleset requires the `go-quality` aggregate), so the count can
@@ -905,7 +905,7 @@ jobs:
           QUEUE_RUN: ${{ needs.go-quality-plan.outputs.queue_run }}
         run: |
           if [ -n "${QUEUE_RUN}" ]; then
-            summary="go-quality on this push: static ran, plan-reads ran; test-1-of-20, test-2-of-20, test-3-of-20, test-4-of-20, test-5-of-20, test-6-of-20, test-7-of-20, test-8-of-20, test-9-of-20, test-10-of-20, test-11-of-20, test-12-of-20, test-13-of-20, test-14-of-20, test-15-of-20, test-16-of-20, test-17-of-20, test-18-of-20, test-19-of-20, test-20-of-20, race-1-of-32, race-2-of-32, race-3-of-32, race-4-of-32, race-5-of-32, race-6-of-32, race-7-of-32, race-8-of-32, race-9-of-32, race-10-of-32, race-11-of-32, race-12-of-32, race-13-of-32, race-14-of-32, race-15-of-32, race-16-of-32, race-17-of-32, race-18-of-32, race-19-of-32, race-20-of-32, race-21-of-32, race-22-of-32, race-23-of-32, race-24-of-32, race-25-of-32, race-26-of-32, race-27-of-32, race-28-of-32, race-29-of-32, race-30-of-32, race-31-of-32, race-32-of-32 skipped: queue-tested sha, merge_group run ${QUEUE_RUN}"
+            summary="go-quality on this push: static ran, plan-reads ran; test-1-of-20, test-2-of-20, test-3-of-20, test-4-of-20, test-5-of-20, test-6-of-20, test-7-of-20, test-8-of-20, test-9-of-20, test-10-of-20, test-11-of-20, test-12-of-20, test-13-of-20, test-14-of-20, test-15-of-20, test-16-of-20, test-17-of-20, test-18-of-20, test-19-of-20, test-20-of-20, race-1-of-36, race-2-of-36, race-3-of-36, race-4-of-36, race-5-of-36, race-6-of-36, race-7-of-36, race-8-of-36, race-9-of-36, race-10-of-36, race-11-of-36, race-12-of-36, race-13-of-36, race-14-of-36, race-15-of-36, race-16-of-36, race-17-of-36, race-18-of-36, race-19-of-36, race-20-of-36, race-21-of-36, race-22-of-36, race-23-of-36, race-24-of-36, race-25-of-36, race-26-of-36, race-27-of-36, race-28-of-36, race-29-of-36, race-30-of-36, race-31-of-36, race-32-of-36, race-33-of-36, race-34-of-36, race-35-of-36, race-36-of-36 skipped: queue-tested sha, merge_group run ${QUEUE_RUN}"
           else
             summary="go-quality on this push: every leg ran (no queue-tested sha)"
           fi

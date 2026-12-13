@@ -32,6 +32,8 @@
 # TestSwitchOrgRefusesATypedNilActorCheck) take their hosted race-15-of-32 time in job 150888425407 (0.01-0.02 s), rounded up.
 # internal/cigates/testshard TestTheRaceAllLegsFormPrintsEveryLegsOwnOutputAtTheLegCount: no local run (the package is CI only); 120 s, the estimate
 # of its 33 race plan calls (32 of them 4 at a time); the first hosted race run re-times it.
+# internal/cigates/docs: the largest of the go-test-timings-race-18-of-32 and race-14-of-32 artifacts of main push runs 49063466008,
+# 49059375043 and 49056649599 (the legs that held the package whole).
 # Sorted (LC_ALL=C) by package, then test.
 internal/api/policy	TestACellThatIsOffAsksNothingAndKeepsTheLegacyAnswer	1
 internal/api/policy	TestAClassRowCannotNameTheAcceptAheadReasonButAStarRowCovers	1
@@ -1414,6 +1416,45 @@ internal/cigates/affected	TestSetGeneratedKeepsTheLoaderLineRefusals	1
 internal/cigates/affected	TestUnparsableTreeEarlyFullDoesNotScanAndGuardPathStillFails	1
 internal/cigates/affected	TestVenueRelevanceStepRunsThePlanVerdict	1
 internal/cigates/affected	TestWalkRowFilterCovers	1
+internal/cigates/docs	TestARepoChildReadListsItsInputsAsTestInputs	3
+internal/cigates/docs	TestAuthGrantNarrowingDocsMatchThePinAndRetryGuard	1
+internal/cigates/docs	TestAuthGrantNarrowingGuardCatchesEachPlant	1
+internal/cigates/docs	TestCanonicalPublicationLayout	1
+internal/cigates/docs	TestCloudflarePreviewBuildChain	1
+internal/cigates/docs	TestCloudflareWorkflowGates	1
+internal/cigates/docs	TestDesignTokens	1
+internal/cigates/docs	TestDocsCheckMatchesCI	1
+internal/cigates/docs	TestDocsDriftWorkflowRunsTheDocsPageGuards	1
+internal/cigates/docs	TestDocsGuardsWorkflowContract	1
+internal/cigates/docs	TestDocsNameNoUntrackedRepoPath	15
+internal/cigates/docs	TestDocsRepoPathGuardAcceptsTrackedPathsAndTheNote	12
+internal/cigates/docs	TestDocsRepoPathGuardBypasses	7
+internal/cigates/docs	TestDocsRepoPathGuardFences	10
+internal/cigates/docs	TestDocsRepoPathGuardIndentedFence	5
+internal/cigates/docs	TestDocsRepoPathGuardNoteExemptsOnlyItsPath	2
+internal/cigates/docs	TestDocsRepoPathGuardNoteIsPositional	5
+internal/cigates/docs	TestDocsTestsExecuteNoPython	1
+internal/cigates/docs	TestDocsWorkflowsBuildThroughUv	3
+internal/cigates/docs	TestDocsWorkflowsUvAcceptsPep440Versions	3
+internal/cigates/docs	TestDocsWorkflowsUvAcceptsQuotedFalse	1
+internal/cigates/docs	TestEveryPythonRefusalOfThePortedTestsHasAGoRow	1
+internal/cigates/docs	TestFoldAndNormalizedFollowPythonCasefoldAndSplit	1
+internal/cigates/docs	TestInternalTextAllowlistAndExclusion	83
+internal/cigates/docs	TestMakefileDocsBuildChain	1
+internal/cigates/docs	TestNavigationContract	1
+internal/cigates/docs	TestPaletteTokensFollowPythonUnicodeWhitespaceAndAsciiNames	1
+internal/cigates/docs	TestPublishedPagesCarryNoInternalText	341
+internal/cigates/docs	TestPythonWhitespaceSetIsOneDefinition	1
+internal/cigates/docs	TestRawCSSValueFollowsPythonUnicodeWordBoundaries	1
+internal/cigates/docs	TestResourceGrantsPageMatchesTheGrantPackage	1
+internal/cigates/docs	TestUndeclaredRawCSSValueIsRejected	1
+internal/cigates/docs	TestUserGuideLanguageAndRoutes	1
+internal/cigates/docs	TestWorkloadAssertionKeyRunbookMatchesTheVerbs	1
+internal/cigates/docs	TestWorkloadComposeOneShotsMatchComposeYML	1
+internal/cigates/docs	TestWorkloadPagesPutNoCredentialOnArgvOrOutput	1
+internal/cigates/docs	TestWorkloadRegistryPageMatchesTheRegistryJSON	1
+internal/cigates/docs	TestWorkloadRunbookVerbsNameAnExistingAuditEvent	1
+internal/cigates/docs	TestWorkloadTroubleshootingTableMatchesTheReasonSets	1
 internal/cigates/scripts	TestARepoScriptRunListsTheScriptAsATestInput	5
 internal/cigates/scripts	TestAffectedIntegration	1
 internal/cigates/scripts	TestAjvScopeStepFailsClosed	6

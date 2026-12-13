@@ -19,14 +19,14 @@ const (
 	qualityLegPrefix = "go-quality-leg ("
 )
 
-// static, plan-reads, test 1..20, race 1..32.
+// static, plan-reads, test 1..20, race 1..36.
 var qualityLegNames = func() []string {
 	names := []string{"static", "plan-reads"}
 	for k := 1; k <= 20; k++ {
 		names = append(names, fmt.Sprintf("test-%d-of-20", k))
 	}
-	for k := 1; k <= 32; k++ {
-		names = append(names, fmt.Sprintf("race-%d-of-32", k))
+	for k := 1; k <= 36; k++ {
+		names = append(names, fmt.Sprintf("race-%d-of-36", k))
 	}
 	return names
 }()
@@ -359,8 +359,8 @@ func TestGoQualityLegSkipIsPushOnlyNeverStaticAndKeepsReceipts(t *testing.T) {
 	if strings.Join(names, ",") != strings.Join(qualityLegNames, ",") {
 		t.Errorf("matrix legs %v differ from the pinned list %v", names, qualityLegNames)
 	}
-	if len(names) != 54 {
-		t.Errorf("the matrix has %d legs, want 54 (static + plan-reads + 20 test + 32 race)", len(names))
+	if len(names) != 58 {
+		t.Errorf("the matrix has %d legs, want 58 (static + plan-reads + 20 test + 36 race)", len(names))
 	}
 }
 

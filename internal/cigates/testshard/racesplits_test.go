@@ -82,6 +82,8 @@ func raceListedTests(t *testing.T, root, key string) []string {
 		dir = filepath.Join(root, "internal", "auth", "authapi")
 	case "internal/cigates/affected":
 		dir = filepath.Join(root, "internal", "cigates", "affected")
+	case "internal/cigates/docs":
+		dir = filepath.Join(root, "internal", "cigates", "docs")
 	case "internal/cigates/scripts":
 		dir = filepath.Join(root, "internal", "cigates", "scripts")
 	default:

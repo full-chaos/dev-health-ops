@@ -23,9 +23,9 @@ const (
 )
 
 // raceSerialRedLegCount is the race leg count the serial weighting was cut at: there the sum weighting stacks a leg over
-// raceModelledLegLimit, so the red half of the cell keeps a count where it can fail at any shipped count. It was 16; with the
-// authapi and affected race parts the serial weighting stacks parts over the limit at 16 and 17 legs, so the red count is 18.
-const raceSerialRedLegCount = 18
+// raceModelledLegLimit, so the red half of the cell keeps a count where it can fail at any shipped count. It was 16, then 18;
+// with the race weights re-timed the sum weighting stacks no leg over the limit at 13 or from 15 legs up, so the red count is 10.
+const raceSerialRedLegCount = 10
 
 func raceSoloKeys(t *testing.T) map[string]bool {
 	t.Helper()
@@ -148,8 +148,8 @@ func guardPredictions(t *testing.T, env []string, count int, weights map[string]
 
 // CHAOS-13958: the serial weighting alone piles package sums on the legs whose wall is one large package, past the budget guard;
 // the race plan caps a leg's row weight (race_leg_weight_cap of ci/check_go.sh, from the guard's constants). The pile-up is the
-// plan at a batch overlap of 3.5 with no apart rows at 12 race legs (capRedLegs, not the shipped count; the cap was built at 13,
-// where no pile-up passes the guard since authapi and affected are race split packages): there, off = a leg over the guard's
+// plan at a batch overlap of 3.5 with no apart rows at 8 race legs (capRedLegs, not the shipped count; the cap was built at 13,
+// and with the re-timed race weights no pile-up passes the guard from 9 legs up): there, off = a leg over the guard's
 // limit (the red), default = none. The shipped plan (ci/go_race_apart.tsv, the shipped leg count) stays under it and must not warn.
 // A package no leg can take under the cap still lands, and the plan says so.
 func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.T) {
@@ -170,7 +170,7 @@ func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.
 	if err := os.WriteFile(none, []byte("# no rows\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const capRedLegs = 12
+	const capRedLegs = 8
 	pileUp := []string{"GO_RACE_BATCH_OVERLAP=3.5", "GO_RACE_APART=" + none}
 	off, _ := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=0"}, pileUp...), capRedLegs, weights)
 	if n, worst := over(off); n == 0 {
@@ -187,8 +187,8 @@ func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.
 	if strings.Contains(warns, "WARN race plan:") {
 		t.Errorf("the default cap leaves a package with no leg: %s", warns)
 	}
-	const smallCap = 600.0
-	_, warns = guardPredictions(t, []string{"GO_RACE_LEG_WEIGHT_CAP=600"}, races, weights)
+	const smallCap = 400.0
+	_, warns = guardPredictions(t, []string{"GO_RACE_LEG_WEIGHT_CAP=400"}, races, weights)
 	named := false
 	for _, l := range strings.Split(warns, "\n") {
 		if !strings.HasPrefix(l, "WARN race plan: ") || !strings.Contains(l, " over the leg weight cap on leg ") {

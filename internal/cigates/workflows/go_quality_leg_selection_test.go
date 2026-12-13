@@ -60,8 +60,8 @@ func TestLegScriptSelectsRaceLegsByEvent(t *testing.T) {
 		all = append(all, fmt.Sprintf("test-%d-of-20", k))
 	}
 	noRace := append([]string{}, all...)
-	for k := 1; k <= 32; k++ {
-		all = append(all, fmt.Sprintf("race-%d-of-32", k))
+	for k := 1; k <= 36; k++ {
+		all = append(all, fmt.Sprintf("race-%d-of-36", k))
 	}
 	for _, c := range []struct {
 		event, full string
@@ -431,7 +431,7 @@ func TestLegScriptPlantedDefects(t *testing.T) {
 			wrong := 0
 			for _, e := range [][2]string{{"pull_request", "false"}, {"merge_group", "false"}} {
 				out, _, code := runLegsScript(t, tree, e[0], e[1])
-				hasRace := strings.Contains(out, "race-1-of-32")
+				hasRace := strings.Contains(out, "race-1-of-36")
 				if code != 0 || hasRace != (e[0] == "merge_group") {
 					wrong++
 				}

@@ -7,16 +7,23 @@
 # part<TAB>package<TAB>part: a serial race part (ci/go_race_splits.tsv) whose leg takes no heavy package (its run alone after the
 # batch adds to the heavy package's wall).
 # internal/auth/authapi and internal/cigates/affected run as race split parts (no heavy row): each part is a part row.
+# internal/cigates/docs runs as race split parts too (it had a heavy row): each part is a part row.
+# deploy/helm/dev-health, internal/apiservice, internal/cigates/checkgo and internal/cigates/sharedserver: re-timed to the median of
+# their go test "ok" seconds in main push runs 49063466008, 49059375043 and 49056649599 (helm 446.497, 370.432, 394.03;
+# apiservice 478.952, 423.877, 342.496; checkgo 449.094, 333.396, 468.006; sharedserver 254.168, 370.992, 486.226), rounded up.
 # Sorted (LC_ALL=C), no duplicates. A heavy row names a race package with a ci/go_race_weights.d row that is not split, solo or pinned.
-heavy	deploy/helm/dev-health	633
-heavy	internal/cigates/checkgo	380
-heavy	internal/cigates/docs	770
+heavy	deploy/helm/dev-health	395
+heavy	internal/apiservice	424
+heavy	internal/cigates/checkgo	450
+heavy	internal/cigates/sharedserver	371
 part	internal/api/policy	1
 part	internal/auth/authapi	1
 part	internal/auth/authapi	2
 part	internal/auth/authapi	3
 part	internal/cigates/affected	1
 part	internal/cigates/affected	2
+part	internal/cigates/docs	1
+part	internal/cigates/docs	2
 part	internal/cigates/testshard	1
 part	internal/cigates/testshard	2
 part	internal/cigates/testshard	3

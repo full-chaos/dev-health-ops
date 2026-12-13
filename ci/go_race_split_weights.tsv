@@ -44,9 +44,8 @@
 # TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce 16 s (its largest parallel subtest) and
 # TestEveryProvidersyncRaceTestIsInExactlyOneRaceLegAtTheLegCount 3 s: the largest race-leg time in Go quality runs 49093619384
 # (race-5/6-of-36) and 49095872783 of ops pull request 7752.
-# internal/cigates/testshard TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight: no local run (the package is CI only); 40 s, the
-# estimate of its 5 check_go.sh calls (the planner build, race-shard-plan 1 8 and 1 16, ci-leg race 1 8 and 1 16 up to their first go
-# test); the first hosted race run re-times it.
+# internal/cigates/testshard TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight 54 s: the largest race-leg time in Go quality runs
+# 49101667238 (race-5-of-36, 45.19 s) and 49103895442 (race-5-of-36, 53.52 s) of ops pull request 7752.
 # internal/cigates/docs: the largest of the go-test-timings-race-18-of-32 and race-14-of-32 artifacts of main push runs 49063466008,
 # 49059375043 and 49056649599 (the legs that held the package whole).
 # Sorted (LC_ALL=C) by package, then test.
@@ -1683,7 +1682,7 @@ internal/cigates/testshard	TestAMissingOrEmptyRaceExcludedCensusFailsTheTestLeg	
 internal/cigates/testshard	TestAMissingShardWeightsBundleLeavesTheCommittedTablesInChargeWithAWarning	17
 internal/cigates/testshard	TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem	18
 internal/cigates/testshard	TestAPaddedRaceExcludedCensusRowIsSplitOverTheShardsExactlyOnce	99
-internal/cigates/testshard	TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight	40
+internal/cigates/testshard	TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight	54
 internal/cigates/testshard	TestARaceLegWithAPackageThatHasNoRowFailsBeforeAnyTestRunsPlanted	7
 internal/cigates/testshard	TestARaceLegWithAnEmptyWeightsFileFailsBeforeAnyTestRunsPlanted	8
 internal/cigates/testshard	TestARaceLegWithNoPackageSummaryFailsOnlyOnMergeGroup	14

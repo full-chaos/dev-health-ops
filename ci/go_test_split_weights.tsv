@@ -29,8 +29,8 @@
 # internal/cigates/testshard TestProvidersyncLegsOfAListedPartRunNoSliceAndTheOtherLegsRunEveryTestOnce 39 and
 # TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce 3 (cold: its largest parallel subtest): round(W * e/E) of test-4-of-20 in
 # Go quality runs 49093619384 and 49095872783 of ops pull request 7752, the larger of the two.
-# internal/cigates/testshard TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight 10: no local run (the package is CI only), the
-# estimate of its 5 check_go.sh calls (the planner build, two race-shard-plan and two ci-leg race calls); the first hosted run re-times it.
+# internal/cigates/testshard TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight 11: round(W * e/E) of test-1-of-20 in Go quality run 49103895442
+# of ops pull request 7752 (W 134.4 s, e 42.48 s, E 538.2 s; its red run 49101667238 failed the cell, so it is not a sample).
 deploy/helm/dev-health	TestACRRevokeNamesNeverComeFromExtraEnv	1
 deploy/helm/dev-health	TestAReservedDatabaseNameFailsTheRender	3
 deploy/helm/dev-health	TestAccessTokenLifetimeRendersForEdDSAOnly	2
@@ -325,7 +325,7 @@ internal/cigates/testshard	TestALegFallsBackToCommittedSplitRowsWhenTheSharesPla
 internal/cigates/testshard	TestALegPlansTheValidatedSplitPackageFromItsShares	108
 internal/cigates/testshard	TestAMissingOrEmptyRaceExcludedCensusFailsTheTestLeg	5
 internal/cigates/testshard	TestAPaddedRaceExcludedCensusRowIsSplitOverTheShardsExactlyOnce	37
-internal/cigates/testshard	TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight	10
+internal/cigates/testshard	TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight	11
 internal/cigates/testshard	TestARaceLegWithAPackageThatHasNoRowFailsBeforeAnyTestRunsPlanted	2
 internal/cigates/testshard	TestARaceLegWithNoPackageSummaryFailsOnlyOnMergeGroup	8
 internal/cigates/testshard	TestARaceSliceThatSelectsNothingFailsLoudly	5

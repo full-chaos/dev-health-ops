@@ -26,10 +26,18 @@
 # internal/cigates/scripts TestShardWeightsHandoff* and internal/cigates/testshard TestTheTestPlanWeighsAPackageByTheArtifactTable, TestAnUnmeasuredSlowPackageWarnsAndPassesWhenTheArtifactIsRead, TestALegPlansFromTheDownloadedShardWeightsBundle, TestAMissingShardWeightsBundleLeavesTheCommittedTablesInChargeWithAWarning, TestAShardWeightsBundleWhoseDigestDiffersFailsTheLeg, TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem, TestTheShardWeightsEnvDoesNotReachTheGoChildrenOfALeg (CHAOS-15209): their local runs, 0.44-0.76 s, 0.71 s, 8.5, 10.2, 12.1 and 14.8 s, rounded up and given headroom for -race.
 # internal/cigates/testshard TestAPackageOnlyBundleLeavesTheSplitPartsWhereTheCommittedRowsPutThem (CHAOS-15209): its local -race time, 17.18 s, rounded up.
 # internal/cigates/testshard TestALegWithADigestButNoBundleFailsInsteadOfPlanningFromTheCommittedTables (CHAOS-15209): its local -race time, 0.80 s, rounded up.
-# internal/auth/authapi and internal/cigates/affected: the largest of the go-test-timings-race-15-of-16 (authapi) and race-13-of-16
-# (affected) artifacts of main push runs 49036133167 and 49029311380 (the legs that held each package whole). Three authapi tests
+# internal/auth/authapi: the largest of the go-test-timings-race-15-of-16 artifacts of main push runs 49036133167 and 49029311380
+# (the leg that held the package whole). Three authapi tests
 # those runs did not list (TestCredentialRoutesRefuseATypedNilActorCheck, TestOAuthRoutesRefuseATypedNilActorCheck,
 # TestSwitchOrgRefusesATypedNilActorCheck) take their hosted race-15-of-32 time in job 150888425407 (0.01-0.02 s), rounded up.
+# internal/cigates/affected (CHAOS-13520, re-timed for 3 parts): the largest of the go-test-timings-race-1-of-36 and race-2-of-36
+# artifacts of main push run 49078387396, race-1-of-32 and race-2-of-32 of 49063466008 and race-13-of-32 of 49059375043 and
+# 49056649599 (the legs that held its 2 parts or the whole package), and of its earlier rows (race-13-of-16 of 49036133167 and
+# 49029311380).
+# internal/cigates/affected TestAlwaysSelectedPackagesRunOnGoOnlyChanges (CHAOS-13520): its top-level time reads 0 s (its subtests run in
+# parallel after it returns), so its row is its largest subtest time in the part runs without TestReadsPathsAreTrackedRepositoryPaths:
+# 198.24 s on race-2-of-36 of main push run 49078387396 (173.04 s on race-2-of-32 of 49063466008), rounded up. With that test in
+# its binary (race-13-of-32 of 49059375043 and 49056649599) its subtests took 9.85-22.12 s.
 # internal/cigates/testshard TestTheRaceAllLegsFormPrintsEveryLegsOwnOutputAtTheLegCount: no local run (the package is CI only); 120 s, the estimate
 # of its 33 race plan calls (32 of them 4 at a time); the first hosted race run re-times it.
 # internal/cigates/docs: the largest of the go-test-timings-race-18-of-32 and race-14-of-32 artifacts of main push runs 49063466008,
@@ -1300,11 +1308,11 @@ internal/auth/authapi	TestWebApprover_resolverRefusesAMissingOrMalformedSid	1
 internal/auth/authapi	TestWebApprover_rule1ParityWithTheUserToken	1
 internal/auth/authapi	TestWebApprover_unreadableJWKSLeavesOtherKindsAlone	1
 internal/auth/authapi	TestWithoutACacheTheRouteIsUnchanged	1
-internal/cigates/affected	TestARepoScriptRunListsTheScriptAsATestInput	15
+internal/cigates/affected	TestARepoScriptRunListsTheScriptAsATestInput	19
 internal/cigates/affected	TestAlwaysSelectListHoldsExactlyItsPackages	1
-internal/cigates/affected	TestAlwaysSelectedPackagesRunOnGoOnlyChanges	1
+internal/cigates/affected	TestAlwaysSelectedPackagesRunOnGoOnlyChanges	199
 internal/cigates/affected	TestBookkeepingTablesAreNotSharedChanges	1
-internal/cigates/affected	TestBookkeepingTablesSelectTheirReadersInTheRealModule	10
+internal/cigates/affected	TestBookkeepingTablesSelectTheirReadersInTheRealModule	13
 internal/cigates/affected	TestClassGlobs	1
 internal/cigates/affected	TestDeletedDeciderCasesArePlanned	1
 internal/cigates/affected	TestDocsOnlyChangePlansLikeAQueryTextChangeOnMergeGroupAndPush	1
@@ -1318,7 +1326,7 @@ internal/cigates/affected	TestGuardFnIsCalledOnceAndItsDefectPlansFull	1
 internal/cigates/affected	TestGuardFnIsNotCalledByAVerdictThatReturnsEarly	1
 internal/cigates/affected	TestGuardFnWithoutDefectsReachesTheSelection	1
 internal/cigates/affected	TestIntegrationPlanJobRunsThePlanVerdict	1
-internal/cigates/affected	TestIntegrationPlannerReadsNoneAsZeroLegs	10
+internal/cigates/affected	TestIntegrationPlannerReadsNoneAsZeroLegs	12
 internal/cigates/affected	TestLoadTablesRefusesACommittedReachDir	1
 internal/cigates/affected	TestLoadTablesRefusesACommittedScanTable	1
 internal/cigates/affected	TestNonGoPlanChdirMakesRelativeReadsUnbounded	1
@@ -1385,9 +1393,9 @@ internal/cigates/affected	TestPlanVerdictScanSeamCanary	1
 internal/cigates/affected	TestPlanVerdictUnresolvedSpreadIsNotMarkdownEvidence	1
 internal/cigates/affected	TestPlannerInputsPlanFull	1
 internal/cigates/affected	TestPrintTablesRefusesWhatThePlannerRefuses	1
-internal/cigates/affected	TestQualityShardPlansRunOnlyTheSelection	14
+internal/cigates/affected	TestQualityShardPlansRunOnlyTheSelection	17
 internal/cigates/affected	TestQueryTextChangeRunsItsIntegrationShardsOnMergeGroupAndPush	1
-internal/cigates/affected	TestReachCacheKeyCoversEveryInput	3
+internal/cigates/affected	TestReachCacheKeyCoversEveryInput	6
 internal/cigates/affected	TestReachCacheKeyCoversTheCompilerEnvironment	1
 internal/cigates/affected	TestReachCacheKeyIgnoresVolatilePathVariables	1
 internal/cigates/affected	TestReachCacheKeyIncludesAReplaceTreeInsideTheRepository	1
@@ -1406,7 +1414,7 @@ internal/cigates/affected	TestReachStoreDeltaCoversEveryBuildInput	2
 internal/cigates/affected	TestReachStoreRefusesAStoreOffTheFirstParentChain	2
 internal/cigates/affected	TestReachStoreSelection	2
 internal/cigates/affected	TestReachTableDefectsPlanFull	1
-internal/cigates/affected	TestReadsPathsAreTrackedRepositoryPaths	234
+internal/cigates/affected	TestReadsPathsAreTrackedRepositoryPaths	273
 internal/cigates/affected	TestScanMemoConcurrentReuse	1
 internal/cigates/affected	TestScanMemoFailsOpen	1
 internal/cigates/affected	TestScanMemoHashesSourceBytesAndPaths	1

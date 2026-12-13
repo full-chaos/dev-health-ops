@@ -14,12 +14,15 @@
 # internal/auth/authapi (625 s on race-15-of-32, 443 s whole in main push runs 49036133167 and 49029311380; its largest test 62 s):
 # 3 parts. internal/cigates/affected (483 s on race-13-of-32, 421 s whole; TestReadsPathsAreTrackedRepositoryPaths 234 s): 2 parts,
 # so that test runs in a part of its own.
+# CHAOS-13520: internal/cigates/affected 2 -> 3 parts: its part 2 ran 344 s on race-2-of-36 of main push run 49078387396 and 507 s
+# on race-2-of-36 of the ci:full run of ops pull request 7749, where with the leg's 203.5 s providersync slice the job took 13.9 min
+# (the bar is 12). 3 parts keep TestReadsPathsAreTrackedRepositoryPaths (273 s) in a part of its own and cut the rest in two.
 # internal/cigates/docs (488 s on race-18-of-32 in pull request Go quality run 49061039557; 431-495 s whole in main push runs
 # 49063466008, 49059375043 and 49056649599, TestPublishedPagesCarryNoInternalText 339-341 s): 2 parts, so that test runs in a
 # part of its own.
 internal/api/policy	3
 internal/auth/authapi	3
-internal/cigates/affected	2
+internal/cigates/affected	3
 internal/cigates/docs	2
 internal/cigates/scripts	3
 internal/cigates/testshard	4

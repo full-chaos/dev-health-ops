@@ -147,10 +147,10 @@ func guardPredictions(t *testing.T, env []string, count int, weights map[string]
 }
 
 // CHAOS-13958: the serial weighting alone piles package sums on the legs whose wall is one large package, past the budget guard;
-// the race plan caps a leg's row weight (race_leg_weight_cap of ci/check_go.sh, from the guard's constants). The pile-up is the
-// plan at a batch overlap of 3.5 with no apart rows at 8 race legs (capRedLegs, not the shipped count; the cap was built at 13,
-// and with the re-timed race weights no pile-up passes the guard from 9 legs up): there, off = a leg over the guard's
-// limit (the red), default = none. The shipped plan (ci/go_race_apart.tsv, the shipped leg count) stays under it and must not warn.
+// the race plan caps a leg's row weight (race_leg_weight_cap of ci/check_go.sh, from the guard's constants). The pile-up is a
+// fixed weights table (testdata/race_cap_pileup, so the shipped rows cannot take the red away) planned at a batch overlap of 3.5
+// with no apart rows at capRedLegs legs: there, off = a leg over the guard's limit (the red), default = none. The shipped plan
+// (ci/go_race_apart.tsv, the shipped leg count) stays under it and must not warn.
 // A package no leg can take under the cap still lands, and the plan says so.
 func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.T) {
 	t.Parallel()
@@ -170,15 +170,30 @@ func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.
 	if err := os.WriteFile(none, []byte("# no rows\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const capRedLegs = 8
-	pileUp := []string{"GO_RACE_BATCH_OVERLAP=3.5", "GO_RACE_APART=" + none}
-	off, _ := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=0"}, pileUp...), capRedLegs, weights)
-	if n, worst := over(off); n == 0 {
-		t.Errorf("with the cap off (overlap 3.5, no apart rows, %d legs) no race leg is over %.0f s (max %.0f): the cell's red is gone, it would pass without the cap", capRedLegs, limit, worst)
+	pile := filepath.Join(repoRoot(t), "internal", "cigates", "testshard", "testdata", "race_cap_pileup")
+	b, err := os.ReadFile(filepath.Join(pile, "weights.tsv"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	capped, _ := guardPredictions(t, pileUp, capRedLegs, weights)
+	pileWeights := map[string]float64{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Split(l, "\t"); len(f) == 2 && !strings.HasPrefix(l, "#") {
+			v, perr := strconv.ParseFloat(f[1], 64)
+			if perr != nil {
+				t.Fatalf("%s: row %q: %v", pile, l, perr)
+			}
+			pileWeights[f[0]] = v
+		}
+	}
+	const capRedLegs = 3
+	pileUp := []string{"GO_RACE_WEIGHTS_DIR=" + pile, "GO_RACE_BATCH_OVERLAP=3.5", "GO_RACE_APART=" + none}
+	off, _ := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=0"}, pileUp...), capRedLegs, pileWeights)
+	if n, worst := over(off); n == 0 {
+		t.Errorf("with the cap off (the fixed table, overlap 3.5, no apart rows, %d legs) no race leg is over %.0f s (max %.0f): the cell's red is gone, it would pass without the cap", capRedLegs, limit, worst)
+	}
+	capped, _ := guardPredictions(t, pileUp, capRedLegs, pileWeights)
 	if n, worst := over(capped); n > 0 {
-		t.Errorf("with the default cap (overlap 3.5, no apart rows, %d legs) %d race leg(s) are over %.0f s (max %.0f)", capRedLegs, n, limit, worst)
+		t.Errorf("with the default cap (the fixed table, overlap 3.5, no apart rows, %d legs) %d race leg(s) are over %.0f s (max %.0f)", capRedLegs, n, limit, worst)
 	}
 	def, warns := guardPredictions(t, nil, races, weights)
 	if n, worst := over(def); n > 0 {
@@ -204,7 +219,7 @@ func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.
 	}
 	_, offMax := over(off)
 	_, defMax := over(def)
-	t.Logf("race legs %d: guard max %.0f s with the cap, %.0f s without", races, defMax, offMax)
+	t.Logf("race legs %d: guard max %.0f s with the cap; the fixed table at %d legs: %.0f s without it", races, defMax, capRedLegs, offMax)
 }
 
 // CHAOS-13958: the race plan knobs take only their documented values (GO_RACE_SERIAL_WEIGHTING: unset, 0, 1;

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -149,28 +150,46 @@ func TestTheRaceLegsAtTheLegCountHoldEveryPackageOnceExceptProvidersync(t *testi
 	}
 }
 
-// Each providersync race test name is in exactly one of the race legs, and no leg's slice is empty, at the shipped leg count.
+// Each providersync race test name is in exactly one slice, and no slice is empty, at every slice count the shipped race legs can
+// run: from the leg count less the parts of the packages of ci/go_race_providersync_off.tsv (their legs run no slice) up to the
+// leg count.
 func TestEveryProvidersyncRaceTestIsInExactlyOneRaceLegAtTheLegCount(t *testing.T) {
 	t.Parallel()
 	_, races, _ := legCounts(t)
 	weights := providersyncWeights(t)
 	names := providersyncNames(t)
-	seen := map[string]int{}
-	for k := 1; k <= races; k++ {
-		part, err := providersyncPlanner("")(t, weights, names, k, races)
-		if err != nil {
-			t.Fatalf("providersync slice %d/%d: %v", k, races, err)
-		}
-		if len(part) == 0 {
-			t.Errorf("providersync race slice %d/%d is empty", k, races)
-		}
-		for _, n := range part {
-			seen[n]++
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "ci", "go_race_splits.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, offParts := providersyncOffPackages(t), 0
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Split(l, "\t"); len(f) == 2 && off[f[0]] {
+			n, err := strconv.Atoi(f[1])
+			if err != nil {
+				t.Fatalf("ci/go_race_splits.tsv: bad row %q", l)
+			}
+			offParts += n
 		}
 	}
-	for _, n := range names {
-		if seen[n] != 1 {
-			t.Errorf("providersync test %s is in %d of the %d race legs, want 1", n, seen[n], races)
+	for slices := max(races-offParts, 1); slices <= races; slices++ {
+		seen := map[string]int{}
+		for k := 1; k <= slices; k++ {
+			part, err := providersyncPlanner("")(t, weights, names, k, slices)
+			if err != nil {
+				t.Fatalf("providersync slice %d/%d: %v", k, slices, err)
+			}
+			if len(part) == 0 {
+				t.Errorf("providersync race slice %d/%d is empty", k, slices)
+			}
+			for _, n := range part {
+				seen[n]++
+			}
+		}
+		for _, n := range names {
+			if seen[n] != 1 {
+				t.Errorf("providersync test %s is in %d of the %d providersync slices, want 1", n, seen[n], slices)
+			}
 		}
 	}
 }

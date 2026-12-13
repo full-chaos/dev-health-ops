@@ -94,6 +94,7 @@ func newRecordedInputs(t *testing.T) recordedInputs {
 	files["check_go.sh"] = filepath.Join(root, "ci", "check_go.sh")
 	files["go_providersync_race_weights.tsv"] = filepath.Join(root, "ci", "go_providersync_race_weights.tsv")
 	files["go_race_apart.tsv"] = filepath.Join(root, "ci", "go_race_apart.tsv")
+	files["go_race_providersync_off.tsv"] = filepath.Join(root, "ci", "go_race_providersync_off.tsv")
 	files["go_race_solo.tsv"] = filepath.Join(root, "ci", "go_race_solo.tsv")
 	files["go_race_split_weights.tsv"] = filepath.Join(root, "ci", "go_race_split_weights.tsv")
 	files["go_race_splits.tsv"] = filepath.Join(root, "ci", "go_race_splits.tsv")

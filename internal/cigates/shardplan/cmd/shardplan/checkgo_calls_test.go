@@ -39,7 +39,8 @@ var checkGoPlannerFunctions = []string{
 	"check_test_shard_args", "check_test_shard_plan", "check_test_shard_unweighted_guard", "test_split_listed_names", "test_split_cut_names",
 	"test_shard_split_names",
 	"race_weights_rows", "race_excluded_filter", "race_leg_weight_cap", "check_race_shard_args", "race_split_part_names",
-	"race_shard_packages", "check_race_shard_plan", "go_run_name_ok", "byte_len", "go_run_name_chunks", "go_test_run_chunks",
+	"race_shard_packages", "race_providersync_off_rows", "race_providersync_off_legs", "providersync_race_slice", "check_race_shard_plan",
+	"go_run_name_ok", "byte_len", "go_run_name_chunks", "go_test_run_chunks",
 	"check_race_shard", "check_race_weights_text", "check_race_weights_rows", "check_providersync_race_shard", "auth_leg_args",
 	"auth_leg_split_weights", "auth_leg_plan", "auth_leg_units",
 	"split_target_prefix", "go_test_name_ok", "discover_providersync_tests", "discover_split_tests", "split_plan_read",
@@ -51,7 +52,7 @@ var checkGoPlannerFunctions = []string{
 var checkGoPlannerSettings = []string{
 	"GO_ENV_OFF", "SERIAL_HEAVY_TEST_PACKAGE", "QUALITY_FILTER_ACTIVE", "GO_TEST_WEIGHTS", "GO_TEST_PINS", "GO_TEST_SPLITS",
 	"GO_TEST_SPLIT_WEIGHTS", "GO_TEST_APART", "GO_RACE_WEIGHTS_DIR", "GO_RACE_SOLO", "GO_RACE_SPLITS", "GO_RACE_SPLIT_WEIGHTS",
-	"GO_RACE_SERIAL_WEIGHTING", "GO_RACE_BATCH_OVERLAP", "GO_RACE_APART", "GO_RACE_EXCLUDED_PACKAGES", "AUTH_RACE_SPLITS",
+	"GO_RACE_SERIAL_WEIGHTING", "GO_RACE_BATCH_OVERLAP", "GO_RACE_APART", "GO_RACE_EXCLUDED_PACKAGES", "GO_RACE_PROVIDERSYNC_OFF", "AUTH_RACE_SPLITS",
 	"AUTH_RACE_SPLIT_WEIGHTS", "AUTH_RACE_INTEGRATION_WEIGHTS", "AUTH_RACE_INTEGRATION_SPLITS", "AUTH_RACE_INTEGRATION_SPLIT_WEIGHTS",
 	"SHARD_WEIGHTS_READ", "TEST_DEFW", "GO_TEST_LAX", "GO_RACE_LAX",
 	"DEV_HEALTH_GO_PROVIDER_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_PROVIDER_TEST_WEIGHTS", "DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET",
@@ -92,7 +93,7 @@ var plannerFamilies = []struct {
 	{"test-cut", false, `test_shard_split_names "$(cat "${CELL_TEST_PLAN}")" . >/dev/null`},
 	{"test-guard", false, "printf 'ok  \\tx\\t1s\\n' >\"${TMPDIR}/test.log\"\n(check_test_shard_unweighted_guard 2 13 \"${TMPDIR}/test.log\") >/dev/null 2>&1 || true"},
 	{"auth-cut", false, `auth_leg_plan() { cat "${CELL_AUTH_PLANS}/$1"; }` + "\n(auth_leg_units race 1 3) >/dev/null || true\n(auth_leg_units race-integration 1 4) >/dev/null || true"},
-	{"providersync", false, "(check_providersync_race_shard 2 3) >/dev/null || true"},
+	{"providersync", false, "(check_providersync_race_shard 2 3) >/dev/null || true\n(check_providersync_race_shard 4 7 2) >/dev/null || true\n(check_providersync_race_shard 2 7 2) >/dev/null || true"},
 	{"race-leg", false, "MODULE_DIRS=(.)\n" + `race_shard_packages() { if [ -z "${5:-}" ]; then cat "${CELL_RACE_ITEMS}"; fi; }` + "\ncheck_providersync_race_shard() { :; }\ncheck_race_shard 1 1 >/dev/null"},
 	{"split", false, splitDriver},
 	{"integration", false, integrationDriver},
@@ -539,17 +540,31 @@ func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]p
 	guard := wantCall{verb: "test-unweighted-slow", flags: map[string]string{"weights": ci["go_test_weights.tsv"], "thresh": "30",
 		"failthresh": "45", "label": "ci/go_test_weights.tsv", "partial": "", "warnonly": ""}}
 	expected["test-guard"] = []wantCall{testPlan(currentWeightsLabel), guard}
-	for i := range calls["race-plan"] {
-		flags := map[string]string{"mod": repoModule, "shard": "3", "count": "16", "weights": "@stream", "solo": ci["go_race_solo.tsv"], "part": "",
-			"splits": ci["go_race_splits.tsv"], "tests": ci["go_race_split_weights.tsv"], "rserial": "1", "rk": "3.5", "apart": ci["go_race_apart.tsv"],
-			"rcap": legWeightCap(16)}
-		if i%2 == 1 {
-			flags["part"] = "solo"
-		}
-		if i%4 >= 2 {
+	raceFlags := func(shard int, part string, nestedPlan bool) map[string]string {
+		flags := map[string]string{"mod": repoModule, "shard": strconv.Itoa(shard), "count": "16", "weights": "@stream", "solo": ci["go_race_solo.tsv"],
+			"part": part, "legs": "0", "splits": ci["go_race_splits.tsv"], "tests": ci["go_race_split_weights.tsv"], "rserial": "1", "rk": "3.5",
+			"apart": ci["go_race_apart.tsv"], "rcap": legWeightCap(16)}
+		if nestedPlan {
 			flags["mod"], flags["apart"], flags["rcap"] = nested, "", "0"
 		}
-		add("race-plan", "plan", flags)
+		return flags
+	}
+	// Per recorded list: leg 3's root plan and solo plan, the providersync off-leg scan (one root plan of all 16 legs, -legs 1,
+	// while ci/go_race_providersync_off.tsv has a row), then leg 3's nested plan and solo plan.
+	scan := len(tableRows(t, ci["go_race_providersync_off.tsv"])) > 0
+	for i, c := range calls["race-plan"] {
+		if i > 0 && calls["race-plan"][i-1].label == c.label {
+			continue
+		}
+		add("race-plan", "plan", raceFlags(3, "", false))
+		add("race-plan", "plan", raceFlags(3, "solo", false))
+		if scan {
+			flags := raceFlags(0, "", false)
+			flags["legs"] = "1"
+			add("race-plan", "plan", flags)
+		}
+		add("race-plan", "plan", raceFlags(3, "", true))
+		add("race-plan", "plan", raceFlags(3, "solo", true))
 	}
 	for i := range calls["auth-plan"] {
 		switch i % 3 {
@@ -595,11 +610,14 @@ func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]p
 			add("auth-cut", "cut", map[string]string{"cutkey": f[0], "cutparts": f[2], "cutpart": strconv.Itoa(part), "tests": ci[kind[1]]})
 		}
 	}
-	for leg := 1; leg <= 3; leg++ {
-		add("providersync", "providersync", map[string]string{"shard": strconv.Itoa(leg), "count": "3", "weights": ci["go_providersync_race_weights.tsv"]})
+	// Leg 2 of 3 plans 3 slices; leg 4 of 7 with leg 2 off plans the 6 slices of the other legs; leg 2 of 7, off, plans none.
+	for _, n := range []int{3, 6} {
+		for s := 1; s <= n; s++ {
+			add("providersync", "providersync", map[string]string{"shard": strconv.Itoa(s), "count": strconv.Itoa(n), "weights": ci["go_providersync_race_weights.tsv"]})
+		}
+		add("providersync", "unweighted-slow", map[string]string{"weights": ci["go_providersync_race_weights.tsv"], "thresh": "30", "failthresh": "45", "summary": "",
+			"label": "ci/go_providersync_race_weights.tsv"})
 	}
-	add("providersync", "unweighted-slow", map[string]string{"weights": ci["go_providersync_race_weights.tsv"], "thresh": "30", "failthresh": "45", "summary": "",
-		"label": "ci/go_providersync_race_weights.tsv"})
 	add("race-leg", "missing-rows", map[string]string{"mod": repoModule, "weights": "@stream"})
 	splitItems(t, ci["go_race_splits.tsv"], func(key string, part int, parts string) string {
 		add("race-leg", "cut", map[string]string{"cutkey": key, "cutparts": parts, "cutpart": strconv.Itoa(part), "restpart": parts,

@@ -19,7 +19,7 @@ const (
 	raceLegCapSeconds        = 1800
 	raceLegSetupSeconds      = 40.0
 	raceLegSecondsPerWeight  = 0.50  // the p90 above (0.503), rounded
-	providersyncSliceAtFiveS = 250.0 // one providersync slice with 5 race legs; it scales with 1/count
+	providersyncSliceAtFiveS = 250.0 // one providersync slice with 5 slice legs; it scales with 1/(slice legs)
 )
 
 func raceWeights(t *testing.T) map[string]float64 {
@@ -37,14 +37,30 @@ func raceWeights(t *testing.T) map[string]float64 {
 	return w
 }
 
+// providersyncSliceLoad is the providersync weight of race leg k: one of the slices over the slice legs (providersyncSliceLegs),
+// none on another leg.
+func providersyncSliceLoad(sliceLegs map[int]bool, k int) float64 {
+	if !sliceLegs[k] {
+		return 0
+	}
+	n := 0
+	for _, on := range sliceLegs {
+		if on {
+			n++
+		}
+	}
+	return providersyncSliceAtFiveS * 5 / float64(n)
+}
+
 func TestEveryRaceLegIsPredictedAtOrUnderSeventyFivePercentOfTheJobCap(t *testing.T) {
 	t.Parallel()
 	_, races, _ := legCounts(t)
 	weights := raceWeights(t)
 	limit := 0.75 * raceLegCapSeconds
 	legs := allLegPlanRows(t, "race-shard-plan", races)
+	sliceLegs := providersyncSliceLegs(t, legs, races)
 	for k := 1; k <= races; k++ {
-		load := providersyncSliceAtFiveS * 5 / float64(races)
+		load := providersyncSliceLoad(sliceLegs, k)
 		for _, row := range legs[k] {
 			f := strings.Split(row, "\t")
 			key := f[2]

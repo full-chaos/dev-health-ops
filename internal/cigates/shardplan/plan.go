@@ -58,6 +58,9 @@ type Config struct {
 	Walls bool
 	// DecimalTests accepts a -tests row of decimal seconds (at most two decimals, at least 0.01): the unrounded v2 shares.
 	DecimalTests bool
+	// Legs prints what the plans of shards 1..Count print, one after another, from one placement: each item line led by its
+	// shard number and a tab, and each shard's WARN lines (chain=0 only; Shard is not read).
+	Legs bool
 }
 
 const planPrefix = "go_race_shard.awk: "
@@ -99,6 +102,7 @@ type planner struct {
 	mtot        map[string]float64
 	items       []item
 	asg         []int
+	legWarn     []strings.Builder
 	out         strings.Builder
 	errs        strings.Builder
 }
@@ -218,6 +222,9 @@ func Plan(c Config, input string) Result {
 	}
 	if c.Walls && !p.chain {
 		return refusal(planPrefix, errors.New("walls mode needs chain 1: it models the test legs only"))
+	}
+	if c.Legs && p.chain {
+		return refusal(planPrefix, errors.New("legs mode needs chain 0"))
 	}
 	if err := p.readPlacementTables(); err != nil {
 		return refusal(planPrefix, err)
@@ -644,8 +651,12 @@ func (p *planner) place() {
 	size := count + 2
 	load := make([]float64, size)
 	keep := make([]bool, n)
+	asg := make([]int, n)
+	if c.Legs {
+		p.legWarn = make([]strings.Builder, size)
+	}
 	isShard := func(s int) bool {
-		return float64(s) == shard
+		return c.Legs || float64(s) == shard
 	}
 	lightest := func() int {
 		best := 1
@@ -676,13 +687,14 @@ func (p *planner) place() {
 			}
 			best := lightest()
 			load[best] += it.weight
+			asg[k] = best
 			if isShard(best) {
 				keep[k] = true
 			}
 		}
 	}
 	if rserial && !p.chain {
-		p.placeRace(order, keep, load, count, size, isShard, shardText)
+		p.placeRace(order, keep, asg, load, count, size, isShard, shardText)
 	}
 	for pass := 1; pass <= 2 && !p.chain && !rserial; pass++ {
 		for _, k := range order {
@@ -692,21 +704,39 @@ func (p *planner) place() {
 			}
 			best := lightest()
 			load[best] += it.weight
+			asg[k] = best
 			if isShard(best) {
 				keep[k] = true
 			}
 		}
+	}
+	if c.Legs {
+		for leg := 1; leg <= count; leg++ {
+			p.errs.WriteString(p.legWarn[leg].String())
+			for _, k := range order {
+				if asg[k] == leg && (c.Part == "solo") == items[k].solo {
+					p.out.WriteString(itoa(leg) + "\t")
+					p.writeItem(items[k])
+				}
+			}
+		}
+		return
 	}
 	for _, k := range order {
 		it := items[k]
 		if !keep[k] || (c.Part == "solo") != it.solo {
 			continue
 		}
-		if it.pidx > 0 {
-			p.out.WriteString(it.path + "\t" + itoa(it.pidx) + "\t" + itoa(it.nparts) + "\n")
-		} else {
-			p.out.WriteString(it.path + "\n")
-		}
+		p.writeItem(it)
+	}
+}
+
+// writeItem prints one planned item: its import path, and for a part of a split package the part and the number of parts.
+func (p *planner) writeItem(it item) {
+	if it.pidx > 0 {
+		p.out.WriteString(it.path + "\t" + itoa(it.pidx) + "\t" + itoa(it.nparts) + "\n")
+	} else {
+		p.out.WriteString(it.path + "\n")
 	}
 }
 
@@ -866,7 +896,7 @@ func (p *planner) writeWalls(count, size int) {
 }
 
 // placeRace is the rserial=1 placement of the race legs: parts and solo packages, then the heavy packages, then the rest.
-func (p *planner) placeRace(order []int, keep []bool, load []float64, count, size int, isShard func(int) bool, shardText string) {
+func (p *planner) placeRace(order []int, keep []bool, asg []int, load []float64, count, size int, isShard func(int) bool, shardText string) {
 	items := p.items
 	rk := 3.5
 	if v := Num(p.c.Rk); v > 0 {
@@ -956,19 +986,24 @@ func (p *planner) placeRace(order []int, keep []bool, load []float64, count, siz
 					heavyOn[best] = true
 				}
 			}
+			asg[k] = best
 			if !isShard(best) {
 				continue
 			}
 			keep[k] = true
+			warn, legText := &p.errs, shardText
+			if p.c.Legs {
+				warn, legText = &p.legWarn[best], itoa(best)
+			}
 			if !fits {
 				part := ""
 				if it.pidx > 0 {
 					part = " part " + itoa(it.pidx) + "/" + itoa(it.nparts)
 				}
-				p.errs.WriteString("WARN race plan: " + it.path + part + " over the leg weight cap on leg " + shardText + "/" + itoa(count) + "\n")
+				warn.WriteString("WARN race plan: " + it.path + part + " over the leg weight cap on leg " + legText + "/" + itoa(count) + "\n")
 			}
 			if !apartOk {
-				p.errs.WriteString("WARN race plan: " + it.path + " heavy, no leg without a heavy package or a listed part, on leg " + shardText + "/" + itoa(count) + "\n")
+				warn.WriteString("WARN race plan: " + it.path + " heavy, no leg without a heavy package or a listed part, on leg " + legText + "/" + itoa(count) + "\n")
 			}
 		}
 	}

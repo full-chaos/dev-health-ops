@@ -375,6 +375,58 @@ func TestTheRaceLegWeightCapWarnsWhenNoLegFits(t *testing.T) {
 	}
 }
 
+// The legs mode prints what the plans of legs 1..count print one after another, each item line led by its leg number and
+// the WARN lines included, from one placement; the chain plan refuses it.
+func TestTheLegsModePrintsWhatThePlanOfEachLegPrints(t *testing.T) {
+	t.Parallel()
+	f := newFixture(3, 37)
+	input := strings.Join(f.pkgs, "\n") + "\n"
+	heavy := mod + "/h1\n" + mod + "/h2\n" + mod + "/h3\n" + mod + "/x\n" + mod + "/y\n"
+	warned := false
+	for _, m := range []struct {
+		name  string
+		c     shardplan.Config
+		input string
+	}{
+		{"plain", shardplan.Config{Weights: tbl("w", f.weights)}, input},
+		{"pins", shardplan.Config{Weights: tbl("w", f.weights), Pin: tbl("pin", "p03\tr\np07\tr\n"), Serial: "p07", Serialx: "2"}, input},
+		{"rserial", shardplan.Config{Weights: tbl("w", f.weights), Solo: tbl("solo", "p05\tr\n"), Splits: tbl("s", f.splits), Tests: tbl("t", f.tests), Rserial: "1", Rk: "3.5", Rcap: "400", Apart: tbl("a", "heavy\tp02\t9\nheavy\tp03\t9\npart\tp00\t1\n")}, input},
+		{"rserial warns", shardplan.Config{Rserial: "1", Rcap: "300", Weights: tbl("w", "h1\t300\nh2\t290\nh3\t280\nx\t10\ny\t10\n"), Apart: tbl("a", "heavy\th1\t9\nheavy\th2\t9\nheavy\th3\t9\n")}, heavy},
+	} {
+		for _, count := range []int{1, 2, 3, 7} {
+			for _, part := range []string{"", "solo"} {
+				c := m.c
+				c.Mod, c.Count, c.Part = mod, strconv.Itoa(count), part
+				var wantOut, wantErr strings.Builder
+				for s := 1; s <= count; s++ {
+					c.Shard = strconv.Itoa(s)
+					r := shardplan.Plan(c, m.input)
+					if r.Code != 0 {
+						t.Fatalf("%s leg %d/%d part %q: exit %d: %s", m.name, s, count, part, r.Code, r.Stderr)
+					}
+					for _, line := range outLines(r.Stdout) {
+						wantOut.WriteString(c.Shard + "\t" + line + "\n")
+					}
+					wantErr.WriteString(r.Stderr)
+				}
+				warned = warned || wantErr.Len() > 0
+				c.Shard, c.Legs = "0", true
+				got := shardplan.Plan(c, m.input)
+				if got.Code != 0 || got.Stdout != wantOut.String() || got.Stderr != wantErr.String() {
+					t.Errorf("%s at %d legs, part %q: exit %d\nstdout %q\nwant   %q\nstderr %q\nwant   %q", m.name, count, part, got.Code, got.Stdout, wantOut.String(), got.Stderr, wantErr.String())
+				}
+			}
+		}
+	}
+	if !warned {
+		t.Error("no leg plan warned: the WARN lines of the legs mode were not compared")
+	}
+	r := shardplan.Plan(shardplan.Config{Mod: mod, Count: "2", Chain: "1", Defw: "1", Legs: true, Weights: tbl("w", f.weights)}, input)
+	if r.Code != 2 || !strings.Contains(r.Stderr, "legs mode needs chain 0") {
+		t.Errorf("the chain plan in legs mode: exit %d, stderr %q; want a refusal", r.Code, r.Stderr)
+	}
+}
+
 // CHAOS-14334: in the chain plan a part of a test apart package goes to no shard that holds a part of another listed
 // package while enough shards stay free; with fewer shards it warns.
 func TestTheChainPlanKeepsApartPackagesOffEachOthersShards(t *testing.T) {

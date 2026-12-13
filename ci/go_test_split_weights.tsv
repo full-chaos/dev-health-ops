@@ -26,6 +26,11 @@
 # Sorted (LC_ALL=C) by package, then test.
 # - CHAOS-14341 (both directions): a row whose measured value differs from it by more than 10 % and 2 s or more is set to that value, and a listed test of 2 s or more gets a row; measured = the median of round(W * e/E) (e the largest elapsed of the test and its subtests, W the leg's `ok` seconds) over the go-test-timings-test-K artifacts of the main-push runs of ci/go_test_weights.tsv's CHAOS-14341 line (n >= 5 runs per row). It drops the larger-of-warm-and-cold rule (CHAOS-13730) for these rows: the go.sum-change run 44694742462 measured like warm runs (shared build cache); 377 s of modelled headroom covers a cold run; a cold-cache wall red reruns warm.
 # CHAOS-14513: internal/cigates/checkgo, racescope, splitshards and testshard (the packages whose parts chain on test leg 6/13, 815-935 s): a row more than 10 % and 2 s from its measured value, and a test of 2 s or more with no row, is set to round(W*e/E), median over the 5 full push runs 45080177613, 45078564493, 45076738801, 45074535053, 45062145483 (W = the part's `ok` seconds, e = the largest elapsed of the test and its subtests, E = the summed e of the part; 4 or more runs per test).
+# internal/cigates/testshard TestProvidersyncLegsOfAListedPartRunNoSliceAndTheOtherLegsRunEveryTestOnce 39 and
+# TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce 3 (cold: its largest parallel subtest): round(W * e/E) of test-4-of-20 in
+# Go quality runs 49093619384 and 49095872783 of ops pull request 7752, the larger of the two.
+# internal/cigates/testshard TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight 11: round(W * e/E) of test-1-of-20 in Go quality run 49103895442
+# of ops pull request 7752 (W 134.4 s, e 42.48 s, E 538.2 s; its red run 49101667238 failed the cell, so it is not a sample).
 deploy/helm/dev-health	TestACRRevokeNamesNeverComeFromExtraEnv	1
 deploy/helm/dev-health	TestAReservedDatabaseNameFailsTheRender	3
 deploy/helm/dev-health	TestAccessTokenLifetimeRendersForEdDSAOnly	2
@@ -320,6 +325,7 @@ internal/cigates/testshard	TestALegFallsBackToCommittedSplitRowsWhenTheSharesPla
 internal/cigates/testshard	TestALegPlansTheValidatedSplitPackageFromItsShares	108
 internal/cigates/testshard	TestAMissingOrEmptyRaceExcludedCensusFailsTheTestLeg	5
 internal/cigates/testshard	TestAPaddedRaceExcludedCensusRowIsSplitOverTheShardsExactlyOnce	37
+internal/cigates/testshard	TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight	11
 internal/cigates/testshard	TestARaceLegWithAPackageThatHasNoRowFailsBeforeAnyTestRunsPlanted	2
 internal/cigates/testshard	TestARaceLegWithNoPackageSummaryFailsOnlyOnMergeGroup	8
 internal/cigates/testshard	TestARaceSliceThatSelectsNothingFailsLoudly	5
@@ -355,6 +361,7 @@ internal/cigates/testshard	TestOnMergeGroupEveryGoTestOfTheTestAndRaceLegsCarrie
 internal/cigates/testshard	TestProvidersyncEachRaceLegRunsExactlyItsOwnSlice	7
 internal/cigates/testshard	TestProvidersyncFailingPackageRaceRunFailsTheLegAfterAGreenSlice	2
 internal/cigates/testshard	TestProvidersyncFailingSliceFailsTheLegAndStopsIt	2
+internal/cigates/testshard	TestProvidersyncLegsOfAListedPartRunNoSliceAndTheOtherLegsRunEveryTestOnce	39
 internal/cigates/testshard	TestProvidersyncPlantedFailureGuardsSeeAGreenLegWhenNothingFails	2
 internal/cigates/testshard	TestProvidersyncPlantedLegSliceDiffersFromTheExpectedSliceUnderAnotherSlicer	2
 internal/cigates/testshard	TestProvidersyncPlantedListingWithoutExtraNameIsAccepted	2
@@ -370,6 +377,7 @@ internal/cigates/testshard	TestTheAllLegsFormsPrintEachLegsOwnOutput	35
 internal/cigates/testshard	TestTheAuthSplitWiringPlantedMutantsAreCaught	8
 internal/cigates/testshard	TestTheFreshKnobPutsCountOneOnEveryGoTestOfTheTestAndRaceLegs	17
 internal/cigates/testshard	TestTheGoSideWeightsCensusPlantedDefectsEachName	5
+internal/cigates/testshard	TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce	3
 internal/cigates/testshard	TestTheRaceAndAuthLegPlansDoNotReadTheSplitWeights	9
 internal/cigates/testshard	TestTheRaceAndTestLegPlansDoNotReadTheAuthSplitWeights	18
 internal/cigates/testshard	TestTheRaceExcludedCensusIsSplitOverTheShardsExactlyOnce	43

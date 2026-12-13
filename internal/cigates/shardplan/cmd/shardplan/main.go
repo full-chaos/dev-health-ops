@@ -153,13 +153,15 @@ func runPlan(verb string, fs *flag.FlagSet, args []string, stdin io.Reader, stdo
 		tables[name] = fs.String(name, "", "the file of the awk variable "+name)
 	}
 	decimal := fs.String("decimal-tests", "0", "1 accepts -tests rows of decimal seconds (the unrounded v2 shares)")
+	legs := fs.String("legs", "0", "1 prints the plan of every leg of -count, each line led by its leg number")
 	if !parse(fs, args, stderr) {
 		return 2
 	}
-	if !zeroOrOne("shardplan "+verb, "-decimal-tests", *decimal, stderr) {
+	if !zeroOrOne("shardplan "+verb, "-decimal-tests", *decimal, stderr) || !zeroOrOne("shardplan "+verb, "-legs", *legs, stderr) {
 		return 2
 	}
 	c.DecimalTests = *decimal == "1"
+	c.Legs = *legs == "1"
 	if verb == "cut" && c.Cutkey == "" {
 		fmt.Fprintln(stderr, "shardplan cut: -cutkey is required")
 		return 2

@@ -598,3 +598,275 @@ func TestProvidersyncPlantedSlicerIgnoringWeightsOrWeighingUnlistedZeroIsCaught(
 		t.Errorf("a slicer weighing unlisted tests 0 was not caught: %s", got)
 	}
 }
+
+// providersyncOffPackages: the race split packages of ci/go_race_providersync_off.tsv, whose part legs run no providersync slice.
+func providersyncOffPackages(t *testing.T) map[string]bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "ci", "go_race_providersync_off.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := map[string]bool{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if l != "" && !strings.HasPrefix(l, "#") {
+			off[l] = true
+		}
+	}
+	return off
+}
+
+// providersyncSliceLegs: the race legs of a race plan (legs[k] = the plan rows of leg k of count) that run a providersync slice:
+// the legs with no part of a package of ci/go_race_providersync_off.tsv, or every leg when fewer than 5 are left.
+func providersyncSliceLegs(t *testing.T, legs map[int][]string, count int) map[int]bool {
+	t.Helper()
+	off := providersyncOffPackages(t)
+	on := map[int]bool{}
+	n := 0
+	for k := 1; k <= count; k++ {
+		on[k] = true
+		for _, row := range legs[k] {
+			if f := strings.Split(row, "\t"); len(f) == 5 && f[0] == "." && off[f[2]] {
+				on[k] = false
+			}
+		}
+		if on[k] {
+			n++
+		}
+	}
+	if n < 5 {
+		for k := 1; k <= count; k++ {
+			on[k] = true
+		}
+	}
+	return on
+}
+
+// providersyncOffLeg is one race leg of the off-leg cell: whether it ran a part of the listed package, and the test names of
+// each providersync -run it made.
+type providersyncOffLeg struct {
+	listedPart bool
+	slices     [][]string
+}
+
+// providersyncOffLegCount: the 3 parts of the listed package leave at least 5 of the legs free.
+const providersyncOffLegCount = 8
+
+// providersyncOffLegDefects: a leg that ran a part of a listed package ran no providersync slice, every other leg ran one, the
+// slices hold every listed name once and no other name, and the legs hold at least 1 listed-part leg and 5 other legs.
+func providersyncOffLegDefects(legs []providersyncOffLeg, names []string) []string {
+	var defects []string
+	seen := map[string]int{}
+	off, on := 0, 0
+	for i, l := range legs {
+		switch {
+		case l.listedPart && len(l.slices) != 0:
+			defects = append(defects, fmt.Sprintf("leg %d ran a part of a listed package and %d providersync slice(s), want 0", i+1, len(l.slices)))
+		case !l.listedPart && len(l.slices) != 1:
+			defects = append(defects, fmt.Sprintf("leg %d ran no part of a listed package and %d providersync slice(s), want 1", i+1, len(l.slices)))
+		}
+		if l.listedPart {
+			off++
+		} else {
+			on++
+		}
+		for _, s := range l.slices {
+			for _, n := range s {
+				seen[n]++
+			}
+		}
+	}
+	if off == 0 || on < 5 {
+		defects = append(defects, fmt.Sprintf("%d leg(s) ran a part of a listed package and %d did not: the cell needs at least 1 and 5", off, on))
+	}
+	for _, n := range names {
+		if seen[n] != 1 {
+			defects = append(defects, fmt.Sprintf("providersync test %s is in %d slice(s), want 1", n, seen[n]))
+		}
+		delete(seen, n)
+	}
+	for n := range seen {
+		defects = append(defects, "providersync slice name "+n+" is not a listed test")
+	}
+	sort.Strings(defects)
+	return defects
+}
+
+// providersyncOffLegRuns runs ci-leg race K of providersyncOffLegCount for every leg K, side by side, with env.
+func providersyncOffLegRuns(t *testing.T, env ...string) []providersyncOffLeg {
+	t.Helper()
+	legs := make([]providersyncOffLeg, providersyncOffLegCount)
+	t.Run("legs", func(t *testing.T) {
+		for k := 1; k <= providersyncOffLegCount; k++ {
+			t.Run(strconv.Itoa(k), func(t *testing.T) {
+				t.Parallel()
+				r := runCheckGo(t, env, false, "ci-leg", "race", strconv.Itoa(k), strconv.Itoa(providersyncOffLegCount))
+				if r.Err != nil {
+					t.Fatalf("leg %d: %v\n%s%s", k, r.Err, r.Stderr, r.Stdout)
+				}
+				leg := providersyncOffLeg{listedPart: strings.Contains(r.Stdout, " of internal/cigates/affected, alone: ")}
+				for _, c := range providersyncCalls(r.Calls) {
+					leg.slices = append(leg.slices, providersyncRunNames(t, c))
+				}
+				legs[k-1] = leg
+			})
+		}
+	})
+	return legs
+}
+
+// A race leg that runs a part of a package of the providersync off table runs no providersync slice; every other leg runs one
+// (a part leg of an unlisted package too), and the slices hold every providersync test once.
+func TestProvidersyncLegsOfAListedPartRunNoSliceAndTheOtherLegsRunEveryTestOnce(t *testing.T) {
+	t.Parallel()
+	off := providersyncWrite(t, "off.tsv", "# the cell's table\ninternal/cigates/affected\n")
+	legs := providersyncOffLegRuns(t, "GO_RACE_PROVIDERSYNC_OFF="+off)
+	for _, d := range providersyncOffLegDefects(legs, providersyncNames(t)) {
+		t.Error(d)
+	}
+}
+
+func TestProvidersyncPlantedOffLegDefectsAreSeen(t *testing.T) {
+	t.Parallel()
+	names := []string{"TestA", "TestB", "TestC", "TestD", "TestE", "TestF"}
+	clean := func() []providersyncOffLeg {
+		legs := []providersyncOffLeg{{listedPart: true}}
+		for _, n := range names[:5] {
+			legs = append(legs, providersyncOffLeg{slices: [][]string{{n}}})
+		}
+		legs[5].slices[0] = append(legs[5].slices[0], names[5])
+		return legs
+	}
+	if d := providersyncOffLegDefects(clean(), names); len(d) != 0 {
+		t.Fatalf("the clean legs show defects: %v", d)
+	}
+	for _, c := range []struct {
+		name  string
+		plant func(legs []providersyncOffLeg) []providersyncOffLeg
+		want  string
+	}{
+		{"the listed-part leg still slices", func(l []providersyncOffLeg) []providersyncOffLeg {
+			l[0].slices = [][]string{{names[5]}}
+			l[5].slices[0] = l[5].slices[0][:1]
+			return l
+		}, "leg 1 ran a part of a listed package and 1 providersync slice(s), want 0"},
+		{"a slice leg runs none", func(l []providersyncOffLeg) []providersyncOffLeg {
+			l[2].slices = nil
+			return l
+		}, "leg 3 ran no part of a listed package and 0 providersync slice(s), want 1"},
+		{"a test in no slice", func(l []providersyncOffLeg) []providersyncOffLeg {
+			l[5].slices[0] = l[5].slices[0][:1]
+			return l
+		}, "providersync test TestF is in 0 slice(s), want 1"},
+		{"a test in two slices", func(l []providersyncOffLeg) []providersyncOffLeg {
+			l[1].slices[0] = append(l[1].slices[0], names[1])
+			return l
+		}, "providersync test TestB is in 2 slice(s), want 1"},
+		{"a name that is no listed test", func(l []providersyncOffLeg) []providersyncOffLeg {
+			l[1].slices[0] = append(l[1].slices[0], "TestZz")
+			return l
+		}, "providersync slice name TestZz is not a listed test"},
+		{"no listed-part leg", func(l []providersyncOffLeg) []providersyncOffLeg {
+			l[0].listedPart = false
+			l[0].slices = [][]string{{names[5]}}
+			l[5].slices[0] = l[5].slices[0][:1]
+			return l
+		}, "0 leg(s) ran a part of a listed package and 6 did not"},
+	} {
+		found := false
+		for _, d := range providersyncOffLegDefects(c.plant(clean()), names) {
+			found = found || strings.Contains(d, c.want)
+		}
+		if !found {
+			t.Errorf("%s: no defect %q", c.name, c.want)
+		}
+	}
+}
+
+// The providersync off table holds race split packages, one per row, sorted, with no repeat: the race plan refuses any other row.
+func TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, rows, want string }{
+		{"shipped", "", ""},
+		{"not sorted", "internal/cigates/docs\ninternal/cigates/affected\n", "internal/cigates/affected after internal/cigates/docs"},
+		{"repeat", "internal/cigates/affected\ninternal/cigates/affected\n", "internal/cigates/affected after internal/cigates/affected"},
+		{"no split package", "internal/providersync\n", "internal/providersync is no race split package"},
+		{"two fields", "internal/cigates/affected\t3\n", "bad row"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var env []string
+			if c.rows != "" {
+				env = []string{"GO_RACE_PROVIDERSYNC_OFF=" + providersyncWrite(t, "off.tsv", "# planted\n"+c.rows)}
+			}
+			_, errs, err := checkGo(t, env, "race-shard-plan", "1", strconv.Itoa(providersyncOffLegCount))
+			switch {
+			case c.want == "" && err != nil:
+				t.Errorf("the shipped table: race-shard-plan 1 %d failed: %v\n%s", providersyncOffLegCount, err, errs)
+			case c.want != "" && (err == nil || !strings.Contains(errs, c.want)):
+				t.Errorf("race-shard-plan 1 %d: err=%v, want a refusal naming %q\n%s", providersyncOffLegCount, err, c.want, errs)
+			}
+		})
+	}
+}
+
+// planCountingPlanner stands for the built planner: it logs each plan call (one line) to PLAN_CALL_LOG, then runs the real one.
+const planCountingPlanner = `#!/usr/bin/env bash
+[ "${1:-}" != plan ] || printf '%s\n' "$*" >>"${PLAN_CALL_LOG}"
+exec "${REAL_SHARDPLAN}" "$@"
+`
+
+// One race leg call (race-shard-plan and ci-leg race) makes as many shardplan plan calls at 16 legs as at 8: the providersync
+// off-leg scan plans all legs in one call, so the cost of a leg does not grow with the leg count.
+func TestARaceLegCallMakesAsManyPlanCallsAtSixteenLegsAsAtEight(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	if _, errs, err := checkGo(t, []string{"TMPDIR=" + tmp}, "race-shard-plan", "1", "1"); err != nil {
+		t.Fatalf("build the planner: %v\n%s", err, errs)
+	}
+	built, _ := filepath.Glob(filepath.Join(tmp, "dev-health-shardplan-*"))
+	realBin := ""
+	for _, b := range built {
+		if st, err := os.Stat(b); err == nil && !st.IsDir() && !strings.Contains(filepath.Base(b), ".") {
+			realBin = b
+		}
+	}
+	if realBin == "" {
+		t.Fatalf("no built planner in %s (%v)", tmp, built)
+	}
+	// check_go.sh builds the planner into TMPDIR under a key of its sources and reuses it: the stand-in takes that name.
+	moved := filepath.Join(t.TempDir(), "shardplan")
+	if err := os.Rename(realBin, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(realBin, []byte(planCountingPlanner), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	off := providersyncWrite(t, "off.tsv", "# the cell's table\ninternal/cigates/affected\n")
+	planCalls := func(verb string, count int) int {
+		t.Helper()
+		log := filepath.Join(t.TempDir(), "plan-calls")
+		env := []string{"TMPDIR=" + tmp, "REAL_SHARDPLAN=" + moved, "PLAN_CALL_LOG=" + log, "GO_RACE_PROVIDERSYNC_OFF=" + off}
+		n := strconv.Itoa(count)
+		if verb == "race-shard-plan" {
+			if _, errs, err := checkGo(t, env, "race-shard-plan", "1", n); err != nil {
+				t.Fatalf("race-shard-plan 1 %d: %v\n%s", count, err, errs)
+			}
+		} else {
+			// The stand-in go fails the leg's first go test; the off-leg scan runs before any go test of the leg.
+			r := runCheckGo(t, env, true, "ci-leg", "race", "1", n)
+			if len(r.Calls) == 0 {
+				t.Fatalf("ci-leg race 1 %d ran no go test, so it stopped before the off-leg scan: %v\n%s", count, r.Err, tail(r.Stderr))
+			}
+		}
+		b, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatalf("%s 1 %d logged no plan call: %v", verb, count, err)
+		}
+		return strings.Count(string(b), "\n")
+	}
+	for _, verb := range []string{"race-shard-plan", "ci-leg race"} {
+		if at8, at16 := planCalls(verb, 8), planCalls(verb, 16); at16 != at8 {
+			t.Errorf("%s 1 N: %d plan calls at 8 legs, %d at 16: the plan calls of one leg grow with the leg count", verb, at8, at16)
+		}
+	}
+}

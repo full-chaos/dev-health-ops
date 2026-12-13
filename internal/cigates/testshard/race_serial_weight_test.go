@@ -11,8 +11,9 @@ import (
 
 // CHAOS-13958: a race leg runs its packages in one parallel go test, then each race part and each solo package alone, so its
 // wall is about max(largest package, package sum / 3.5) + its parts and solo packages. The race plan weighs a leg that way
-// (shardplan plan -rserial 1). This cell plans the shipped race leg count both ways on the committed tables and models each
-// leg from the rows alone: the old sum weighting must put a leg over raceModelledLegLimit (the red), the serial weighting none.
+// (shardplan plan -rserial 1). This cell plans the race legs both ways on the committed tables and models each leg from the
+// rows alone: at raceSerialRedLegCount the old sum weighting must put a leg over raceModelledLegLimit (the red), and at the
+// shipped leg count the serial weighting must put none over it.
 // The rows are the largest hosted race times, so a modelled leg reads above a warm median: the plan of record (PLAN-13958-6)
 // models 985 here as a 797 s warm wall with the measured overhead, against the 900 s median goal.
 // 1000 = the rows model (the largest hosted times, not a wall); a red here means re-cut the race legs, not a flake.
@@ -20,6 +21,10 @@ const (
 	raceModelledLegLimit = 1000.0
 	raceBatchOverlap     = 3.5 // a many-package batch's measured overlap (GO_RACE_BATCH_OVERLAP, the plan's default)
 )
+
+// raceSerialRedLegCount is the race leg count the serial weighting was cut at: there the sum weighting stacks a leg over
+// raceModelledLegLimit, so the red half of the cell keeps a count where it can fail at any shipped count.
+const raceSerialRedLegCount = 16
 
 func raceSoloKeys(t *testing.T) map[string]bool {
 	t.Helper()
@@ -88,10 +93,10 @@ func TestTheRacePlanWeighsPartsAsSerialTimeAndKeepsEveryLegUnderTheLimit(t *test
 		}
 		return m, at
 	}
-	sumWeighted := modelledRaceLegs(t, "0", races, weights, solo)
+	sumWeighted := modelledRaceLegs(t, "0", raceSerialRedLegCount, weights, solo)
 	serial := modelledRaceLegs(t, "1", races, weights, solo)
 	if m, at := maxOf(sumWeighted); m <= raceModelledLegLimit {
-		t.Errorf("the sum weighting puts no race leg over %.0f (max %.0f, leg %d): the cell's red is gone, it would pass without the serial weighting", raceModelledLegLimit, m, at)
+		t.Errorf("the sum weighting puts no race leg over %.0f at %d legs (max %.0f, leg %d): the cell's red is gone, it would pass without the serial weighting", raceModelledLegLimit, raceSerialRedLegCount, m, at)
 	}
 	for k, w := range serial {
 		if w > raceModelledLegLimit {
@@ -100,7 +105,7 @@ func TestTheRacePlanWeighsPartsAsSerialTimeAndKeepsEveryLegUnderTheLimit(t *test
 	}
 	ms, _ := maxOf(serial)
 	mw, _ := maxOf(sumWeighted)
-	t.Logf("race legs %d: modelled max %.0f (serial weighting) vs %.0f (sum weighting)", races, ms, mw)
+	t.Logf("race legs %d: modelled max %.0f (serial weighting); %d legs: %.0f (sum weighting)", races, ms, raceSerialRedLegCount, mw)
 }
 
 // guardPredictions plans every race leg of count with env and predicts each leg as the CHAOS-12462 budget guard does

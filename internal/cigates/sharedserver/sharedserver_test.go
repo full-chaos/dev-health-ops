@@ -8,13 +8,17 @@
 package sharedserver_test
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 const (
@@ -48,51 +52,52 @@ func literalName(pattern *regexp.Regexp, line string) bool {
 // per call and passes; only a literal name in the source is flagged.
 var serverWide = []struct {
 	name    string
+	words   []string // upper-case literals that every match of pattern contains
 	pattern *regexp.Regexp
 }{
-	{"ALTER SYSTEM", regexp.MustCompile(`(?i)\bALTER\s+SYSTEM\b`)},
-	{"pg_reload_conf", regexp.MustCompile(`(?i)\bpg_reload_conf\s*\(`)},
-	{"CREATE TABLESPACE", regexp.MustCompile(`(?i)\bCREATE\s+TABLESPACE\b`)},
-	{"ALTER access entity with a literal name", regexp.MustCompile(
+	{"ALTER SYSTEM", []string{"ALTER", "SYSTEM"}, regexp.MustCompile(`(?i)\bALTER\s+SYSTEM\b`)},
+	{"pg_reload_conf", []string{"PG_RELOAD_CONF"}, regexp.MustCompile(`(?i)\bpg_reload_conf\s*\(`)},
+	{"CREATE TABLESPACE", []string{"CREATE", "TABLESPACE"}, regexp.MustCompile(`(?i)\bCREATE\s+TABLESPACE\b`)},
+	{"ALTER access entity with a literal name", []string{"ALTER"}, regexp.MustCompile(
 		`(?i)\bALTER\s+(QUOTA|SETTINGS\s+PROFILE|ROW\s+POLICY|MASKING\s+POLICY|WORKLOAD|RESOURCE)\s+(IF\s+EXISTS\s+)?` + name)},
-	{"ALTER ROLE, USER, GROUP or DATABASE, any target", regexp.MustCompile(`(?i)\bALTER\s+(ROLE|USER|GROUP|DATABASE)\b`)},
-	{"DROP ROLE, USER, GROUP, DATABASE or SCHEMA, any target", regexp.MustCompile(`(?i)\bDROP\s+(ROLE|USER|GROUP|DATABASE|SCHEMA)\b`)},
-	{"DROP TABLE in a shared database", regexp.MustCompile(
+	{"ALTER ROLE, USER, GROUP or DATABASE, any target", []string{"ALTER"}, regexp.MustCompile(`(?i)\bALTER\s+(ROLE|USER|GROUP|DATABASE)\b`)},
+	{"DROP ROLE, USER, GROUP, DATABASE or SCHEMA, any target", []string{"DROP"}, regexp.MustCompile(`(?i)\bDROP\s+(ROLE|USER|GROUP|DATABASE|SCHEMA)\b`)},
+	{"DROP TABLE in a shared database", []string{"DROP", "TABLE"}, regexp.MustCompile(
 		"(?i)\\bDROP\\s+(TEMPORARY\\s+)?TABLE\\s+(IF\\s+EXISTS\\s+)?[`\"]?(default|worker_test|system|postgres|template0|template1)[`\"]?\\.")},
-	{"ClickHouse workload, resource or masking policy", regexp.MustCompile(
+	{"ClickHouse workload, resource or masking policy", []string{"CREATE"}, regexp.MustCompile(
 		`(?i)\bCREATE\s+(OR\s+REPLACE\s+)?(WORKLOAD|RESOURCE|MASKING\s+POLICY)\b`)},
-	{"subscription", regexp.MustCompile(`(?i)\bCREATE\s+SUBSCRIPTION\b`)},
-	{"replication origin", regexp.MustCompile(`(?i)\bpg_replication_origin_create\b`)},
-	{"SECURITY LABEL", regexp.MustCompile(`(?i)\bSECURITY\s+LABEL\b`)},
-	{"action on another session", regexp.MustCompile(`(?i)\bpg_(terminate|cancel)_backend\b`)},
-	{"cluster-wide statistics reset", regexp.MustCompile(`(?i)\bpg_stat_reset_(shared|slru|replication_slot|subscription_stats)\b`)},
-	{"server WAL or log action", regexp.MustCompile(`(?i)\bpg_(switch_wal|rotate_logfile|create_restore_point)\b`)},
-	{"CHECKPOINT", regexp.MustCompile("(?i)[\"`]\\s*CHECKPOINT\\s*;?\\s*[\"`]")},
-	{"CREATE access entity with a literal name", regexp.MustCompile(
+	{"subscription", []string{"CREATE", "SUBSCRIPTION"}, regexp.MustCompile(`(?i)\bCREATE\s+SUBSCRIPTION\b`)},
+	{"replication origin", []string{"PG_REPLICATION_ORIGIN_CREATE"}, regexp.MustCompile(`(?i)\bpg_replication_origin_create\b`)},
+	{"SECURITY LABEL", []string{"SECURITY", "LABEL"}, regexp.MustCompile(`(?i)\bSECURITY\s+LABEL\b`)},
+	{"action on another session", []string{"PG_", "_BACKEND"}, regexp.MustCompile(`(?i)\bpg_(terminate|cancel)_backend\b`)},
+	{"cluster-wide statistics reset", []string{"PG_STAT_RESET_"}, regexp.MustCompile(`(?i)\bpg_stat_reset_(shared|slru|replication_slot|subscription_stats)\b`)},
+	{"server WAL or log action", []string{"PG_"}, regexp.MustCompile(`(?i)\bpg_(switch_wal|rotate_logfile|create_restore_point)\b`)},
+	{"CHECKPOINT", []string{"CHECKPOINT"}, regexp.MustCompile("(?i)[\"`]\\s*CHECKPOINT\\s*;?\\s*[\"`]")},
+	{"CREATE access entity with a literal name", []string{"CREATE"}, regexp.MustCompile(
 		`(?i)\bCREATE\s+(ROLE|USER|GROUP|QUOTA|SETTINGS\s+PROFILE|ROW\s+POLICY)\s+(IF\s+NOT\s+EXISTS\s+|OR\s+REPLACE\s+)?` + name)},
-	{"ClickHouse named collection", regexp.MustCompile(`(?i)\b(CREATE|ALTER)\s+NAMED\s+COLLECTION\b`)},
-	{"ClickHouse SQL user-defined function", regexp.MustCompile(
+	{"ClickHouse named collection", []string{"NAMED", "COLLECTION"}, regexp.MustCompile(`(?i)\b(CREATE|ALTER)\s+NAMED\s+COLLECTION\b`)},
+	{"ClickHouse SQL user-defined function", []string{"CREATE", "FUNCTION"}, regexp.MustCompile(
 		`(?i)\bCREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+(IF\s+NOT\s+EXISTS\s+)?` + ident + `\s+(ON\s+CLUSTER\s+\S+\s+)?AS\s*\(`)},
-	{"GRANT <role> TO with literal names", regexp.MustCompile(
+	{"GRANT <role> TO with literal names", []string{"GRANT", "TO"}, regexp.MustCompile(
 		`(?i)\bGRANT\s+` + ident + `(\s*,\s*` + ident + `)*\s+TO\s`)},
-	{"REVOKE <role> FROM with literal names", regexp.MustCompile(
+	{"REVOKE <role> FROM with literal names", []string{"REVOKE", "FROM"}, regexp.MustCompile(
 		`(?i)\bREVOKE\s+(ADMIN\s+OPTION\s+FOR\s+)?` + ident + `(\s*,\s*` + ident + `)*\s+FROM\s`)},
-	{"CREATE EXTENSION with a literal schema", regexp.MustCompile(`(?i)\bCREATE\s+EXTENSION\b.*\bSCHEMA\s+` + ident)},
-	{"server SYSTEM command", regexp.MustCompile(`(?i)\bSYSTEM\s+(DROP|RELOAD|SHUTDOWN|KILL)\b`)},
-	{"SYSTEM STOP/START without a table", regexp.MustCompile(
+	{"CREATE EXTENSION with a literal schema", []string{"CREATE", "EXTENSION", "SCHEMA"}, regexp.MustCompile(`(?i)\bCREATE\s+EXTENSION\b.*\bSCHEMA\s+` + ident)},
+	{"server SYSTEM command", []string{"SYSTEM"}, regexp.MustCompile(`(?i)\bSYSTEM\s+(DROP|RELOAD|SHUTDOWN|KILL)\b`)},
+	{"SYSTEM STOP/START without a table", []string{"SYSTEM"}, regexp.MustCompile(
 		"\\bSYSTEM\\s+(STOP|START)\\s+(TTL MERGES|MERGES|MOVES|FETCHES|REPLICATED SENDS|DISTRIBUTED SENDS|" +
 			"REPLICATION QUEUES|LISTEN)\\s*[\"`]\\s*($|[,);])")},
-	{"KILL QUERY", regexp.MustCompile(`(?i)\bKILL\s+QUERY\b`)},
-	{"CREATE DATABASE with a literal name", regexp.MustCompile(
+	{"KILL QUERY", []string{"KILL", "QUERY"}, regexp.MustCompile(`(?i)\bKILL\s+QUERY\b`)},
+	{"CREATE DATABASE with a literal name", []string{"CREATE", "DATABASE"}, regexp.MustCompile(
 		`(?i)\bCREATE\s+DATABASE\s+(IF\s+NOT\s+EXISTS\s+)?` + name)},
-	{"object in a shared database (default, worker_test)", regexp.MustCompile(
+	{"object in a shared database (default, worker_test)", []string{"CREATE"}, regexp.MustCompile(
 		`(?i)\bCREATE\s+(OR\s+REPLACE\s+)?(TEMPORARY\s+)?(TABLE|VIEW|MATERIALIZED\s+VIEW|DICTIONARY)\s+(IF\s+NOT\s+EXISTS\s+)?` +
 			"[`\"]?(default|worker_test)[`\"]?\\.")},
-	{"replication slot", regexp.MustCompile(`(?i)\bpg_create_(physical|logical)_replication_slot\b`)},
-	{"PREPARE TRANSACTION", regexp.MustCompile(`(?i)\bPREPARE\s+TRANSACTION\b`)},
-	{"GRANT/REVOKE ON PARAMETER", regexp.MustCompile(`(?i)\b(GRANT|REVOKE)\b.*\bON\s+PARAMETER\b`)},
-	{"COMMENT ON a cluster object", regexp.MustCompile(`(?i)\bCOMMENT\s+ON\s+(ROLE|DATABASE|TABLESPACE)\b`)},
-	{"Instance.Container access", regexp.MustCompile(`\.Container\.`)},
+	{"replication slot", []string{"PG_CREATE_", "_REPLICATION_SLOT"}, regexp.MustCompile(`(?i)\bpg_create_(physical|logical)_replication_slot\b`)},
+	{"PREPARE TRANSACTION", []string{"PREPARE", "TRANSACTION"}, regexp.MustCompile(`(?i)\bPREPARE\s+TRANSACTION\b`)},
+	{"GRANT/REVOKE ON PARAMETER", []string{"PARAMETER"}, regexp.MustCompile(`(?i)\b(GRANT|REVOKE)\b.*\bON\s+PARAMETER\b`)},
+	{"COMMENT ON a cluster object", []string{"COMMENT"}, regexp.MustCompile(`(?i)\bCOMMENT\s+ON\s+(ROLE|DATABASE|TABLESPACE)\b`)},
+	{"Instance.Container access", []string{".CONTAINER."}, regexp.MustCompile(`\.Container\.`)},
 }
 
 var isolatedCall = regexp.MustCompile(`\bcontainers\.Start(Postgres|ClickHouse)Isolated\(`)
@@ -127,63 +132,151 @@ func scan(t *testing.T, root string) ([]string, []finding) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dirs := make([]string, 0, len(testFiles))
+	for dir := range testFiles {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	type dirResult struct {
+		opted    bool
+		findings []finding
+		err      error
+	}
+	results := make([]dirResult, len(dirs))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
+		wg.Go(func() {
+			for i := range next {
+				r := &results[i]
+				r.opted, r.findings, r.err = scanDir(root, testFiles[dirs[i]])
+			}
+		})
+	}
+	for i := range dirs {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
 	var optedIn []string
 	var findings []finding
-	for dir, files := range testFiles {
-		sources := map[string]string{}
-		opted := false
-		for _, file := range files {
-			data, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			sources[file] = string(data)
-			fileOpts, err := optsIn(sources[file])
-			if err != nil {
-				t.Fatalf("%s: %v", file, err)
-			}
-			opted = opted || fileOpts
+	for i, dir := range dirs {
+		if results[i].err != nil {
+			t.Fatal(results[i].err)
 		}
-		if !opted {
-			continue
-		}
-		rel, _ := filepath.Rel(root, dir)
-		optedIn = append(optedIn, filepath.ToSlash(rel))
-		for file, source := range sources {
-			relFile, _ := filepath.Rel(root, file)
-			lines := strings.Split(source, "\n")
-			regions := topLevelFuncs(lines)
-			infos := lexLines(lines)
-			isolated := map[int]bool{}
-			for number, line := range lines {
-				if regions[number] >= 0 && isolatedCall.MatchString(line) {
-					isolated[regions[number]] = true
-				}
-			}
-			for number, line := range lines {
-				if strings.HasPrefix(strings.TrimSpace(line), "//") || (regions[number] >= 0 && isolated[regions[number]]) {
-					continue
-				}
-				joined, end := concatenation(infos, number)
-				for _, statement := range serverWide {
-					// A joined match counts once, at the first line, unless one line of the concatenation matches alone.
-					if matches(statement.pattern, line) || (joined != "" && matches(statement.pattern, joined) &&
-						!anyMatches(statement.pattern, lines[number:end+1])) {
-						findings = append(findings, finding{filepath.ToSlash(relFile), number + 1, statement.name})
-					}
-				}
-			}
+		if results[i].opted {
+			rel, _ := filepath.Rel(root, dir)
+			optedIn = append(optedIn, filepath.ToSlash(rel))
+			findings = append(findings, results[i].findings...)
 		}
 	}
-	optedIn, findings = nil, nil
 	sort.Strings(optedIn)
-	sort.Slice(findings, func(i, j int) bool {
+	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].file != findings[j].file {
 			return findings[i].file < findings[j].file
 		}
 		return findings[i].line < findings[j].line
 	})
 	return optedIn, findings
+}
+
+// scanDir reports whether one directory's test files opt in and, if so, their findings.
+func scanDir(root string, files []string) (bool, []finding, error) {
+	sources := make([]string, len(files))
+	opted := false
+	for i, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return false, nil, err
+		}
+		sources[i] = string(data)
+		fileOpts, err := optsIn(sources[i])
+		if err != nil {
+			return false, nil, fmt.Errorf("%s: %v", file, err)
+		}
+		opted = opted || fileOpts
+	}
+	if !opted {
+		return false, nil, nil
+	}
+	var findings []finding
+	for i, file := range files {
+		relFile, _ := filepath.Rel(root, file)
+		findings = append(findings, scanFile(filepath.ToSlash(relFile), sources[i])...)
+	}
+	return true, findings, nil
+}
+
+func scanFile(relFile, source string) []finding {
+	lines := strings.Split(source, "\n")
+	regions := topLevelFuncs(lines)
+	infos := lexLines(lines)
+	isolated := map[int]bool{}
+	for number, line := range lines {
+		if regions[number] >= 0 && strings.Contains(line, "Isolated(") && isolatedCall.MatchString(line) {
+			isolated[regions[number]] = true
+		}
+	}
+	lineSets := make([]uint64, len(lines))
+	lineDone := make([]bool, len(lines))
+	lineSet := func(number int) uint64 {
+		if !lineDone[number] {
+			lineSets[number], lineDone[number] = matchSet(lines[number]), true
+		}
+		return lineSets[number]
+	}
+	var findings []finding
+	for number, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "//") || (regions[number] >= 0 && isolated[regions[number]]) {
+			continue
+		}
+		own := lineSet(number)
+		// A joined match counts once, at the first line, unless one line of the concatenation matches alone.
+		var joinedOnly uint64
+		// A line that ends no "+", opens no raw string and holds no "+" joins nothing (see concatenation).
+		if info := infos[number]; info.continues() || info.startsInRaw || strings.Contains(info.code, "+") {
+			if joined, end := concatenation(infos, number); joined != "" {
+				if joinedOnly = matchSet(joined); joinedOnly != 0 {
+					for next := number; next <= end; next++ {
+						joinedOnly &^= lineSet(next)
+					}
+				}
+			}
+		}
+		for index, statement := range serverWide {
+			if (own|joinedOnly)&(1<<index) != 0 {
+				findings = append(findings, finding{relFile, number + 1, statement.name})
+			}
+		}
+	}
+	return findings
+}
+
+// matchSet sets bit i when serverWide[i] matches text; (?i) folds ſ and K, so only ASCII text skips by words.
+func matchSet(text string) uint64 {
+	ascii := true
+	for i := 0; i < len(text) && ascii; i++ {
+		ascii = text[i] < utf8.RuneSelf
+	}
+	upper := ""
+	if ascii {
+		upper = strings.ToUpper(text)
+	}
+	data := ""
+	cleaned := false
+	var set uint64
+	for index, statement := range serverWide {
+		if ascii && !containsAll(upper, statement.words) {
+			continue
+		}
+		if !cleaned {
+			data, cleaned = sqlData.ReplaceAllString(text, "''"), true
+		}
+		if statement.pattern.MatchString(data) && literalName(statement.pattern, data) {
+			set |= 1 << index
+		}
+	}
+	return set
 }
 
 func matches(pattern *regexp.Regexp, text string) bool {
@@ -198,6 +291,15 @@ func anyMatches(pattern *regexp.Regexp, lines []string) bool {
 		}
 	}
 	return false
+}
+
+func containsAll(text string, words []string) bool {
+	for _, word := range words {
+		if !strings.Contains(text, word) {
+			return false
+		}
+	}
+	return true
 }
 
 // literalBoundary is the end of one string literal, "+", and the start of the next.

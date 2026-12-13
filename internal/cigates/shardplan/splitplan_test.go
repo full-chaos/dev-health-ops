@@ -13,8 +13,11 @@ const (
 	psWeights     = "ci/go_providersync_test_weights.tsv"
 )
 
+// dailyTarget has an empty measured weights table, so every test weighs its class weight.
 func dailyTarget(manifest string) shardplan.SplitTarget {
-	return shardplan.SplitTarget{Target: "daily", Prefix: "DAILY", Manifest: tbl(dailyManifest, manifest), ManifestFound: true}
+	t := shardplan.SplitTarget{Target: "daily", Prefix: "DAILY", Manifest: tbl(dailyManifest, manifest), ManifestFound: true}
+	t.Weights, t.WeightsFound, t.Budget = tbl(dailyWeights, ""), true, 99000
+	return t
 }
 
 func providerTarget(manifest, weights string) shardplan.SplitTarget {

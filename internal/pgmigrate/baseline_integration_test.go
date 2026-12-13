@@ -27,7 +27,7 @@ import (
 )
 
 // updateEnv, set to 1, rewrites baseline/head.json from the database the archived
-// chain builds (TestBaselineEqualsTheArchivedChain) instead of comparing against it.
+// chain builds (TestPostgresBaselineEqualsTheArchivedChain) instead of comparing against it.
 // CI never sets it, so there the capture is a drift check.
 const updateEnv = "DHO_PG_BASELINE_UPDATE"
 

@@ -12,7 +12,7 @@
 //
 // The baseline moved ONCE, by decision D6430 (CHAOS-11743): from 0138 (the Python
 // upgrade to 0138, executed and captured) to 0162, the schema the 0138 baseline plus
-// the chain 0139..0162 builds (TestBaselineEqualsTheArchivedChain holds the two
+// the chain 0139..0162 builds (TestPostgresBaselineEqualsTheArchivedChain holds the two
 // equal). The 0138 baseline and the files 0139..0162 are history in archive/, which
 // nothing applies; the binary embeds only archive/chain_manifest.tsv, so it knows
 // those revisions and refuses a database that records one as below the baseline.

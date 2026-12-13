@@ -89,11 +89,11 @@ func riverAndRoles(t *testing.T, ctx context.Context, instance *containers.Insta
 	}
 }
 
-// TestBaselineEqualsTheArchivedChain is the squash's equivalence (D6430): a database built from the old 0138
+// TestPostgresBaselineEqualsTheArchivedChain is the squash's equivalence (D6430): a database built from the old 0138
 // baseline and the archived chain 0139..0162 (A), and one built from baseline/head.json (B), are the same database --
 // schema with privileges, seed rows, alembic heads, the owner of every object, and, after River's migrator and the
 // role grants ran on both, the whole database. Any chain revision above the baseline runs on both.
-func TestBaselineEqualsTheArchivedChain(t *testing.T) {
+func TestPostgresBaselineEqualsTheArchivedChain(t *testing.T) {
 	ctx := context.Background()
 	instance := isolatedInstance(t)
 	admin := connect(t, instance.URI)

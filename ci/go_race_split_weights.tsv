@@ -40,10 +40,10 @@
 # its binary (race-13-of-32 of 49059375043 and 49056649599) its subtests took 9.85-22.12 s.
 # internal/cigates/testshard TestTheRaceAllLegsFormPrintsEveryLegsOwnOutputAtTheLegCount: no local run (the package is CI only); 120 s, the estimate
 # of its 33 race plan calls (32 of them 4 at a time); the first hosted race run re-times it.
-# internal/cigates/testshard TestProvidersyncLegsOfAListedPartRunNoSliceAndTheOtherLegsRunEveryTestOnce (8 race legs side by side) and
-# TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce (5 race plans side by side): no local run (the package is CI only); 45 s
-# and 15 s, estimates; TestEveryProvidersyncRaceTestIsInExactlyOneRaceLegAtTheLegCount 2 -> 8 s (4 slice counts, not 1). The first
-# hosted race run re-times them.
+# internal/cigates/testshard TestProvidersyncLegsOfAListedPartRunNoSliceAndTheOtherLegsRunEveryTestOnce 111 s,
+# TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce 16 s (its largest parallel subtest) and
+# TestEveryProvidersyncRaceTestIsInExactlyOneRaceLegAtTheLegCount 3 s: the largest race-leg time in Go quality runs 49093619384
+# (race-5/6-of-36) and 49095872783 of ops pull request 7752.
 # internal/cigates/docs: the largest of the go-test-timings-race-18-of-32 and race-14-of-32 artifacts of main push runs 49063466008,
 # 49059375043 and 49056649599 (the legs that held the package whole).
 # Sorted (LC_ALL=C) by package, then test.
@@ -1715,7 +1715,7 @@ internal/cigates/testshard	TestEveryGoTestCallOfALegSeesNeitherLegVariable	25
 internal/cigates/testshard	TestEveryGoTestLineOfTheTestAndRaceLegsNamesCountOne	1
 internal/cigates/testshard	TestEveryPackageOfTheRootModuleHasAWeightsRow	3
 internal/cigates/testshard	TestEveryPackageOfTheRootModuleHasAWeightsRowPlanted	4
-internal/cigates/testshard	TestEveryProvidersyncRaceTestIsInExactlyOneRaceLegAtTheLegCount	8
+internal/cigates/testshard	TestEveryProvidersyncRaceTestIsInExactlyOneRaceLegAtTheLegCount	3
 internal/cigates/testshard	TestEveryRaceExcludedTestIsListed	7
 internal/cigates/testshard	TestEveryRaceExcludedTestIsListedPlanted	9
 internal/cigates/testshard	TestEveryRaceLegIsPredictedAtOrUnderSeventyFivePercentOfTheJobCap	189
@@ -1753,7 +1753,7 @@ internal/cigates/testshard	TestProvidersyncEachRaceLegRunsExactlyItsOwnSlice	28
 internal/cigates/testshard	TestProvidersyncEveryTestIsInExactlyOneRaceShard	1
 internal/cigates/testshard	TestProvidersyncFailingPackageRaceRunFailsTheLegAfterAGreenSlice	7
 internal/cigates/testshard	TestProvidersyncFailingSliceFailsTheLegAndStopsIt	10
-internal/cigates/testshard	TestProvidersyncLegsOfAListedPartRunNoSliceAndTheOtherLegsRunEveryTestOnce	45
+internal/cigates/testshard	TestProvidersyncLegsOfAListedPartRunNoSliceAndTheOtherLegsRunEveryTestOnce	111
 internal/cigates/testshard	TestProvidersyncNonTestNameInTheRaceListingFailsBeforeAnyTestRuns	5
 internal/cigates/testshard	TestProvidersyncPlantedFailureGuardsSeeAGreenLegWhenNothingFails	11
 internal/cigates/testshard	TestProvidersyncPlantedLegSliceDiffersFromTheExpectedSliceUnderAnotherSlicer	11
@@ -1809,7 +1809,7 @@ internal/cigates/testshard	TestTheMissingRowCensusAcceptsTheRealTable	3
 internal/cigates/testshard	TestTheMissingRowCensusPlantedRemovedRowAndEmptyInputs	1
 internal/cigates/testshard	TestThePackagesMeasuredHeavyOnMainHaveRows	1
 internal/cigates/testshard	TestThePinnedHeavyPackagesLandOnDistinctShards	4
-internal/cigates/testshard	TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce	15
+internal/cigates/testshard	TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce	16
 internal/cigates/testshard	TestTheRaceAllLegsFormPrintsEveryLegsOwnOutputAtTheLegCount	120
 internal/cigates/testshard	TestTheRaceAndAuthLegPlansDoNotReadTheSplitWeights	23
 internal/cigates/testshard	TestTheRaceAndTestLegPlansDoNotReadTheAuthSplitWeights	47

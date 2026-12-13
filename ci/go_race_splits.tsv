@@ -11,6 +11,11 @@
 # CHAOS-13958: internal/api/policy 631-723 s and internal/cigates/scripts 571-768 s under -race (Go quality 44019931820, 44022785905,
 # 44025688889): one package plus a race leg's setup and providersync slice is over 900 s, so 3 parts each (policy: its largest test
 # is 288 s; scripts: 154 s).
+# internal/auth/authapi (625 s on race-15-of-32, 443 s whole in main push runs 49036133167 and 49029311380; its largest test 62 s):
+# 3 parts. internal/cigates/affected (483 s on race-13-of-32, 421 s whole; TestReadsPathsAreTrackedRepositoryPaths 234 s): 2 parts,
+# so that test runs in a part of its own.
 internal/api/policy	3
+internal/auth/authapi	3
+internal/cigates/affected	2
 internal/cigates/scripts	3
 internal/cigates/testshard	4

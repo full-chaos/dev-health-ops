@@ -17,6 +17,13 @@ import (
 // It fails unless the headers are exactly legs 1..COUNT, in order, each once.
 func allLegs(t *testing.T, env []string, verb string, count int) (string, map[int]string) {
 	t.Helper()
+	prefix, parts, _ := allLegsWithStderr(t, env, verb, count)
+	return prefix, parts
+}
+
+// allLegsWithStderr is allLegs plus the stderr of the run (every leg's, in leg order).
+func allLegsWithStderr(t *testing.T, env []string, verb string, count int) (string, map[int]string, string) {
+	t.Helper()
 	out, errs, err := checkGo(t, env, verb, "all", strconv.Itoa(count))
 	if err != nil {
 		t.Fatalf("%s all %d: %v\n%s", verb, count, err, errs)
@@ -38,7 +45,7 @@ func allLegs(t *testing.T, env []string, verb string, count int) (string, map[in
 	if len(loc) != count {
 		t.Fatalf("%s all %d prints %d leg header(s), want %d", verb, count, len(loc), count)
 	}
-	return out[:loc[0][0]], parts
+	return out[:loc[0][0]], parts, errs
 }
 
 var allLegVerbs = []string{"test-shard-plan", "test-shard-split-list", "race-excluded-shard-plan"}
@@ -117,11 +124,74 @@ func TestTheAllLegsFormsPrintEachLegsOwnOutput(t *testing.T) {
 // TestTheAllLegsFormNeedsACount: `VERB all` without a positive COUNT is refused, as `VERB K` is.
 func TestTheAllLegsFormNeedsACount(t *testing.T) {
 	t.Parallel()
-	for _, verb := range allLegVerbs {
+	for _, verb := range append([]string{"race-shard-plan"}, allLegVerbs...) {
 		for _, count := range []string{"0", "x"} {
 			if _, errs, err := checkGo(t, nil, verb, "all", count); err == nil || !strings.Contains(errs, "test COUNT must be a positive integer") {
 				t.Errorf("%s all %s: want a refusal naming the count, got err=%v stderr=%s", verb, count, err, errs)
 			}
 		}
+	}
+}
+
+// TestTheRaceAllLegsFormPrintsEveryLegsOwnOutputAtTheLegCount: at the shipped race leg count, `race-shard-plan K COUNT` of every
+// leg K prints the all-legs form's opening module lines plus its part of `race-shard-plan all COUNT`, byte for byte, and the
+// legs' stderr in leg order is the all-legs form's stderr (a planner build line left out of both).
+func TestTheRaceAllLegsFormPrintsEveryLegsOwnOutputAtTheLegCount(t *testing.T) {
+	t.Parallel()
+	_, races, _ := legCounts(t)
+	prefix, parts, allErrs := allLegsWithStderr(t, nil, "race-shard-plan", races)
+	type res struct {
+		out, errs string
+		err       error
+	}
+	got := make([]res, races+1)
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for k := 1; k <= races; k++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			out, errs, err := checkGo(t, nil, "race-shard-plan", strconv.Itoa(k), strconv.Itoa(races))
+			got[k] = res{out, errs, err}
+		}()
+	}
+	wg.Wait()
+	var legErrs strings.Builder
+	for k := 1; k <= races; k++ {
+		r := got[k]
+		if r.err != nil {
+			t.Errorf("race-shard-plan %d %d: %v\n%s", k, races, r.err, r.errs)
+			continue
+		}
+		if want := prefix + parts[k]; r.out != want {
+			a, b := strings.Split(r.out, "\n"), strings.Split(want, "\n")
+			i := 0
+			for i < len(a) && i < len(b) && a[i] == b[i] {
+				i++
+			}
+			g, e := "<end>", "<end>"
+			if i < len(a) {
+				g = a[i]
+			}
+			if i < len(b) {
+				e = b[i]
+			}
+			t.Errorf("race-shard-plan %d %d differs from its part of race-shard-plan all %d at line %d: %q, all-legs form %q", k, races, races, i+1, g, e)
+		}
+		legErrs.WriteString(r.errs)
+	}
+	noBuild := func(s string) string {
+		var keep []string
+		for _, l := range strings.SplitAfter(s, "\n") {
+			if !strings.HasPrefix(l, "shardplan build: ") {
+				keep = append(keep, l)
+			}
+		}
+		return strings.Join(keep, "")
+	}
+	if a, b := noBuild(legErrs.String()), noBuild(allErrs); a != b {
+		t.Errorf("the stderr of the %d race legs differs from the stderr of race-shard-plan all %d:\nlegs:\n%s\nall-legs form:\n%s", races, races, a, b)
 	}
 }

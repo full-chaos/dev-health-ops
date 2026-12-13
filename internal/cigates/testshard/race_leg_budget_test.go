@@ -42,9 +42,10 @@ func TestEveryRaceLegIsPredictedAtOrUnderSeventyFivePercentOfTheJobCap(t *testin
 	_, races, _ := legCounts(t)
 	weights := raceWeights(t)
 	limit := 0.75 * raceLegCapSeconds
+	legs := allLegPlanRows(t, "race-shard-plan", races)
 	for k := 1; k <= races; k++ {
 		load := providersyncSliceAtFiveS * 5 / float64(races)
-		for _, row := range planKeys(t, "race-shard-plan", k, races) {
+		for _, row := range legs[k] {
 			f := strings.Split(row, "\t")
 			key := f[2]
 			if key == "internal/providersync" {

@@ -68,6 +68,21 @@ func planKeys(t *testing.T, verb string, shard, count int) []string {
 	return rows
 }
 
+// allLegPlanRows is planKeys of every leg 1..count, from one `VERB all COUNT` call.
+func allLegPlanRows(t *testing.T, verb string, count int) map[int][]string {
+	t.Helper()
+	legs := map[int][]string{}
+	_, parts := allLegs(t, nil, verb, count)
+	for k, part := range parts {
+		for _, l := range strings.Split(part, "\n") {
+			if isPlanRow(l) {
+				legs[k] = append(legs[k], l)
+			}
+		}
+	}
+	return legs
+}
+
 // isPlanRow: a package row (3 fields) or a part row (5 fields) of a shard plan.
 func isPlanRow(l string) bool {
 	n := strings.Count(l, "\t")
@@ -86,26 +101,10 @@ func partitionDefects(t *testing.T, verb string, count int) []string {
 		t.Fatalf("%s 1 1: only %d rows", verb, len(whole))
 	}
 	seen := map[string]int{}
-	// The test legs come from one all-legs plan (every leg still checked); race-shard-plan has no all form.
-	var legs map[int][]string
-	if verb == "test-shard-plan" {
-		legs = map[int][]string{}
-		_, parts := allLegs(t, nil, verb, count)
-		for k, part := range parts {
-			for _, l := range strings.Split(part, "\n") {
-				if isPlanRow(l) {
-					legs[k] = append(legs[k], l)
-				}
-			}
-		}
-	}
+	// The legs come from one all-legs plan (every leg still checked).
+	legs := allLegPlanRows(t, verb, count)
 	for k := 1; k <= count; k++ {
-		var rows []string
-		if legs != nil {
-			rows = legs[k]
-		} else {
-			rows = planKeys(t, verb, k, count)
-		}
+		rows := legs[k]
 		if len(rows) == 0 {
 			return []string{fmt.Sprintf("%s %d %d is empty", verb, k, count)}
 		}

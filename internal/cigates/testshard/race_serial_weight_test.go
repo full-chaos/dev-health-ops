@@ -23,8 +23,9 @@ const (
 )
 
 // raceSerialRedLegCount is the race leg count the serial weighting was cut at: there the sum weighting stacks a leg over
-// raceModelledLegLimit, so the red half of the cell keeps a count where it can fail at any shipped count.
-const raceSerialRedLegCount = 16
+// raceModelledLegLimit, so the red half of the cell keeps a count where it can fail at any shipped count. It was 16; with the
+// authapi and affected race parts the serial weighting stacks parts over the limit at 16 and 17 legs, so the red count is 18.
+const raceSerialRedLegCount = 18
 
 func raceSoloKeys(t *testing.T) map[string]bool {
 	t.Helper()
@@ -46,13 +47,10 @@ func raceSoloKeys(t *testing.T) map[string]bool {
 func modelledRaceLegs(t *testing.T, weighting string, count int, weights map[string]float64, solo map[string]bool) []float64 {
 	t.Helper()
 	var walls []float64
+	_, legs := allLegs(t, []string{"GO_RACE_SERIAL_WEIGHTING=" + weighting}, "race-shard-plan", count)
 	for k := 1; k <= count; k++ {
-		out, errs, err := checkGo(t, []string{"GO_RACE_SERIAL_WEIGHTING=" + weighting}, "race-shard-plan", strconv.Itoa(k), strconv.Itoa(count))
-		if err != nil {
-			t.Fatalf("race-shard-plan %d %d (weighting %s): %v\n%s", k, count, weighting, err, errs)
-		}
 		var largest, sum, serial float64
-		for _, row := range strings.Split(out, "\n") {
+		for _, row := range strings.Split(legs[k], "\n") {
 			f := strings.Split(row, "\t")
 			if len(f) < 3 || f[0] != "." || f[2] == "internal/providersync" {
 				continue
@@ -118,15 +116,10 @@ func TestTheRacePlanWeighsPartsAsSerialTimeAndKeepsEveryLegUnderTheLimit(t *test
 // (race_leg_budget_test.go: its own constants), from the rows and the plan output.
 func guardPredictions(t *testing.T, env []string, count int, weights map[string]float64) (preds []float64, stderr string) {
 	t.Helper()
-	var errs strings.Builder
+	_, legs, errs := allLegsWithStderr(t, env, "race-shard-plan", count)
 	for k := 1; k <= count; k++ {
-		out, e, err := checkGo(t, env, "race-shard-plan", strconv.Itoa(k), strconv.Itoa(count))
-		if err != nil {
-			t.Fatalf("race-shard-plan %d %d %v: %v\n%s", k, count, env, err, e)
-		}
-		errs.WriteString(e)
 		load, rows := providersyncSliceAtFiveS*5/float64(count), 0
-		for _, row := range strings.Split(out, "\n") {
+		for _, row := range strings.Split(legs[k], "\n") {
 			f := strings.Split(row, "\t")
 			if len(f) < 3 || f[0] != "." || f[2] == "internal/providersync" {
 				continue
@@ -150,14 +143,15 @@ func guardPredictions(t *testing.T, env []string, count int, weights map[string]
 		}
 		preds = append(preds, raceLegSetupSeconds+raceLegSecondsPerWeight*load)
 	}
-	return preds, errs.String()
+	return preds, errs
 }
 
 // CHAOS-13958: the serial weighting alone piles package sums on the legs whose wall is one large package, past the budget guard;
 // the race plan caps a leg's row weight (race_leg_weight_cap of ci/check_go.sh, from the guard's constants). The pile-up is the
-// plan at a batch overlap of 3.5 with no apart rows at 13 race legs (capRedLegs: the leg count the cap was built for, not the
-// shipped count): there, off = a leg over the guard's limit (the red), default = none. The shipped plan (ci/go_race_apart.tsv,
-// the shipped leg count) stays under it and must not warn. A package no leg can take under the cap still lands, and the plan says so.
+// plan at a batch overlap of 3.5 with no apart rows at 12 race legs (capRedLegs, not the shipped count; the cap was built at 13,
+// where no pile-up passes the guard since authapi and affected are race split packages): there, off = a leg over the guard's
+// limit (the red), default = none. The shipped plan (ci/go_race_apart.tsv, the shipped leg count) stays under it and must not warn.
+// A package no leg can take under the cap still lands, and the plan says so.
 func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.T) {
 	t.Parallel()
 	_, races, _ := legCounts(t)
@@ -176,7 +170,7 @@ func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.
 	if err := os.WriteFile(none, []byte("# no rows\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const capRedLegs = 13
+	const capRedLegs = 12
 	pileUp := []string{"GO_RACE_BATCH_OVERLAP=3.5", "GO_RACE_APART=" + none}
 	off, _ := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=0"}, pileUp...), capRedLegs, weights)
 	if n, worst := over(off); n == 0 {
@@ -280,20 +274,17 @@ func TestTheRacePlanKnobsRefuseEveryOtherValueAndTheCapCountsOnlyTheRootModule(t
 	// must never.
 	nested := map[string]bool{}
 	var warns []string
+	_, legs, errs := allLegsWithStderr(t, []string{"GO_RACE_LEG_WEIGHT_CAP=1"}, "race-shard-plan", 13)
 	for k := 1; k <= 13; k++ {
-		out, errs, err := checkGo(t, []string{"GO_RACE_LEG_WEIGHT_CAP=1"}, "race-shard-plan", strconv.Itoa(k), "13")
-		if err != nil {
-			t.Fatalf("race-shard-plan %d 13 (cap 1): %v\n%s", k, err, errs)
-		}
-		for _, row := range strings.Split(out, "\n") {
+		for _, row := range strings.Split(legs[k], "\n") {
 			if f := strings.Split(row, "\t"); len(f) >= 3 && f[0] != "." && f[0] != "" {
 				nested[f[1]] = true
 			}
 		}
-		for _, l := range strings.Split(errs, "\n") {
-			if strings.HasPrefix(l, "WARN race plan: ") {
-				warns = append(warns, l)
-			}
+	}
+	for _, l := range strings.Split(errs, "\n") {
+		if strings.HasPrefix(l, "WARN race plan: ") {
+			warns = append(warns, l)
 		}
 	}
 	if len(nested) == 0 || len(warns) == 0 {

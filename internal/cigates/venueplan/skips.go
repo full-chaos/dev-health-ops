@@ -13,12 +13,14 @@ import (
 	"unicode/utf8"
 )
 
-// The jq regexps of venue_oracle_skips of ci/check_go.sh.
+// The regexps of the jq program venue_oracle_skips of ci/check_go.sh ran; nonFinite is a NaN or Infinity literal, which
+// jq reads as a number and encoding/json refuses.
 var (
 	knownMessage = regexp.MustCompile(`^ +[^ ]+\.go:[0-9]+: KNOWN-DIVERGENCE `)
 	knownTicket  = regexp.MustCompile(`^ +[^ ]+\.go:[0-9]+: KNOWN-DIVERGENCE (CHAOS-[0-9]+)`)
 	pythonAnswer = regexp.MustCompile(` python=([^ :\n]+)`)
 	goAnswer     = regexp.MustCompile(` go=([^ :\n]+)`)
+	nonFinite    = regexp.MustCompile(`(?i)^[+-]?(nan|inf|infinity)$`)
 )
 
 // event is one go test -json event: its Test, Action and Output as jq saw them.
@@ -27,15 +29,18 @@ type event struct {
 	outputIsString       bool
 }
 
-// readEvents keeps every line of log that is a JSON object (jq's fromjson? | objects). bad is true when an object has a
-// Test that jq's startswith refused: neither a string, null nor false.
+// readEvents keeps every line of log that is a JSON object (jq's fromjson? | objects), after one leading UTF-8 BOM,
+// which jq skips. bad is true when an object has a Test that jq's startswith refused (neither a string, null nor
+// false), or when a line is an object only with a NaN or Infinity literal: the whole log is then unreadable.
 func readEvents(log []byte) (events []event, bad bool) {
 	for _, line := range bytes.Split(log, []byte("\n")) {
 		var fields map[string]json.RawMessage
+		line = bytes.TrimPrefix(line, []byte("\xef\xbb\xbf"))
 		if trimmed := bytes.TrimLeft(line, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' {
 			continue
 		}
 		if json.Unmarshal(line, &fields) != nil {
+			bad = bad || objectWithNonFinite(line)
 			continue
 		}
 		var e event
@@ -53,6 +58,43 @@ func readEvents(log []byte) (events []event, bad bool) {
 	return events, bad
 }
 
+// objectWithNonFinite reports whether line is a JSON object once each NaN or Infinity literal outside its strings is 0.
+func objectWithNonFinite(line []byte) bool {
+	var out []byte
+	found, inString, escaped := false, false, false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inString {
+			inString = escaped || c != '"'
+			escaped = !escaped && c == '\\'
+			out = append(out, c)
+			continue
+		}
+		j := i
+		for j < len(line) && isLiteralByte(line[j]) {
+			j++
+		}
+		switch {
+		case j == i:
+			inString = c == '"'
+			out = append(out, c)
+		case nonFinite.Match(line[i:j]):
+			out = append(out, '0')
+			found = true
+			i = j - 1
+		default:
+			out = append(out, line[i:j]...)
+			i = j - 1
+		}
+	}
+	var fields map[string]json.RawMessage
+	return found && json.Unmarshal(out, &fields) == nil
+}
+
+func isLiteralByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'
+}
+
 // skipRow is jq's @tsv row of one skipped test, split again by the shell's IFS=$'\t' read: test, ticket, python, go.
 // A tab is IFS white space, so an empty field moves the next one left.
 func skipRow(fields ...string) [4]string {
@@ -68,12 +110,12 @@ func skipRow(fields ...string) [4]string {
 }
 
 func tsvEscape(s string) string {
-	return strings.NewReplacer("\\", "\\\\", "\t", "\\t", "\n", "\\n", "\r", "\\r").Replace(s)
+	return strings.NewReplacer("\\", "\\\\", "\t", "\\t", "\n", "\\n", "\r", "\\r", "\x00", "\\0").Replace(s)
 }
 
 // awkValue is the value awk -v gives an @tsv field: its escapes undone.
 func awkValue(s string) string {
-	return strings.NewReplacer("\\\\", "\\", "\\t", "\t", "\\n", "\n", "\\r", "\r").Replace(s)
+	return strings.NewReplacer("\\\\", "\\", "\\t", "\t", "\\n", "\n", "\\r", "\r", "\\0", "\x00").Replace(s)
 }
 
 // isWord is a word character of jq's regex engine (Oniguruma, UTF-8): the \b after CHAOS-<n> needs a non-word next.
@@ -100,7 +142,7 @@ func answerOf(re *regexp.Regexp, line string) string {
 	return ""
 }
 
-// skipRows is the jq program of venue_oracle_skips for one NAME: a row per skipped test of NAME or a subtest of it, in
+// skipRows is the jq program venue_oracle_skips ran for one NAME: a row per skipped test of NAME or a subtest of it, in
 // sorted order, from the first output line of that test that carries the known-divergence message. ok is false where
 // jq failed (a Test it could not compare, an Output it could not match).
 func skipRows(events []event, name string) (rows [][4]string, ok bool) {
@@ -137,7 +179,7 @@ func skipRows(events []event, name string) (rows [][4]string, ok bool) {
 	return rows, true
 }
 
-// ledgerHolds is the awk match of venue_oracle_skips: a row that is not a # line with the ticket, the test and a
+// ledgerHolds is the awk match venue_oracle_skips ran: a row that is not a # line with the ticket, the test and a
 // non-empty row.
 func ledgerHolds(ledger []byte, ticket, top, row string) bool {
 	if row == "" {
@@ -207,8 +249,8 @@ func Skips(logPath, ledgerPath string, names []string) (known, refusals []string
 	return known, refusals
 }
 
-// KnownSummary is venue_oracle_known_summary of ci/check_go.sh over its input: how many "KNOWN" lines (by awk's first
-// field) and their tickets (second field), sorted and unique.
+// KnownSummary is what venue_oracle_known_summary of ci/check_go.sh printed with awk, sort and paste over its input:
+// how many "KNOWN" lines (by awk's first field) and their tickets (second field), sorted and unique.
 func KnownSummary(text string) string {
 	count, seen := 0, map[string]bool{}
 	for _, line := range strings.Split(text, "\n") {

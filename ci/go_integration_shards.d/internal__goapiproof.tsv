@@ -1,7 +1,3 @@
-internal/goapiproof	143
+internal/goapiproof	145
 split-by-test	2
-TestTheEnablementRuleOverItsWholeInputSurface	57
-TestAGoOnlyReceiptIsEnablementProofForItsBuildOnly	5
-TestEnablementPredicateMatchesTheSharedAdmissionTable	4
-TestReceiptsAreAppendOnly	4
-TestTheMigrationMatrixClauseMatchesTheSharedAdmissionTable	4
+TestTheEnablementRuleOverItsWholeInputSurface	74

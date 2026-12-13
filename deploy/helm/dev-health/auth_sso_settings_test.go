@@ -251,11 +251,11 @@ func TestSSOEgress(t *testing.T) {
 	}
 }
 
-// The four names have one source, the chart values.
+// The SSO names have one source, the chart values.
 func TestSSOExtraEnvCannotSetTheSettings(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"AUTH_SSO_STATE_KEY", "APP_BASE_URL", "SETTINGS_ENCRYPTION_KEY", "SETTINGS_ENCRYPTION_SALT"} {
+	for _, name := range []string{"AUTH_SSO_STATE_KEY", "AUTH_SSO_SAML", "APP_BASE_URL", "SETTINGS_ENCRYPTION_KEY", "SETTINGS_ENCRYPTION_SALT"} {
 		_, out, err := renderAuth(t, ssoPhaseArgs(ssoSets([]string{"oidc"}, "--set-json", fmt.Sprintf(`authService.extraEnv=[{"name":%q,"valueFrom":{"secretKeyRef":{"name":"x","key":"y"}}}]`, name))...)...)
 		if err == nil || !strings.Contains(out, "authService.extraEnv must not set "+name) {
 			t.Errorf("%s: rendered or wrong refusal: err=%v out=%.300s", name, err, out)

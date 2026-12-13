@@ -67,6 +67,18 @@ An answer can contain:
 - an **AI-written** badge whenever a model wrote part of the analysis;
 - a chart, table or other view, only when the question calls for one.
 
+An answer opens with its labels and a short answer, then the view the question calls for.
+
+![An Ask Dev answer on the full page with the Partial answer and AI-written labels, a one-line answer, and the start of a metrics view for one repository.](../../assets/ask-dev/use-ask-dev-answer.png)
+
+Further down, Coverage says which sources the answer used and its evidence window, and Limitations says what the answer could not establish.
+
+![The Coverage, Completeness and Limitations sections of an answer, with the sources used, the evidence window, and what limits the answer.](../../assets/ask-dev/use-ask-dev-answer-coverage.png)
+
+Select an evidence reference to open it in the Evidence & Context drawer.
+
+![The Evidence & Context drawer open for one repository reference, with what was observed and when.](../../assets/ask-dev/use-ask-dev-evidence-drawer.png)
+
 Ask Dev words its explanations as what the evidence *appears* or *suggests*. Check the evidence before you act on it.
 
 ## 4. Follow up, retry and stop

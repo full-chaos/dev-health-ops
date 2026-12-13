@@ -191,7 +191,7 @@ func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.
 	if n, worst := over(off); n == 0 {
 		t.Errorf("with the cap off (the fixed table, overlap 3.5, no apart rows, %d legs) no race leg is over %.0f s (max %.0f): the cell's red is gone, it would pass without the cap", capRedLegs, limit, worst)
 	}
-	capped, _ := guardPredictions(t, pileUp, capRedLegs, pileWeights)
+	capped, _ := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=0"}, pileUp...), capRedLegs, pileWeights)
 	if n, worst := over(capped); n > 0 {
 		t.Errorf("with the default cap (the fixed table, overlap 3.5, no apart rows, %d legs) %d race leg(s) are over %.0f s (max %.0f)", capRedLegs, n, limit, worst)
 	}

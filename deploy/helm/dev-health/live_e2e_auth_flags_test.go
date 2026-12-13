@@ -30,7 +30,7 @@ func liveE2EFlagRows(t *testing.T) [][]string {
 	return rows
 }
 
-// The web live e2e runs go-api and query-api with the auth flags prod runs (authService.phase 4, usersOwnedStage owned:
+// The web live e2e runs go-api and query-api with the auth flags prod runs (authService.phase 4:
 // deploy values.prod.yaml; CHAOS-13356: every venue runs users owned). The table must equal the chart's rendering of
 // those flags; a flag moved in the chart and not in the table fails here.
 func TestLiveE2EAuthFlagsEqualPhase4Chart(t *testing.T) {
@@ -92,8 +92,7 @@ func TestLiveE2EAuthFlagsEqualPhase4Chart(t *testing.T) {
 	}
 }
 
-// Prod runs platform roles owned (deploy values.prod.yaml:1830 authService.platformRolesOwned true, on phase 4
-// usersOwnedStage owned). The flag table's AUTH_PLATFORM_ROLES_OWNED rows must be exactly the services the chart renders
+// Prod runs platform roles owned (deploy values.prod.yaml:1830 authService.platformRolesOwned true, on phase 4). The flag table's AUTH_PLATFORM_ROLES_OWNED rows must be exactly the services the chart renders
 // it on in that render: one row per Deployment that carries it, same value. The Jobs that also carry it (auth-migrate,
 // auth-grants, auth-backfill, the River step) are no flag table scope: the venue runs their steps itself.
 func TestLiveE2EPlatformRolesOwnedRowsEqualProdRender(t *testing.T) {

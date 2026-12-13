@@ -20,9 +20,6 @@ func impersonationArgs(phase string, sets ...string) []string {
 	case "3":
 		head = append(head, "--set", "authService.loginStage=goApi")
 	}
-	if phase != "4" {
-		head = append(head, "--set", "authService.usersOwnedStage=") // go-api is refused below 4; the refusal cases render there
-	}
 	return goAPIWithAuth(append(append(head, phase3Secrets...), sets...)...)
 }
 

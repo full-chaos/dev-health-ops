@@ -238,9 +238,6 @@ authService:
   #    docs/operate/runbooks/auth-users-owned-flip-and-rollback.md. The chart refuses the keys this replaces (goApi.authProxy,
   #    authService.enabled, authService.usersOwned, authService.orgsOwned).
   phase: 0
-  # -- Retired no-op (CHAOS-13360): phase 4 alone is users owned. Accepts owned (or empty, the same) at every phase; any
-  #    other value fails the render. Remove it from values files.
-  usersOwnedStage: ""
   # -- Phase 3 only (CHAOS-12532), required there and refused elsewhere: the roll order of login and social sign-in.
   #      authService  auth-service mounts the login route and the social clients (the lockout key and SOCIAL_* env);
   #                   go-api keeps AUTH_PROXY_LOCAL_LOGIN and AUTH_PROXY_SOCIAL false and still logs in locally.

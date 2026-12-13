@@ -76,7 +76,6 @@ func chartRenderBytes(t *testing.T, release string) []byte {
 		"--set", "goApi.enabled=true",
 		// go-api renders only at authService.phase 4 (CHAOS-13357), with the inputs auth-service needs there.
 		"--set", "authService.phase=4",
-		"--set", "authService.usersOwnedStage=owned",
 		"--set", "authService.database.secretName=auth-db",
 		"--set", "authService.migrate.secretName=auth-migrate-db",
 		"--set", "authService.signingKey.secretName=auth-key",

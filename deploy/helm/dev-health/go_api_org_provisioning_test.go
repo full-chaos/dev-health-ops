@@ -21,9 +21,6 @@ var membershipRoutesOn = []string{"--set", "authService.extraEnv[0].name=AUTH_ME
 
 func orgProvisioningArgs(phase string, sets ...string) []string {
 	head := []string{"--set", "authService.phase=" + phase}
-	if phase != "4" {
-		head = append(head, "--set", "authService.usersOwnedStage=") // go-api is refused below 4; the refusal cases render there
-	}
 	return goAPIWithAuth(append(append(head, phase3Secrets...), sets...)...)
 }
 

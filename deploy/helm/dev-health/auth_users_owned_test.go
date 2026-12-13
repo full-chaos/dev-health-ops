@@ -49,7 +49,7 @@ func TestUsersOwnedCannotBeSetThroughExtraEnv(t *testing.T) {
 func TestUsersOwnedRendersAtPhase4(t *testing.T) {
 	t.Parallel()
 
-	docs, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=4", "--set", "authService.usersOwnedStage=owned"}, phase3Secrets...)...)...)
+	docs, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=4"}, phase3Secrets...)...)...)
 	if err != nil {
 		t.Fatalf("phase 4: render: %v\n%.400s", err, out)
 	}
@@ -75,7 +75,7 @@ func TestUsersOwnedRendersAtPhase4(t *testing.T) {
 func TestUsersOwnedRendersOnBackfillJobAtPhase4(t *testing.T) {
 	t.Parallel()
 
-	args := withSets(append(append([]string{}, backfillOn...), phase3Secrets...), "authService.backfill.verb=users-backfill", "authService.phase=4", "authService.usersOwnedStage=owned", "goApi.enabled=true")
+	args := withSets(append(append([]string{}, backfillOn...), phase3Secrets...), "authService.backfill.verb=users-backfill", "authService.phase=4", "goApi.enabled=true")
 	args = append(append(append(args, sessionReaders...), sessionSuccessor...), authTrusted...)
 	_, job := renderBackfill(t, args)
 	if value, set := containerEnvValue(t, job, "AUTH_USERS_OWNED"); !set || value != "true" {

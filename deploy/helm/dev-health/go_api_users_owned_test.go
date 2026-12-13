@@ -19,7 +19,7 @@ func TestGoAPIUsersOwnedCannotBeSetThroughExtraEnv(t *testing.T) {
 func TestGoAPIUsersOwnedAndCredentialsProxyRenderAtPhase4(t *testing.T) {
 	t.Parallel()
 
-	docs, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=4", "--set", "authService.usersOwnedStage=owned"}, phase3Secrets...)...)...)
+	docs, out, err := renderAuth(t, goAPIWithAuth(append([]string{"--set", "authService.phase=4"}, phase3Secrets...)...)...)
 	if err != nil {
 		t.Fatalf("phase 4: render: %v\n%.400s", err, out)
 	}

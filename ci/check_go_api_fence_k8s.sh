@@ -102,7 +102,7 @@ done
 # The policy comes out of the chart: the go-api-internal NetworkPolicy, fence on or off. go-api renders only at
 # authService.phase 4 (CHAOS-13357), so the render names the auth-service inputs phase 4 needs.
 AUTH_PHASE4=(
-  --set authService.phase=4 --set authService.usersOwnedStage=owned
+  --set authService.phase=4
   --set authService.database.secretName=auth-db --set authService.migrate.secretName=auth-migrate-db
   --set authService.signingKey.secretName=auth-key --set authService.signingKey.keyId=fence-proof
   --set-json 'authService.networkPolicy.egress.database.to=[{"podSelector":{"matchLabels":{"app":"auth-postgres"}}}]'

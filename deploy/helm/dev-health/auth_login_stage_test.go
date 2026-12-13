@@ -102,7 +102,7 @@ func TestNoRenderForwardsLoginToAnAuthServiceWithoutTheLoginRoute(t *testing.T) 
 		phase, stage string
 		extra        []string
 	}{
-		{"4", "", []string{"--set", "authService.usersOwnedStage=owned"}},
+		{"4", "", nil},
 	}
 	for _, c := range cases {
 		docs, out, err := renderAuth(t, loginStageArgs(c.phase, c.stage, c.extra...)...)

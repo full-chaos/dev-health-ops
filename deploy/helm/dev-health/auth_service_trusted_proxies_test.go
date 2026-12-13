@@ -51,7 +51,7 @@ func TestAuthServiceProxyOnWithNoTrustedProxiesFailsTheRender(t *testing.T) {
 	args = append(args, authValkey...)
 	args = append(args, phase3Secrets...)
 	args = append(args, roleEnv("devhealth_query")...)
-	args = append(args, "--set", "authService.phase=4", "--set", "authService.usersOwnedStage=owned")
+	args = append(args, "--set", "authService.phase=4")
 	_, out, err := renderAuth(t, args...)
 	if err == nil || !strings.Contains(out, "authService.trustedProxies is required") {
 		t.Errorf("phase 4 with no trusted proxies: err=%v\n%.400s", err, out)

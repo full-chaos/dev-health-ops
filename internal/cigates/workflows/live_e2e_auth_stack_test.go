@@ -127,7 +127,7 @@ func TestLiveE2EGoAPIEnvIsProdsFlagSet(t *testing.T) {
 	if cfg.OrgProvisioningOn() {
 		t.Error("FAIL: AUTH_PROXY_ORG_PROVISIONING is on; prod has it off")
 	}
-	// CHAOS-13356: users are owned, as prod (phase 4, usersOwnedStage owned): go-api forwards the credentials routes.
+	// CHAOS-13356: users are owned, as prod (phase 4): go-api forwards the credentials routes.
 	if env["AUTH_USERS_OWNED"] != "true" {
 		t.Errorf("FAIL: go-api AUTH_USERS_OWNED=%q, prod true", env["AUTH_USERS_OWNED"])
 	}

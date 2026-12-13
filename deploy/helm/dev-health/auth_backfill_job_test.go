@@ -10,7 +10,7 @@ import (
 
 var backfillOn = append(append([]string{}, authBase...),
 	"--set", "authService.backfill.enabled=true",
-	"--set", "authService.backfill.verb=orgs-backfill",
+	"--set", "authService.backfill.verb=users-backfill",
 	"--set", "authService.backfill.runId=r1")
 
 func withSets(base []string, sets ...string) []string {
@@ -104,7 +104,7 @@ func TestAuthOrgsOwnedDefaultUnset(t *testing.T) {
 func TestAuthOrgsOwnedOneKeyAllConsumers(t *testing.T) {
 	t.Parallel()
 
-	for _, verb := range []string{"users-backfill", "orgs-backfill"} {
+	for _, verb := range []string{"users-backfill", "users-reconcile"} {
 		for _, phase := range []string{"1", "2", "3", "4"} {
 			t.Run(verb+"/phase "+phase, func(t *testing.T) {
 				t.Parallel()
@@ -209,7 +209,7 @@ func TestAuthBackfillJobOffByDefault(t *testing.T) {
 func TestAuthBackfillJobVerbEnum(t *testing.T) {
 	t.Parallel()
 
-	for _, verb := range []string{"", "users-delete", "orgs-backfill --x"} {
+	for _, verb := range []string{"", "users-delete", "users-backfill --x"} {
 		_, out, err := renderAuth(t, withSets(backfillOn, "authService.backfill.verb="+verb)...)
 		if err == nil || !strings.Contains(out, "authService.backfill.verb") {
 			t.Errorf("verb %q rendered: err=%v out=%.200s", verb, err, out)
@@ -231,11 +231,11 @@ func TestAuthBackfillJobBatchIsBounded(t *testing.T) {
 func TestAuthBackfillJobNeedsRunIdAndAuthService(t *testing.T) {
 	t.Parallel()
 
-	noRun := append(append([]string{}, authBase...), "--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=orgs-backfill")
+	noRun := append(append([]string{}, authBase...), "--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=users-backfill")
 	if _, out, err := renderAuth(t, noRun...); err == nil || !strings.Contains(out, "authService.backfill.runId") {
 		t.Errorf("enabled without runId rendered: err=%v out=%.200s", err, out)
 	}
-	off := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=orgs-backfill", "--set", "authService.backfill.runId=r1"}
+	off := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=users-backfill", "--set", "authService.backfill.runId=r1"}
 	if _, out, err := renderAuth(t, off...); err == nil || !strings.Contains(out, "authService.phase >= 1") {
 		t.Errorf("Job without auth-service rendered: err=%v out=%.200s", err, out)
 	}
@@ -246,8 +246,8 @@ func TestAuthBackfillJobDryRunDefaultTrue(t *testing.T) {
 
 	_, job := renderBackfill(t, backfillOn)
 	args := fmt.Sprint(at(job, "spec", "template", "spec", "containers", 0, "args"))
-	if !strings.Contains(args, "orgs-backfill") || !strings.Contains(args, "--dry-run") {
-		t.Errorf("default args %s: want orgs-backfill with --dry-run", args)
+	if !strings.Contains(args, "users-backfill") || !strings.Contains(args, "--dry-run") {
+		t.Errorf("default args %s: want users-backfill with --dry-run", args)
 	}
 	_, job = renderBackfill(t, withSets(backfillOn, "authService.backfill.dryRun=false"))
 	if args = fmt.Sprint(at(job, "spec", "template", "spec", "containers", 0, "args")); strings.Contains(args, "--dry-run") {
@@ -335,7 +335,7 @@ func TestAuthBackfillJobNameIsStableAndFollowsItsInputs(t *testing.T) {
 	if jobName(first) != jobName(again) {
 		t.Fatalf("same inputs, two names: %s %s", jobName(first), jobName(again))
 	}
-	for _, change := range []string{"authService.backfill.dryRun=false", "authService.backfill.verb=users-backfill", "authService.backfill.batch=100", "authService.backfill.runId=r2", "goApi.image.tag=sha-other"} {
+	for _, change := range []string{"authService.backfill.dryRun=false", "authService.backfill.verb=users-reconcile", "authService.backfill.batch=100", "authService.backfill.runId=r2", "goApi.image.tag=sha-other"} {
 		_, other := renderBackfill(t, withSets(backfillOn, change))
 		if jobName(other) == jobName(first) {
 			t.Errorf("%s did not change the Job name %s", change, jobName(first))

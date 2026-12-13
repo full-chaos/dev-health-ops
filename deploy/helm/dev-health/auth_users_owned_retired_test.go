@@ -2,6 +2,8 @@ package devhealth_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -25,6 +27,7 @@ func TestUsersOwnedStageKeyIsRefusedWithAnyValue(t *testing.T) {
 		{"zero", []string{"--set", "authService.usersOwnedStage=0"}},
 		{"empty list", []string{"--set-json", "authService.usersOwnedStage=[]"}},
 		{"empty map", []string{"--set-json", "authService.usersOwnedStage={}"}},
+		{"null", []string{"--set-json", "authService.usersOwnedStage=null"}},
 	} {
 		for _, skip := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s skip schema %v", c.name, skip), func(t *testing.T) {
@@ -40,6 +43,31 @@ func TestUsersOwnedStageKeyIsRefusedWithAnyValue(t *testing.T) {
 				}
 				if !strings.Contains(out, usersOwnedStageRefusal) {
 					t.Fatalf("the refusal does not say the key is retired: %.600s", out)
+				}
+			})
+		}
+	}
+}
+
+func TestUsersOwnedStageKeyIsRefusedAsNullInAValuesFile(t *testing.T) {
+	t.Parallel()
+
+	for _, v := range []string{"null", "~", ""} {
+		for _, skip := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%q skip schema %v", v, skip), func(t *testing.T) {
+				t.Parallel()
+
+				path := filepath.Join(t.TempDir(), "values.yaml")
+				if err := os.WriteFile(path, []byte("authService:\n  usersOwnedStage: "+v+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args := phaseArgs(4, "-f", path)
+				if skip {
+					args = append(args, "--skip-schema-validation")
+				}
+				_, out, err := renderAuth(t, args...)
+				if err == nil || !strings.Contains(out, usersOwnedStageRefusal) {
+					t.Fatalf("the key as %q in a values file rendered or gave another refusal: err=%v %.600s", v, err, out)
 				}
 			})
 		}

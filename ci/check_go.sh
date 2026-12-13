@@ -720,10 +720,10 @@ usage() {
          Print the rows of ci/race_excluded_tests.tsv that the SHARD-th of COUNT
          test legs checks without -race: the rows whose package is in the plan of that
          shard (every row is checked in exactly one leg).
-         SHARD `all` (test-shard-plan, test-shard-split-list and
-         race-excluded-shard-plan) prints, for each SHARD of 1..COUNT, a
-         `==> VERB SHARD COUNT` line and the output of that shard, listing each
-         module and split package once.
+         SHARD `all` (test-shard-plan, test-shard-split-list,
+         race-excluded-shard-plan and race-shard-plan) prints, for each
+         SHARD of 1..COUNT, a `==> VERB SHARD COUNT` line and the output of
+         that shard, listing each module and split package once.
   race-excluded-receipts JSON...
          Read the receipt of every row of ci/race_excluded_tests.tsv from go test
          -json files: exactly one pass event per row, and a missing, skipped,
@@ -2183,7 +2183,7 @@ race_shard_packages() {
   planner="${SHARDPLAN_BIN}"
   # A missing or unreadable apart file would read as no rows (shardplan reads a table as awk's getline did): the plan refuses it instead.
   { [ -f "${GO_RACE_APART}" ] && [ -r "${GO_RACE_APART}" ]; } || die "race plan: GO_RACE_APART must name a readable file, got ${GO_RACE_APART}"
-  (cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -mod=readonly ./...) \
+  test_leg_listed "go-list-race|${module_dir}" module_go "${module_dir}" list -mod=readonly ./... \
     | { if [ "${module_dir}" = "." ]; then grep -vx "${modpath}/internal/providersync"; else cat; fi; } \
     | quality_filter "${module_dir}" "${modpath}" \
     | race_excluded_filter "${module_dir}" "${modpath}" \
@@ -2198,7 +2198,7 @@ check_race_shard_plan() {
   check_race_shard_args "${shard}" "${count}"
   load_quality_selection
   for module_dir in "${MODULE_DIRS[@]}"; do
-    modpath="$(cd "${ROOT}/${module_dir}" && "${GO_ENV_OFF[@]}" GOWORK=off go list -m)" || die "go list -m failed in ${module_dir}"
+    modpath="$(test_leg_listed "go-list-m|${module_dir}" module_go "${module_dir}" list -m)" || die "go list -m failed in ${module_dir}"
     # The plan is captured first, so a refused table row (shardplan plan) fails the verb instead of planning nothing.
     plan_pkgs="$(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}")" \
       || die "race plan failed for ${module_dir} (race shard ${shard}/${count}): see the shardplan plan or go list error above"
@@ -5476,7 +5476,7 @@ case "${1:-all}" in
     ;;
   race-shard-plan)
     [ "$#" -eq 3 ] || die "race-shard-plan accepts SHARD COUNT"
-    check_race_shard_plan "$2" "$3"
+    if [ "$2" = all ]; then test_legs_all race-shard-plan "$3" check_race_shard_plan; else check_race_shard_plan "$2" "$3"; fi
     ;;
   test-shard-wall-guard)
     [ "$#" -eq 5 ] || die "test-shard-wall-guard accepts SHARD COUNT WALL LOGFILE"

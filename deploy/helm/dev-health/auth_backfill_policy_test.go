@@ -262,7 +262,7 @@ func TestAuthBackfillJobNameFollowsEveryPodTemplateInput(t *testing.T) {
 		{"--set", "goApi.image.pullPolicy=Always"},
 		{"--set", "goApi.image.tag=sha-other"},
 		{"--set", "authService.backfill.runId=r2"},
-		{"--set", "authService.backfill.verb=users-backfill"},
+		{"--set", "authService.backfill.verb=users-reconcile"},
 		{"--set", "authService.backfill.dryRun=false"},
 		{"--set", "authService.backfill.batch=100"},
 		{"--set-json", `global.imagePullSecrets=[{"name":"pull"}]`},

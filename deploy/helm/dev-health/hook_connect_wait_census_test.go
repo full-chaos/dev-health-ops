@@ -27,7 +27,6 @@ var connectWaits = map[string]string{
 	"dho migrate river":                "wait: internal/rivermigrate/rivermigrate.go Execute, postgres.OpenWaiting",
 	"dho auth users-backfill":          "wait: internal/auth/usersbackfill/command.go connect, FirstConnect.Do on Ping",
 	"dho auth users-reconcile":         "wait: internal/auth/usersbackfill/command.go connect, FirstConnect.Do on Ping",
-	"dho auth orgs-backfill":           "none: refuses before any connect (CHAOS-13382: the copy is removed; PR-C drops the verb from the Job list)",
 	"auth-migrate":                     "wait: cmd/auth-migrate/main.go, newDatabaseWait",
 	"auth-migrate grants":              "wait: cmd/auth-migrate/main.go, newDatabaseWait",
 	"dho version":                      "none: prints the build, connects to no store",
@@ -73,7 +72,6 @@ var connectBudgets = map[string]connectBudget{
 	"dho migrate river":                {wait: firstConnectBound, own: 230},
 	"dho auth users-backfill":          {wait: firstConnectBound, unbounded: true},
 	"dho auth users-reconcile":         {wait: firstConnectBound, unbounded: true},
-	"dho auth orgs-backfill":           {},
 	"auth-migrate":                     {wait: 60, unbounded: true},
 	"auth-migrate grants":              {wait: 60, unbounded: true},
 	"dho version":                      {},
@@ -262,7 +260,7 @@ func censusRenders() map[string][]string {
 		"all hooks, external db": hooks,
 		"all hooks, bundled db":  local,
 	}
-	for _, verb := range []string{"users-backfill", "users-reconcile", "orgs-backfill"} {
+	for _, verb := range []string{"users-backfill", "users-reconcile"} {
 		renders["auth backfill "+verb] = append(append([]string{}, hooks...),
 			"--set", "authService.backfill.enabled=true",
 			"--set", "authService.backfill.verb="+verb,

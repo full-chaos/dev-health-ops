@@ -12,7 +12,7 @@ func TestBackfillVerbLegacyLinkPurgeFailsRender(t *testing.T) {
 		"authService.backfill.verb=legacy-link-purge", "authService.backfill.runId=r1", "authService.phase=4", "goApi.enabled=true")
 	args = append(append(append(args, sessionReaders...), sessionSuccessor...), authTrusted...)
 	_, out, err := renderAuth(t, args...)
-	if err == nil || !strings.Contains(out, "authService.backfill.verb must be users-backfill, users-reconcile or orgs-backfill") {
+	if err == nil || !strings.Contains(out, "authService.backfill.verb must be users-backfill or users-reconcile") {
 		t.Errorf("legacy-link-purge rendered or failed on another rule: err=%v out=%.300s", err, out)
 	}
 }

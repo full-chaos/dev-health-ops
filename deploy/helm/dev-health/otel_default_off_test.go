@@ -32,7 +32,7 @@ type otelRenderSet struct {
 }
 
 func otelRenderSets() map[string]otelRenderSet {
-	backfill := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=orgs-backfill", "--set", "authService.backfill.runId=r1"}
+	backfill := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=users-backfill", "--set", "authService.backfill.runId=r1"}
 	defaultReaders := []string{
 		"heavy", "ops", "sync", "sync-provider", "reconciler", "scheduler", "stream-external", "stream-ingest", "stream-pagerduty", "migrate",
 	}
@@ -275,7 +275,7 @@ func TestChartOtelEnabledExtraEnvWins(t *testing.T) {
 			"--set-json", `queryApi.extraEnv=[` + queryRole + `,{"name":"OTEL_ENABLED","valueFrom":{"configMapKeyRef":{"name":"a-dev-health-config","key":"MISSING_OTEL_KEY"}}}]`,
 		}, true},
 	}
-	backfill := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=orgs-backfill", "--set", "authService.backfill.runId=r1"}
+	backfill := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=users-backfill", "--set", "authService.backfill.runId=r1"}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			docs := renderRelease(t, "a", append(phaseArgs(4, backfill...), append(slices.Clone(queryFrom), tc.args...)...)...)
@@ -304,7 +304,7 @@ func TestChartOtelEnabledExtraEnvWins(t *testing.T) {
 func TestChartOtelEnabledVariantSpellingNeverSuppressesTheChartEntry(t *testing.T) {
 	t.Parallel()
 
-	backfill := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=orgs-backfill", "--set", "authService.backfill.runId=r1"}
+	backfill := []string{"--set", "authService.backfill.enabled=true", "--set", "authService.backfill.verb=users-backfill", "--set", "authService.backfill.runId=r1"}
 	for _, spelling := range []string{"otel_enabled", " OTEL_ENABLED "} {
 		variant := fmt.Sprintf(`{"name":%q,"value":"true"}`, spelling)
 		_, out, err := renderAuth(t, append(phaseArgs(4, backfill...), "--set-json", "goApi.extraEnv=["+variant+"]")...)

@@ -200,6 +200,9 @@ DEV_HEALTH_GO_PROVIDER_TEST_WEIGHTS="${DEV_HEALTH_GO_PROVIDER_TEST_WEIGHTS:-${RO
 # 75% of the 22 min go test -timeout of a providersync shard, in 10 ms units (1320 s * 0.75 = 990 s).
 DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET="${DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET:-99000}"
 DEV_HEALTH_GO_DAILY_TEST_SHARD_MANIFEST="${DEV_HEALTH_GO_DAILY_TEST_SHARD_MANIFEST:-${ROOT}/ci/go_daily_test_shards.tsv}"
+DEV_HEALTH_GO_DAILY_TEST_WEIGHTS="${DEV_HEALTH_GO_DAILY_TEST_WEIGHTS:-${ROOT}/ci/go_daily_test_weights.tsv}"
+# 75% of the 22 min go test -timeout of a daily shard, in 10 ms units (the providersync rule).
+DEV_HEALTH_GO_DAILY_SHARD_BUDGET="${DEV_HEALTH_GO_DAILY_SHARD_BUDGET:-99000}"
 DEV_HEALTH_GO_WORKERSERVICE_TEST_SHARD_MANIFEST="${DEV_HEALTH_GO_WORKERSERVICE_TEST_SHARD_MANIFEST:-${ROOT}/ci/go_workerservice_test_shards.tsv}"
 DEV_HEALTH_GO_QAPISERVER_TEST_SHARD_MANIFEST="${DEV_HEALTH_GO_QAPISERVER_TEST_SHARD_MANIFEST:-${ROOT}/ci/go_queryapi_server_test_shards.tsv}"
 DEV_HEALTH_GO_REMAINING_TEST_SHARD_MANIFEST="${DEV_HEALTH_GO_REMAINING_TEST_SHARD_MANIFEST:-${ROOT}/ci/go_remaining_test_shards.tsv}"
@@ -4115,6 +4118,7 @@ discover_split_tests() {
 
 plan_split_test_shards() {
   local target="$1" prefix manifest_var unfiltered_var planner assign test_name rc=0
+  local -a measured=()
   prefix="$(split_target_prefix "${target}")" || exit 2
   manifest_var="DEV_HEALTH_GO_${prefix}_TEST_SHARD_MANIFEST"
   unfiltered_var="${prefix}_UNFILTERED"
@@ -4126,11 +4130,15 @@ plan_split_test_shards() {
   # shellcheck disable=SC2034 # nameref: split_plan_read and the runners read PREFIX_TEST_SHARD_COUNT
   plan_count="$("${planner}" split-manifest -target "${target}" -manifest "${!manifest_var}")" || exit 2
   discover_split_tests "${target}"
+  # daily weighs its tests by their measured seconds under a shard budget, as providersync does.
+  if [ "${target}" = "daily" ]; then
+    measured=(-weights "${DEV_HEALTH_GO_DAILY_TEST_WEIGHTS}" -budget "${DEV_HEALTH_GO_DAILY_SHARD_BUDGET}")
+  fi
   assign="$(mktemp "${TMPDIR:-/tmp}/dev-health-split-assign.XXXXXX")" || die "no temp file for the ${target} test assignment"
   for test_name in "${plan_names[@]}"; do
     printf '%s\t%s\n' "${test_name}" "${plan_class[${test_name}]}"
   done | "${planner}" split-plan -target "${target}" -prefix "${prefix}" -manifest "${!manifest_var}" -unfiltered "${!unfiltered_var}" \
-    -assign "${assign}" || rc=$?
+    ${measured[@]+"${measured[@]}"} -assign "${assign}" || rc=$?
   [ "${rc}" -eq 0 ] || { rm -f -- "${assign}"; exit 2; }
   split_plan_read "${prefix}" "${assign}"
   rm -f -- "${assign}"

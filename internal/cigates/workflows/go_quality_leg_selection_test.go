@@ -56,12 +56,12 @@ func legNames(t *testing.T, root string, matrixJSON string) []string {
 func TestLegScriptSelectsRaceLegsByEvent(t *testing.T) {
 	root := repoRoot(t)
 	all := []string{"static", "plan-reads"}
-	for k := 1; k <= 13; k++ {
-		all = append(all, fmt.Sprintf("test-%d-of-13", k))
+	for k := 1; k <= 20; k++ {
+		all = append(all, fmt.Sprintf("test-%d-of-20", k))
 	}
 	noRace := append([]string{}, all...)
-	for k := 1; k <= 16; k++ {
-		all = append(all, fmt.Sprintf("race-%d-of-16", k))
+	for k := 1; k <= 32; k++ {
+		all = append(all, fmt.Sprintf("race-%d-of-32", k))
 	}
 	for _, c := range []struct {
 		event, full string
@@ -431,7 +431,7 @@ func TestLegScriptPlantedDefects(t *testing.T) {
 			wrong := 0
 			for _, e := range [][2]string{{"pull_request", "false"}, {"merge_group", "false"}} {
 				out, _, code := runLegsScript(t, tree, e[0], e[1])
-				hasRace := strings.Contains(out, "race-1-of-16")
+				hasRace := strings.Contains(out, "race-1-of-32")
 				if code != 0 || hasRace != (e[0] == "merge_group") {
 					wrong++
 				}

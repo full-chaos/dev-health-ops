@@ -10,8 +10,9 @@ import (
 
 // SplitTarget is one name-partitioned integration target of ci/check_go.sh: providersync (plan_providersync_test_shards) or a
 // split target of SPLIT_TEST_TARGETS (plan_split_test_shards: daily, workerservice, queryapiserver, remaining). Prefix is the
-// variable prefix of its rows (PROVIDER, DAILY, ...). Only providersync reads Weights (its measured per-test seconds) and
-// Budget (DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET, 10 ms units). Unfiltered is the tag-only hook of the package
+// variable prefix of its rows (PROVIDER, DAILY, ...). Only providersync and daily read Weights (their measured per-test
+// seconds) and Budget (DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET or DEV_HEALTH_GO_DAILY_SHARD_BUDGET, 10 ms units). Unfiltered is
+// the tag-only hook of the package
 // (split_package_hook), empty when it has none. A Found flag is false when the file is not a regular file.
 type SplitTarget struct {
 	Target        string
@@ -38,10 +39,17 @@ const splitPlanPrefix = "shardplan split-plan: "
 
 const providersyncTarget = "providersync"
 
+const dailyTarget = "daily"
+
 var splitSeconds = regexp.MustCompile(`^[0-9]+(\.[0-9]{1,2})?$`)
 
 func dieResult(stdout, msg string) Result {
 	return Result{Stdout: stdout, Stderr: "ERROR: " + msg + "\n", Code: 2}
+}
+
+// Measured reports whether the target weighs its tests by its measured seconds (Weights, Budget).
+func (t SplitTarget) Measured() bool {
+	return t.Target == providersyncTarget || t.Target == dailyTarget
 }
 
 // manifestLabel is the name the manifest messages give the target: "provider" for providersync.
@@ -171,13 +179,13 @@ type measuredRow struct {
 	centis int64
 }
 
-// measuredWeights reads the providersync measured weights: "TestName<TAB>seconds" rows (a final line with no newline is read
-// too), each a top-level test name once with a positive number of at most two decimals, read in 10 ms units, none over the
-// shard budget.
+// measuredWeights reads the measured weights of providersync or daily: "TestName<TAB>seconds" rows (a final line with no
+// newline is read too), each a top-level test name once with a positive number of at most two decimals, read in 10 ms units,
+// none over the shard budget.
 func (t SplitTarget) measuredWeights() ([]measuredRow, Result) {
 	path := t.Weights.Path
 	if !t.WeightsFound {
-		return nil, dieResult("", "provider test weights file not found: "+path)
+		return nil, dieResult("", t.manifestLabel()+" test weights file not found: "+path)
 	}
 	text := strings.Split(t.Weights.Text, "\n")
 	if text[len(text)-1] == "" {
@@ -186,7 +194,7 @@ func (t SplitTarget) measuredWeights() ([]measuredRow, Result) {
 	var rows []measuredRow
 	seen := map[string]bool{}
 	for i, line := range text {
-		at := "provider test weights " + path + ":" + strconv.Itoa(i+1)
+		at := t.manifestLabel() + " test weights " + path + ":" + strconv.Itoa(i+1)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -214,7 +222,7 @@ func (t SplitTarget) measuredWeights() ([]measuredRow, Result) {
 		rows = append(rows, measuredRow{name, centis})
 		if centis > t.Budget {
 			budget := strconv.FormatInt(t.Budget/100, 10)
-			return nil, dieResult("", "providersync test '"+name+"' measures "+secs+" s, over the shard budget of "+budget+
+			return nil, dieResult("", t.Target+" test '"+name+"' measures "+secs+" s, over the shard budget of "+budget+
 				" s (75% of the go test timeout); one test cannot be split, so speed it up")
 		}
 	}
@@ -272,11 +280,11 @@ func class(integration bool) string {
 
 // SplitPlan is plan_providersync_test_shards or plan_split_test_shards TARGET of ci/check_go.sh after discovery: records are
 // the target's discovered tests (splitRecords). A test runs in a shard when it is integration-tagged or the package has a
-// tag-only hook (Unfiltered); each such test weighs its class weight of the manifest (providersync: its measured weight when
-// it has one) and goes, heaviest first and by name on a tie, to the shard of least total weight (the lowest number on a
-// tie). It returns what the bash prints and the assignment (SplitAssignFrame) the runners read. Known difference, failure
-// only: the bash checks the measured rows in its hash order; this checks them in file order, so with two bad rows or more
-// it can name another row first.
+// tag-only hook (Unfiltered); each such test weighs its class weight of the manifest (providersync and daily: its measured
+// weight when it has one) and goes, heaviest first and by name on a tie, to the shard of least total weight (the lowest
+// number on a tie). It returns what the bash prints and the assignment (SplitAssignFrame) the runners read. Known
+// difference, failure only: the bash checks the measured rows in its hash order; this checks them in file order, so with two
+// bad rows or more it can name another row first.
 func SplitPlan(t SplitTarget, records string) (Result, string) {
 	rows, r := SplitManifest(t)
 	if r.Code != 0 {
@@ -287,6 +295,7 @@ func SplitPlan(t SplitTarget, records string) (Result, string) {
 		return refusal(splitPlanPrefix, err), ""
 	}
 	provider := t.Target == providersyncTarget
+	measured := t.Measured()
 	byName := map[string]splitTest{}
 	weight := map[string]int64{}
 	tagged := 0
@@ -299,21 +308,21 @@ func SplitPlan(t SplitTarget, records string) (Result, string) {
 		}
 	}
 	runsHere := func(x splitTest) bool { return x.integration || t.Unfiltered != "" }
-	if provider {
-		measured, r := t.measuredWeights()
+	if measured {
+		measuredRows, r := t.measuredWeights()
 		if r.Code != 0 {
 			return r, ""
 		}
-		for _, m := range measured {
+		for _, m := range measuredRows {
 			weight[m.name] = m.centis
 		}
-		for _, m := range measured {
+		for _, m := range measuredRows {
 			x, ok := byName[m.name]
 			if !ok {
-				return dieResult("", "providersync test weights name '"+m.name+"', which is not a discovered top-level test: remove or rename the row in "+t.Weights.Path), ""
+				return dieResult("", t.Target+" test weights name '"+m.name+"', which is not a discovered top-level test: remove or rename the row in "+t.Weights.Path), ""
 			}
 			if !runsHere(x) {
-				return dieResult("", "providersync test weights name '"+m.name+"', an untagged test: ordinary tests do not run in shards (the go-quality test and race legs run them), so remove the row in "+t.Weights.Path), ""
+				return dieResult("", t.Target+" test weights name '"+m.name+"', an untagged test: ordinary tests do not run in shards (the go-quality test and race legs run them), so remove the row in "+t.Weights.Path), ""
 			}
 		}
 	}
@@ -348,11 +357,11 @@ func SplitPlan(t SplitTarget, records string) (Result, string) {
 			ints[best]++
 		}
 	}
-	if provider {
+	if measured {
 		for s := 1; s <= count; s++ {
 			if totals[s] > t.Budget {
 				planned, budget := strconv.FormatInt(totals[s]/100, 10), strconv.FormatInt(t.Budget/100, 10)
-				return dieResult("", "providersync test shard "+strconv.Itoa(s)+" plans "+planned+" s, over the shard budget of "+budget+
+				return dieResult("", t.Target+" test shard "+strconv.Itoa(s)+" plans "+planned+" s, over the shard budget of "+budget+
 					" s (75% of the 22 min go test timeout): raise the shard count in "+t.Manifest.Path+" or refresh "+t.Weights.Path), ""
 			}
 		}

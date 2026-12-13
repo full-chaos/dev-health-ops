@@ -27,9 +27,13 @@ func TestTheSplitVerbsReadTheirFilesAndWriteTheAssignmentOnSuccess(t *testing.T)
 	}
 	recs := "TestA\tintegration\nTestB\tintegration\nTestP\tordinary\n"
 	rows := shardplan.Table{Path: manifest, Text: "shards\t2\nintegration-test-weight\t100\nordinary-test-weight\t1\n"}
-	want, wantAssign := shardplan.SplitPlan(shardplan.SplitTarget{Target: "daily", Prefix: "DAILY", Manifest: rows, ManifestFound: true}, recs)
+	weights := writeFile(t, dir, "w.tsv", "TestA\t3\n")
+	tgt := shardplan.SplitTarget{Target: "daily", Prefix: "DAILY", Manifest: rows, ManifestFound: true}
+	tgt.Weights, tgt.WeightsFound, tgt.Budget = shardplan.Table{Path: weights, Text: "TestA\t3\n"}, true, 99000
+	want, wantAssign := shardplan.SplitPlan(tgt, recs)
 	assign := filepath.Join(dir, "assign.tsv")
-	out, errs, code = runVerb(t, recs, "split-plan", "-target", "daily", "-prefix", "DAILY", "-manifest", manifest, "-assign", assign)
+	out, errs, code = runVerb(t, recs, "split-plan", "-target", "daily", "-prefix", "DAILY", "-manifest", manifest, "-weights", weights,
+		"-budget", "99000", "-assign", assign)
 	got, err := os.ReadFile(assign)
 	if err != nil {
 		t.Fatal(err)
@@ -39,20 +43,22 @@ func TestTheSplitVerbsReadTheirFilesAndWriteTheAssignmentOnSuccess(t *testing.T)
 	}
 	three := writeFile(t, dir, "three.tsv", "shards\t3\nintegration-test-weight\t100\nordinary-test-weight\t1\n")
 	failed := filepath.Join(dir, "failed.tsv")
-	if _, _, code = runVerb(t, recs, "split-plan", "-target", "daily", "-prefix", "DAILY", "-manifest", three, "-assign", failed); code != 2 {
+	if _, _, code = runVerb(t, recs, "split-plan", "-target", "daily", "-prefix", "DAILY", "-manifest", three, "-weights", weights, "-budget", "99000",
+		"-assign", failed); code != 2 {
 		t.Errorf("a shard with no test: exit %d", code)
 	}
 	if _, err := os.Stat(failed); !os.IsNotExist(err) {
 		t.Errorf("a failed plan wrote its assignment: %v", err)
 	}
-	weights := writeFile(t, dir, "w.tsv", "TestA\t3\n")
 	for _, args := range [][]string{
 		{"split-manifest", "-manifest", manifest},
 		{"split-plan", "-target", "daily", "-manifest", manifest},
 		{"split-plan", "-target", "providersync", "-prefix", "PROVIDER", "-manifest", manifest, "-budget", "99000"},
 		{"split-plan", "-target", "providersync", "-prefix", "PROVIDER", "-manifest", manifest, "-weights", weights},
 		{"split-plan", "-target", "providersync", "-prefix", "PROVIDER", "-manifest", manifest, "-weights", weights, "-budget", "9.9"},
-		{"split-plan", "-target", "daily", "-prefix", "DAILY", "-manifest", manifest, "extra"},
+		{"split-plan", "-target", "daily", "-prefix", "DAILY", "-manifest", manifest, "-budget", "99000"},
+		{"split-plan", "-target", "daily", "-prefix", "DAILY", "-manifest", manifest, "-weights", weights},
+		{"split-plan", "-target", "daily", "-prefix", "DAILY", "-manifest", manifest, "-weights", weights, "-budget", "99000", "extra"},
 	} {
 		if _, errs, code := runVerb(t, recs, args...); code != 2 || errs == "" {
 			t.Errorf("%q: exit %d, stderr %q; want exit 2 and a message", args, code, errs)

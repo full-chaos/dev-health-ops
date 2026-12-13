@@ -46,8 +46,8 @@ func runSplitManifest(fs *flag.FlagSet, args []string, stdout, stderr io.Writer)
 func runSplitPlan(fs *flag.FlagSet, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	target, manifest := splitFlags(fs)
 	prefix := fs.String("prefix", "", "the variable prefix of the target's rows (PROVIDER, DAILY, ...)")
-	weights := fs.String("weights", "", "providersync: the measured test weights")
-	budget := fs.String("budget", "", "providersync: the shard budget in 10 ms units")
+	weights := fs.String("weights", "", "providersync and daily: the measured test weights")
+	budget := fs.String("budget", "", "providersync and daily: the shard budget in 10 ms units")
 	unfiltered := fs.String("unfiltered", "", "the tag-only hook of the package, empty when it has none")
 	assign := fs.String("assign", "", "a file the assignment is written to when the plan succeeds")
 	if !parse(fs, args, stderr) {
@@ -59,10 +59,10 @@ func runSplitPlan(fs *flag.FlagSet, args []string, stdin io.Reader, stdout, stde
 	}
 	t := shardplan.SplitTarget{Target: *target, Prefix: *prefix, Unfiltered: *unfiltered}
 	t.Manifest, t.ManifestFound = splitTable(*manifest)
-	if *target == "providersync" {
+	if t.Measured() {
 		n, err := strconv.ParseInt(*budget, 10, 64)
 		if *weights == "" || err != nil {
-			fmt.Fprintln(stderr, "shardplan split-plan: providersync needs -weights and a whole -budget")
+			fmt.Fprintln(stderr, "shardplan split-plan: "+*target+" needs -weights and a whole -budget")
 			return 2
 		}
 		t.Budget = n

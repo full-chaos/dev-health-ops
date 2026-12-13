@@ -175,6 +175,7 @@ func scan(t *testing.T, root string) ([]string, []finding) {
 			}
 		}
 	}
+	optedIn, findings = nil, nil
 	sort.Strings(optedIn)
 	sort.Slice(findings, func(i, j int) bool {
 		if findings[i].file != findings[j].file {

@@ -55,7 +55,8 @@ var checkGoPlannerSettings = []string{
 	"AUTH_RACE_SPLIT_WEIGHTS", "AUTH_RACE_INTEGRATION_WEIGHTS", "AUTH_RACE_INTEGRATION_SPLITS", "AUTH_RACE_INTEGRATION_SPLIT_WEIGHTS",
 	"SHARD_WEIGHTS_READ", "TEST_DEFW", "GO_TEST_LAX", "GO_RACE_LAX",
 	"DEV_HEALTH_GO_PROVIDER_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_PROVIDER_TEST_WEIGHTS", "DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET",
-	"DEV_HEALTH_GO_DAILY_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_WORKERSERVICE_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_QAPISERVER_TEST_SHARD_MANIFEST",
+	"DEV_HEALTH_GO_DAILY_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_DAILY_TEST_WEIGHTS", "DEV_HEALTH_GO_DAILY_SHARD_BUDGET",
+	"DEV_HEALTH_GO_WORKERSERVICE_TEST_SHARD_MANIFEST", "DEV_HEALTH_GO_QAPISERVER_TEST_SHARD_MANIFEST",
 	"DEV_HEALTH_GO_REMAINING_TEST_SHARD_MANIFEST", "PROVIDER_INTEGRATION_PACKAGE_KEY", "DAILY_INTEGRATION_PACKAGE_KEY",
 	"WORKERSERVICE_INTEGRATION_PACKAGE_KEY", "QAPISERVER_INTEGRATION_PACKAGE_KEY", "REMAINING_INTEGRATION_PACKAGE_KEY", "SPLIT_TEST_TARGETS",
 	"DEV_HEALTH_GO_INTEGRATION_SHARD_MANIFEST", "INTEGRATION_ISOLATED_PACKAGE_KEYS",
@@ -610,8 +611,11 @@ func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]p
 	for _, f := range in.splitFixtures(t) {
 		add("split", "split-manifest", map[string]string{"target": f.target, "manifest": f.manifest})
 		flags := map[string]string{"target": f.target, "prefix": f.prefix, "manifest": f.manifest, "unfiltered": f.hook, "assign": "@any"}
-		if f.target == "providersync" {
+		switch f.target {
+		case "providersync":
 			flags["weights"], flags["budget"] = filepath.Join(in.root, "ci", "go_providersync_test_weights.tsv"), "99000"
+		case "daily":
+			flags["weights"], flags["budget"] = filepath.Join(in.root, "ci", "go_daily_test_weights.tsv"), "99000"
 		}
 		var records []string
 		for _, n := range f.plain {
@@ -689,13 +693,16 @@ type splitFixture struct {
 	tagged   []string
 }
 
-// splitFixtures are the targets in the order check_go.sh plans them. providersync's tagged tests are the rows of its measured
-// weights plus four unmeasured ones, so its plan stays under the budget and every row names a discovered test.
+// splitFixtures are the targets in the order check_go.sh plans them. The tagged tests of providersync and daily are the rows
+// of their measured weights plus four unmeasured ones, so each plan stays under its budget and every row names a discovered test.
 func (in recordedInputs) splitFixtures(t *testing.T) []splitFixture {
 	t.Helper()
-	var measured []string
+	var measured, daily []string
 	for _, f := range tableRows(t, filepath.Join(in.root, "ci", "go_providersync_test_weights.tsv")) {
 		measured = append(measured, f[0])
+	}
+	for _, f := range tableRows(t, filepath.Join(in.root, "ci", "go_daily_test_weights.tsv")) {
+		daily = append(daily, f[0])
 	}
 	names := func(kind string, n int) []string {
 		var out []string
@@ -706,7 +713,7 @@ func (in recordedInputs) splitFixtures(t *testing.T) []splitFixture {
 	}
 	return []splitFixture{
 		{"providersync", "PROVIDER", "internal/providersync", filepath.Join(in.root, "ci", "go_providersync_test_shards.tsv"), "internal/providersync/zz_integration_test.go TestMain", names("Plain", 3), append(measured, names("Tagged", 4)...)},
-		{"daily", "DAILY", "internal/jobs/metrics/daily", filepath.Join(in.root, "ci", "go_daily_test_shards.tsv"), "", names("Plain", 3), names("Tagged", 12)},
+		{"daily", "DAILY", "internal/jobs/metrics/daily", filepath.Join(in.root, "ci", "go_daily_test_shards.tsv"), "", names("Plain", 3), append(daily, names("Tagged", 4)...)},
 		{"workerservice", "WORKERSERVICE", "internal/workerservice", filepath.Join(in.root, "ci", "go_workerservice_test_shards.tsv"), "", names("Plain", 2), names("Tagged", 6)},
 		{"queryapiserver", "QAPISERVER", "internal/queryapi/server", filepath.Join(in.root, "ci", "go_queryapi_server_test_shards.tsv"), "", names("Plain", 2), names("Tagged", 6)},
 		{"remaining", "REMAINING", "internal/jobs/metrics/remaining", filepath.Join(in.root, "ci", "go_remaining_test_shards.tsv"), "internal/jobs/metrics/remaining/zz_integration_test.go init", names("Plain", 2), names("Tagged", 6)},
@@ -850,6 +857,8 @@ func TestCheckGoPlannerCallsSeeAPlantedWiringEdit(t *testing.T) {
 		{"test plan -defw", `-defw "${TEST_DEFW:-1}"`, "-defw 7", "test-plan", "-defw"},
 		{"test guard -warnonly", `-warnonly "${SHARD_WEIGHTS_READ:-}"`, "-warnonly 1", "test-guard", "-warnonly"},
 		{"providersync -budget", `-budget "${DEV_HEALTH_GO_PROVIDER_SHARD_BUDGET}"`, "-budget 99001", "split", "-budget"},
+		{"daily -weights", `-weights "${DEV_HEALTH_GO_DAILY_TEST_WEIGHTS}"`, "-weights /dev/null", "split", "-weights"},
+		{"daily -budget", `-budget "${DEV_HEALTH_GO_DAILY_SHARD_BUDGET}"`, "-budget 99001", "split", "-budget"},
 		{"providersync -unfiltered", `-unfiltered "${PROVIDER_UNFILTERED}"`, `-unfiltered ""`, "split", "-unfiltered"},
 		{"split -prefix", `-prefix "${prefix}"`, "-prefix DAILY", "split", "-prefix"},
 		{"split plan -manifest", `-manifest "${!manifest_var}" -unfiltered`, `-manifest "${DEV_HEALTH_GO_DAILY_TEST_SHARD_MANIFEST}" -unfiltered`, "split", "-manifest"},

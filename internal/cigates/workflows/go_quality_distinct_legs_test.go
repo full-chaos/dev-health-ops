@@ -77,8 +77,8 @@ func TestTheShippedLegListHasDistinctLegs(t *testing.T) {
 		}
 		seen[n] = true
 	}
-	// static, plan-reads, test 1..13, race 1..16.
-	if len(legs) != 31 || len(seen) != 31 {
-		t.Errorf("ci/go_quality_legs.json has %d entries and %d distinct names, want 31 and 31", len(legs), len(seen))
+	// static, plan-reads, test 1..20, race 1..32.
+	if len(legs) != 54 || len(seen) != 54 {
+		t.Errorf("ci/go_quality_legs.json has %d entries and %d distinct names, want 54 and 54", len(legs), len(seen))
 	}
 }

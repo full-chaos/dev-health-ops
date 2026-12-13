@@ -9,6 +9,6 @@
 # Every discovered top-level test lands in exactly one shard.
 # Weights are 10 ms units: ci/go_daily_test_weights.tsv gives the measured seconds of every
 # integration-tagged test, and an unlisted one weighs integration-test-weight (4 s).
-shards	4
+shards	5
 integration-test-weight	400
 ordinary-test-weight	1

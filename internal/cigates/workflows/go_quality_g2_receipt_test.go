@@ -102,7 +102,7 @@ func g2ReceiptViolations(t *testing.T, root string) []string {
 			add("go-quality: the compare step run block lacks %q", need)
 		}
 	}
-	if strings.Contains(run, "race") || strings.Contains(run, "-of-13") {
+	if strings.Contains(run, "race") || strings.Contains(run, "-of-20") {
 		add("go-quality: the compare step run block names a race leg or a leg count: the expected set is the test legs of the plan output")
 	}
 	return out
@@ -132,7 +132,7 @@ func TestTheG2ReceiptComparePlantedDefectsAreCaught(t *testing.T) {
 		{"the compare step on a skipped leg", []mutation{{gq, stepIf + "needs.go-quality-plan.result == 'success' && needs.go-quality-leg.result == 'success' &&\n", stepIf + "needs.go-quality-plan.result == 'success' &&\n"}}, "needs.go-quality-leg.result == 'success'"},
 		{"a leg list in the step", []mutation{{gq, "          LEGS: ${{ needs.go-quality-plan.outputs.legs }}\n", "          LEGS: '[]'\n"}}, "expected legs come from the plan output"},
 		{"the expected set holds the race legs", []mutation{{gq, `select(test("^test-[0-9]+-of-[0-9]+$"))`, `select(test("^(test|race)-[0-9]+-of-[0-9]+$"))`}}, "lacks"},
-		{"a hard-coded leg count", []mutation{{gq, `g2-compare -want "${want}"`, `g2-compare -want "${want}" # test-13-of-13 -of-13`}}, "a leg count"},
+		{"a hard-coded leg count", []mutation{{gq, `g2-compare -want "${want}"`, `g2-compare -want "${want}" # test-20-of-20 -of-20`}}, "a leg count"},
 		{"another parts directory", []mutation{{gq, "          PARTS_DIR: junit-parts\n", "          PARTS_DIR: junit-merged\n"}}, "PARTS_DIR is"},
 		{"the receipt dropped from the test legs", []mutation{{gq, "          DEV_HEALTH_SHARD_WEIGHTS_G2_RECEIPT: " + g2LegReceiptEnv + "\n", ""}}, "sets DEV_HEALTH_SHARD_WEIGHTS_G2_RECEIPT to"},
 		{"the receipt given to every leg", []mutation{{gq, "${{ startsWith(matrix.name, 'test-') && format('{0}/g2-receipt/{1}.g2'", "${{ format('{0}/g2-receipt/{1}.g2'"}}, "a race leg prints no G2 line"},

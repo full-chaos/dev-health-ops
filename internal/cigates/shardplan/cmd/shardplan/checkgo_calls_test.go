@@ -542,15 +542,15 @@ func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]p
 	expected["test-guard"] = []wantCall{testPlan(currentWeightsLabel), guard}
 	raceFlags := func(shard int, part string, nestedPlan bool) map[string]string {
 		flags := map[string]string{"mod": repoModule, "shard": strconv.Itoa(shard), "count": "16", "weights": "@stream", "solo": ci["go_race_solo.tsv"],
-			"part": part, "splits": ci["go_race_splits.tsv"], "tests": ci["go_race_split_weights.tsv"], "rserial": "1", "rk": "3.5",
+			"part": part, "legs": "0", "splits": ci["go_race_splits.tsv"], "tests": ci["go_race_split_weights.tsv"], "rserial": "1", "rk": "3.5",
 			"apart": ci["go_race_apart.tsv"], "rcap": legWeightCap(16)}
 		if nestedPlan {
 			flags["mod"], flags["apart"], flags["rcap"] = nested, "", "0"
 		}
 		return flags
 	}
-	// Per recorded list: leg 3's root plan and solo plan, the providersync off-leg scan (the root plan of every leg, while
-	// ci/go_race_providersync_off.tsv has a row), then leg 3's nested plan and solo plan.
+	// Per recorded list: leg 3's root plan and solo plan, the providersync off-leg scan (one root plan of all 16 legs, -legs 1,
+	// while ci/go_race_providersync_off.tsv has a row), then leg 3's nested plan and solo plan.
 	scan := len(tableRows(t, ci["go_race_providersync_off.tsv"])) > 0
 	for i, c := range calls["race-plan"] {
 		if i > 0 && calls["race-plan"][i-1].label == c.label {
@@ -558,8 +558,10 @@ func (in recordedInputs) expectedPlannerCalls(t *testing.T, calls map[string][]p
 		}
 		add("race-plan", "plan", raceFlags(3, "", false))
 		add("race-plan", "plan", raceFlags(3, "solo", false))
-		for leg := 1; scan && leg <= 16; leg++ {
-			add("race-plan", "plan", raceFlags(leg, "", false))
+		if scan {
+			flags := raceFlags(0, "", false)
+			flags["legs"] = "1"
+			add("race-plan", "plan", flags)
 		}
 		add("race-plan", "plan", raceFlags(3, "", true))
 		add("race-plan", "plan", raceFlags(3, "solo", true))

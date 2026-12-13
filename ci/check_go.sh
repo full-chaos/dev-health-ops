@@ -2186,10 +2186,16 @@ race_split_part_names() {
     || die "race split package ${key}: its parts cannot be cut by ${GO_RACE_SPLIT_WEIGHTS#"${ROOT}/"}"
 }
 
-# race_shard_packages SHARD COUNT MODULE_DIR MODPATH [solo]: the import paths of the race slice (or, with solo, of its solo
-# packages) of one module, after the go-quality selection. internal/providersync is never listed: it runs as test-name slices.
+# race_shard_packages SHARD COUNT MODULE_DIR MODPATH [solo|legs]: the import paths of the race slice (or, with solo, of its solo
+# packages) of one module, after the go-quality selection. With legs, the slices of all COUNT legs from one plan (shardplan plan
+# -legs 1; SHARD is not read), each line led by its leg number and a tab. internal/providersync is never listed: it runs as
+# test-name slices.
 race_shard_packages() {
-  local shard="$1" count="$2" module_dir="$3" modpath="$4" part="${5:-}" planner
+  local shard="$1" count="$2" module_dir="$3" modpath="$4" part="${5:-}" legs=0 planner
+  if [ "${part}" = legs ]; then
+    part=""
+    legs=1
+  fi
   shardplan_bin >/dev/null
   planner="${SHARDPLAN_BIN}"
   # A missing or unreadable apart file would read as no rows (shardplan reads a table as awk's getline did): the plan refuses it instead.
@@ -2198,7 +2204,7 @@ race_shard_packages() {
     | { if [ "${module_dir}" = "." ]; then grep -vx "${modpath}/internal/providersync"; else cat; fi; } \
     | quality_filter "${module_dir}" "${modpath}" \
     | race_excluded_filter "${module_dir}" "${modpath}" \
-    | "${planner}" plan -mod "${modpath}" -shard "${shard}" -count "${count}" -weights <(race_weights_rows) -solo "${GO_RACE_SOLO}" -part "${part}" \
+    | "${planner}" plan -mod "${modpath}" -shard "${shard}" -count "${count}" -weights <(race_weights_rows) -solo "${GO_RACE_SOLO}" -part "${part}" -legs "${legs}" \
         -splits "${GO_RACE_SPLITS}" -tests "${GO_RACE_SPLIT_WEIGHTS}" -rserial "${GO_RACE_SERIAL_WEIGHTING}" -rk "${GO_RACE_BATCH_OVERLAP}" -apart "$(if [ "${module_dir}" = "." ]; then printf '%s' "${GO_RACE_APART}"; fi)" -rcap "$(if [ "${module_dir}" = "." ]; then race_leg_weight_cap "${count}"; else printf '0\n'; fi)"
 }
 
@@ -2221,27 +2227,19 @@ race_providersync_off_rows() {
   done <"${GO_RACE_PROVIDERSYNC_OFF}"
 }
 
-# race_providersync_off_legs COUNT MODPATH (CHAOS-13520): the race legs of COUNT (one number per line) whose root-module race plan
-# (race_shard_packages) holds a part of a package of ci/go_race_providersync_off.tsv. A table with no row plans nothing.
+# race_providersync_off_legs COUNT MODPATH (CHAOS-13520): the race legs of COUNT (one number per line, in leg order) whose root-module
+# race plan holds a part of a package of ci/go_race_providersync_off.tsv, read from one plan of all COUNT legs (race_shard_packages
+# legs), so a leg pays one plan call for the scan, not COUNT. A table with no row plans nothing.
 race_providersync_off_legs() {
-  local count="$1" modpath="$2" off s plan pkg spart own=""
+  local count="$1" modpath="$2" off plan s pkg spart last=""
   off="$(race_providersync_off_rows)" || exit 2
   [ -n "${off}" ] || return 0
-  # One go list for the COUNT plans (the all-legs form passes its own cache).
-  local TEST_LEG_LIST_CACHE="${TEST_LEG_LIST_CACHE:-}"
-  if [ -z "${TEST_LEG_LIST_CACHE}" ]; then
-    TEST_LEG_LIST_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/dev-health-race-off.XXXXXX")" || die "no temp directory for the providersync off-leg scan"
-    own=1
-  fi
-  for ((s = 1; s <= count; s++)); do
-    plan="$(race_shard_packages "${s}" "${count}" . "${modpath}")" \
-      || die "race plan failed for . (race shard ${s}/${count}, providersync off-leg scan): see the shardplan plan or go list error above"
-    while IFS=$'\t' read -r pkg spart _; do
-      [ -n "${spart}" ] || continue
-      case $'\n'"${off}"$'\n' in *$'\n'"${pkg#"${modpath}/"}"$'\n'*) printf '%s\n' "${s}"; break ;; esac
-    done <<<"${plan}"
-  done
-  [ -z "${own}" ] || rm -rf -- "${TEST_LEG_LIST_CACHE}"
+  plan="$(race_shard_packages 0 "${count}" . "${modpath}" legs)" \
+    || die "race plan failed for . (all ${count} race legs, providersync off-leg scan): see the shardplan plan or go list error above"
+  while IFS=$'\t' read -r s pkg spart _; do
+    { [ -n "${spart}" ] && [ "${s}" != "${last}" ]; } || continue
+    case $'\n'"${off}"$'\n' in *$'\n'"${pkg#"${modpath}/"}"$'\n'*) printf '%s\n' "${s}"; last="${s}" ;; esac
+  done <<<"${plan}"
 }
 
 # providersync_race_slice SHARD COUNT OFF_LEGS (CHAOS-13520): "RANK N": race leg SHARD of COUNT runs providersync slice RANK of N

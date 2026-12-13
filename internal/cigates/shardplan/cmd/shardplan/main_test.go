@@ -120,6 +120,12 @@ func TestEveryVerbPrintsWhatItsPortReturns(t *testing.T) {
 	if out != want.Stdout || errs != want.Stderr || code != want.Code || out == "" {
 		t.Errorf("plan: %q %q %d, want %q %q %d", out, errs, code, want.Stdout, want.Stderr, want.Code)
 	}
+	c.Shard, c.Legs = "0", true
+	want = shardplan.Plan(c, pkgs)
+	out, errs, code = runVerb(t, pkgs, "plan", "-mod", "m", "-shard", "0", "-count", "2", "-rserial", "1", "-weights", w, "-splits", sp, "-tests", ts, "-legs", "1")
+	if out != want.Stdout || errs != want.Stderr || code != want.Code || !strings.HasPrefix(out, "1\t") {
+		t.Errorf("plan -legs 1: %q %q %d, want %q %q %d", out, errs, code, want.Stdout, want.Stderr, want.Code)
+	}
 	out, _, code = runVerb(t, "TestX\nTestY\nTestZ\n", "cut", "-cutkey", "a", "-cutparts", "2", "-tests", ts)
 	if code != 0 || out != "TestX\t2\nTestY\t1\nTestZ\t2\n" {
 		t.Errorf("cut: exit %d, %q", code, out)
@@ -222,6 +228,7 @@ func TestAWrongCallExitsTwo(t *testing.T) {
 		{"cut", "-cutparts", "2"},
 		{"plan", "-shard", "1", "extra"},
 		{"plan", "-nosuchflag", "1"},
+		{"plan", "-legs", "2"},
 		{"unweighted-slow", "-weights", "w"},
 		{"unweighted-slow", "-weights", "w", filepath.Join(dir, "no-such.json")},
 	} {

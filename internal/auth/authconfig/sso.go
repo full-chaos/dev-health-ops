@@ -2,6 +2,7 @@ package authconfig
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -26,6 +27,21 @@ const (
 	// organization and create a new account. A provider row must allow it too
 	// (auto_provision_users).
 	EnvSSOJIT = "AUTH_SSO_JIT"
+	// EnvSSOSAML is the SAML sign-in switch: "true" mounts the SAML routes when
+	// their settings are present, "false" never mounts them. Unset or empty
+	// leaves the settings alone to decide (an image may start before the chart
+	// that renders the switch).
+	EnvSSOSAML = "AUTH_SSO_SAML"
+)
+
+// SAMLSwitch is the state of AUTH_SSO_SAML.
+type SAMLSwitch string
+
+// The states of AUTH_SSO_SAML. Unset is the zero value.
+const (
+	SAMLSwitchUnset SAMLSwitch = ""
+	SAMLSwitchOn    SAMLSwitch = "true"
+	SAMLSwitchOff   SAMLSwitch = "false"
 )
 
 var errBaseURL = errors.New(EnvAppBaseURL + " must be an absolute http(s) URL")
@@ -38,6 +54,8 @@ type SSO struct {
 	EncryptionSalt string
 	// JIT is AUTH_SSO_JIT.
 	JIT bool
+	// SAML is AUTH_SSO_SAML.
+	SAML SAMLSwitch
 }
 
 // OIDCEnabled is set when the OIDC and OAuth routes have all three values.
@@ -45,8 +63,23 @@ func (s SSO) OIDCEnabled() bool {
 	return s.StateKey.Configured() && s.AppBaseURL != "" && s.EncryptionKey.Configured()
 }
 
-// SAMLEnabled is set when the SAML routes have the base URL and the key.
-func (s SSO) SAMLEnabled() bool { return s.AppBaseURL != "" && s.EncryptionKey.Configured() }
+// SAMLEnabled is set when the SAML switch is not off and the SAML routes have
+// the base URL and the key.
+func (s SSO) SAMLEnabled() bool {
+	return s.SAML != SAMLSwitchOff && s.AppBaseURL != "" && s.EncryptionKey.Configured()
+}
+
+func samlSwitch(lookup secrets.LookupEnv) (SAMLSwitch, error) {
+	switch strings.TrimSpace(valueOf(lookup, EnvSSOSAML)) {
+	case "":
+		return SAMLSwitchUnset, nil
+	case "true":
+		return SAMLSwitchOn, nil
+	case "false":
+		return SAMLSwitchOff, nil
+	}
+	return "", fmt.Errorf("%s must be \"true\" or \"false\"", EnvSSOSAML)
+}
 
 func ssoSettings(lookup secrets.LookupEnv) (SSO, error) {
 	state, _, err := secrets.ResolveSecret(EnvSSOStateKey, lookup)
@@ -61,7 +94,11 @@ func ssoSettings(lookup secrets.LookupEnv) (SSO, error) {
 	if err != nil {
 		return SSO{}, err
 	}
-	out := SSO{JIT: jit, StateKey: state, EncryptionKey: key, EncryptionSalt: strings.TrimSpace(valueOf(lookup, EnvSettingsEncryptionSalt))}
+	saml, err := samlSwitch(lookup)
+	if err != nil {
+		return SSO{}, err
+	}
+	out := SSO{JIT: jit, SAML: saml, StateKey: state, EncryptionKey: key, EncryptionSalt: strings.TrimSpace(valueOf(lookup, EnvSettingsEncryptionSalt))}
 	if base := strings.TrimRight(strings.TrimSpace(valueOf(lookup, EnvAppBaseURL)), "/"); base != "" {
 		parsed, parseErr := url.Parse(base)
 		if parseErr != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {

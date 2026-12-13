@@ -31,7 +31,8 @@ stage-signing-key init container exists.
 {{- $loginOn := eq (include "dev-health.authOn" (dict "flag" "localLogin" "context" .)) "true" }}
 {{- $socialOn := eq (include "dev-health.authOn" (dict "flag" "social" "context" .)) "true" }}
 {{- $ssoOidc := eq (include "dev-health.authSSOOn" (dict "flag" "oidc" "context" .)) "true" }}
-{{- $ssoOn := or $ssoOidc (eq (include "dev-health.authSSOOn" (dict "flag" "saml" "context" .)) "true") }}
+{{- $ssoSaml := eq (include "dev-health.authSSOOn" (dict "flag" "saml" "context" .)) "true" }}
+{{- $ssoOn := or $ssoOidc $ssoSaml }}
 {{- $sso := default dict $a.sso }}
 {{- $ssoKeys := default dict $sso.keys }}
 {{- $mailOwned := eq (include "dev-health.authOn" (dict "flag" "usersOwned" "context" .)) "true" }}
@@ -295,6 +296,8 @@ spec:
           {{- end }}
           {{- end }}
           {{- if $ssoOn }}
+            - name: AUTH_SSO_SAML
+              value: {{ ternary "true" "false" $ssoSaml | quote }}
           {{- if $ssoOidc }}
             - name: AUTH_SSO_STATE_KEY
               valueFrom: {secretKeyRef: {name: {{ $sso.secretName | quote }}, key: {{ $ssoKeys.stateKey | quote }}}}

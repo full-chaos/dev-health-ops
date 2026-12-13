@@ -1,6 +1,7 @@
 package authruntime
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -26,7 +27,7 @@ func ssoEnvironment(env map[string]string) map[string]string {
 	return env
 }
 
-func ssoPatterns(t *testing.T, mutate func(map[string]string)) map[string]bool {
+func ssoPatterns(t *testing.T, logger *slog.Logger, mutate func(map[string]string)) map[string]bool {
 	t.Helper()
 	env := ssoEnvironment(compatEnvironment(map[string]string{
 		authconfig.EnvDatabaseURI:    "postgres://auth@127.0.0.1:1/devhealth",
@@ -47,7 +48,7 @@ func ssoPatterns(t *testing.T, mutate func(map[string]string)) map[string]bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	routes, err := sessionRoutes(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), pool, schema, &stubSigner{}, mustLimits(t), nil)
+	routes, err := sessionRoutes(cfg, logger, pool, schema, &stubSigner{}, mustLimits(t), nil)
 	if err != nil {
 		t.Fatalf("sessionRoutes: %v", err)
 	}
@@ -88,9 +89,15 @@ func TestSSORoutesMountPerProtocolAndOnlyWithEverySetting(t *testing.T) {
 			delete(env, authconfig.EnvAppBaseURL)
 			delete(env, authconfig.EnvSettingsEncryptionKey)
 		}, 0, 0, 0},
+		{"saml switch true", func(env map[string]string) { env[authconfig.EnvSSOSAML] = "true" }, 2, 3, 3},
+		{"saml switch false", func(env map[string]string) { env[authconfig.EnvSSOSAML] = "false" }, 2, 0, 3},
+		{"saml switch true, no base url", func(env map[string]string) {
+			env[authconfig.EnvSSOSAML] = "true"
+			delete(env, authconfig.EnvAppBaseURL)
+		}, 0, 0, 0},
 	}
 	for _, tc := range cases {
-		patterns := ssoPatterns(t, tc.mutate)
+		patterns := ssoPatterns(t, slog.New(slog.NewTextHandler(io.Discard, nil)), tc.mutate)
 		if got := countFamily(patterns, "/oidc/"); got != tc.oidc {
 			t.Errorf("%s: %d oidc routes, want %d", tc.name, got, tc.oidc)
 		}
@@ -99,6 +106,27 @@ func TestSSORoutesMountPerProtocolAndOnlyWithEverySetting(t *testing.T) {
 		}
 		if got := countFamily(patterns, "/oauth/"); got != tc.oauth {
 			t.Errorf("%s: %d oauth routes, want %d", tc.name, got, tc.oauth)
+		}
+	}
+}
+
+// One line says which rule decided SAML: the settings when the switch is unset (with the outcome), the switch when it is
+// off; a switch set to true logs neither.
+func TestSAMLSwitchLogsWhichRuleDecided(t *testing.T) {
+	const unset = `msg="SAML sign-in switch is unset: the settings decide" switch=AUTH_SSO_SAML mounted=true`
+	const off = `msg="SAML sign-in routes are not mounted: the switch is off" switch=AUTH_SSO_SAML`
+	for raw, want := range map[string][]int{"-": {1, 0}, "true": {0, 0}, "false": {0, 1}} {
+		var buf bytes.Buffer
+		ssoPatterns(t, slog.New(slog.NewTextHandler(&buf, nil)), func(env map[string]string) {
+			if raw != "-" {
+				env[authconfig.EnvSSOSAML] = raw
+			}
+		})
+		if got := strings.Count(buf.String(), unset); got != want[0] {
+			t.Errorf("%s: %d unset lines, want %d\n%s", raw, got, want[0], buf.String())
+		}
+		if got := strings.Count(buf.String(), off); got != want[1] {
+			t.Errorf("%s: %d switch-off lines, want %d\n%s", raw, got, want[1], buf.String())
 		}
 	}
 }

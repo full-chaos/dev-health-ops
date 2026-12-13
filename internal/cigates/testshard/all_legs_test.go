@@ -134,15 +134,12 @@ func TestTheAllLegsFormNeedsACount(t *testing.T) {
 }
 
 // TestTheRaceAllLegsFormPrintsEveryLegsOwnOutputAtTheLegCount: at the shipped race leg count, `race-shard-plan K COUNT` of every
-// leg K prints exactly its part of `race-shard-plan all COUNT` (nothing precedes the first header), and the legs' stderr in leg
-// order is the all-legs form's stderr (a planner build line left out of both).
+// leg K prints the all-legs form's opening module lines plus its part of `race-shard-plan all COUNT`, byte for byte, and the
+// legs' stderr in leg order is the all-legs form's stderr (a planner build line left out of both).
 func TestTheRaceAllLegsFormPrintsEveryLegsOwnOutputAtTheLegCount(t *testing.T) {
 	t.Parallel()
 	_, races, _ := legCounts(t)
 	prefix, parts, allErrs := allLegsWithStderr(t, nil, "race-shard-plan", races)
-	if prefix != "" {
-		t.Errorf("race-shard-plan all %d prints %q before its first leg header", races, prefix)
-	}
 	type res struct {
 		out, errs string
 		err       error
@@ -168,8 +165,8 @@ func TestTheRaceAllLegsFormPrintsEveryLegsOwnOutputAtTheLegCount(t *testing.T) {
 			t.Errorf("race-shard-plan %d %d: %v\n%s", k, races, r.err, r.errs)
 			continue
 		}
-		if r.out != parts[k] {
-			a, b := strings.Split(r.out, "\n"), strings.Split(parts[k], "\n")
+		if want := prefix + parts[k]; r.out != want {
+			a, b := strings.Split(r.out, "\n"), strings.Split(want, "\n")
 			i := 0
 			for i < len(a) && i < len(b) && a[i] == b[i] {
 				i++

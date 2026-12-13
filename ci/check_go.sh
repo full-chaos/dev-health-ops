@@ -2358,7 +2358,7 @@ check_race_shard() {
       off_legs="$(race_providersync_off_legs "${count}" "${modpath}")" \
         || die "the providersync off-leg scan failed (race shard ${shard}/${count})"
       read -r ps_rank _ <<<"$(providersync_race_slice "${shard}" "${count}" "${off_legs}")"
-      check_providersync_race_shard "${shard}" "${count}" ""
+      check_providersync_race_shard "${shard}" "${count}" "${off_legs}"
       if [ "${ps_rank}" -gt 0 ]; then
         selected=$((selected + 1))
         ps_json="${GO_TEST_JSON_DIR:-${ROOT}/go-test-json}/providersync-race-${shard}.json"

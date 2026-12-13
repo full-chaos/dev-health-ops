@@ -75,15 +75,10 @@ func raceApartTable(t *testing.T) (heavy map[string]int, parts map[string]bool) 
 func raceApartPlan(t *testing.T, env []string, count int) ([]raceApartLeg, string) {
 	t.Helper()
 	var legs []raceApartLeg
-	var warns strings.Builder
+	_, outs, warns := allLegsWithStderr(t, env, "race-shard-plan", count)
 	for k := 1; k <= count; k++ {
-		out, errs, err := checkGo(t, env, "race-shard-plan", strconv.Itoa(k), strconv.Itoa(count))
-		if err != nil {
-			t.Fatalf("race-shard-plan %d %d %v: %v\n%s", k, count, env, err, errs)
-		}
-		warns.WriteString(errs)
 		var leg raceApartLeg
-		for _, row := range strings.Split(out, "\n") {
+		for _, row := range strings.Split(outs[k], "\n") {
 			f := strings.Split(row, "\t")
 			if len(f) < 3 || f[0] != "." || f[2] == "internal/providersync" {
 				continue
@@ -96,7 +91,7 @@ func raceApartPlan(t *testing.T, env []string, count int) ([]raceApartLeg, strin
 		}
 		legs = append(legs, leg)
 	}
-	return legs, warns.String()
+	return legs, warns
 }
 
 // raceApartDefects: the heavy rule's breaks in a plan (two heavy packages on a leg, a heavy package beside a listed part).
@@ -329,16 +324,13 @@ func TestTheShippedRaceLegsCoverEveryRacePackageOnce(t *testing.T) {
 	}
 	got := map[string]int{}
 	slices := 0
+	_, legs, errs := allLegsWithStderr(t, nil, "race-shard-plan", races)
+	if strings.Contains(errs, "WARN race plan:") {
+		t.Errorf("the %d race legs warn (each WARN line names its leg):\n%s", races, errs)
+	}
 	for k := 1; k <= races; k++ {
-		out, errs, err := checkGo(t, nil, "race-shard-plan", strconv.Itoa(k), strconv.Itoa(races))
-		if err != nil {
-			t.Fatalf("race-shard-plan %d %d: %v\n%s", k, races, err, errs)
-		}
-		if strings.Contains(errs, "WARN race plan:") {
-			t.Errorf("race leg %d/%d warns:\n%s", k, races, errs)
-		}
 		slice := 0
-		for _, row := range strings.Split(out, "\n") {
+		for _, row := range strings.Split(legs[k], "\n") {
 			f := strings.Split(row, "\t")
 			if len(f) < 3 {
 				continue

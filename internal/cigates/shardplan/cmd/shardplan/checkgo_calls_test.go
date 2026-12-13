@@ -822,6 +822,7 @@ func plannerFamilyNames() []string {
 // unweighted-slow guards of the race legs and the test-unweighted-slow guard of the test legs), is the verb its site calls with
 // the values the awk call passed before PR2a (CHAOS-15234: the test-leg verbs with the values the bash used).
 func TestCheckGoPlannerCallsPassTheWiredValues(t *testing.T) {
+	t.Parallel()
 	in := newRecordedInputs(t)
 	calls := in.capturePlannerCalls(t, readFile(t, in.ci["check_go.sh"]), recordedLists(t), nil)
 	for _, p := range in.wiringProblems(t, calls, plannerFamilyNames()) {
@@ -840,6 +841,7 @@ func TestCheckGoPlannerCallsPassTheWiredValues(t *testing.T) {
 // the -cutpart of the cut the auth legs run, the test plan's -filtered, -defw and frame, the security set of the test split rows,
 // the test guard's -failthresh and -warnonly) is a difference the recording cell names.
 func TestCheckGoPlannerCallsSeeAPlantedWiringEdit(t *testing.T) {
+	t.Parallel()
 	in := newRecordedInputs(t)
 	text := readFile(t, in.ci["check_go.sh"])
 	lists := recordedLists(t)
@@ -875,20 +877,24 @@ func TestCheckGoPlannerCallsSeeAPlantedWiringEdit(t *testing.T) {
 		{"integration -selection", `-selection "${INTEGRATION_AFFECTED_FILE}"`, `-selection "${GITHUB_OUTPUT}"`, "integration", "-selection"},
 		{"integration -github-output", `-github-output "${GITHUB_OUTPUT}"`, `-github-output "${INTEGRATION_AFFECTED_FILE}"`, "integration", "-github-output"},
 	} {
-		if strings.Count(text, plant.from) != 1 {
-			t.Fatalf("%s: ci/check_go.sh holds %q %d times, not once: update this plant", plant.name, plant.from, strings.Count(text, plant.from))
-		}
-		planted := strings.Replace(text, plant.from, plant.to, 1)
-		calls := in.capturePlannerCalls(t, planted, one, map[string]bool{plant.family: true})
-		found := false
-		for _, p := range in.wiringProblems(t, calls, []string{plant.family}) {
-			if strings.Contains(p, ": "+plant.flag+" ") {
-				found = true
+		// Each plant is its own capture: the plants run side by side.
+		t.Run(plant.name, func(t *testing.T) {
+			t.Parallel()
+			if strings.Count(text, plant.from) != 1 {
+				t.Fatalf("%s: ci/check_go.sh holds %q %d times, not once: update this plant", plant.name, plant.from, strings.Count(text, plant.from))
 			}
-		}
-		if !found {
-			t.Errorf("%s: the cell saw no %s difference in the %s calls of the planted check_go.sh", plant.name, plant.flag, plant.family)
-		}
+			planted := strings.Replace(text, plant.from, plant.to, 1)
+			calls := in.capturePlannerCalls(t, planted, one, map[string]bool{plant.family: true})
+			found := false
+			for _, p := range in.wiringProblems(t, calls, []string{plant.family}) {
+				if strings.Contains(p, ": "+plant.flag+" ") {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s: the cell saw no %s difference in the %s calls of the planted check_go.sh", plant.name, plant.flag, plant.family)
+			}
+		})
 	}
 }
 
@@ -896,6 +902,7 @@ func TestCheckGoPlannerCallsSeeAPlantedWiringEdit(t *testing.T) {
 // root module only; a nested module keeps 1), the split cuts of the test and race legs pass the artifact-origin rows file as
 // -lax-tests, the race part guard passes -warn-only 1, and the test guard passes -warnonly 1 and the artifact label. The settings are planted in the extracted check_go.sh text, as the wiring plants above.
 func TestCheckGoPlannerCallsPassTheArtifactValuesWhenTheArtifactIsRead(t *testing.T) {
+	t.Parallel()
 	in := newRecordedInputs(t)
 	text := readFile(t, in.ci["check_go.sh"])
 	for from, to := range map[string]string{

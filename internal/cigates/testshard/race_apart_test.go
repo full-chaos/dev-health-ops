@@ -279,7 +279,8 @@ func TestTheRacePlanRefusesABadApartRowAndWarnsWhenNoLegIsFree(t *testing.T) {
 }
 
 // CHAOS-13833: the shipped race legs (ci/go_quality_legs.json count) together run every root-module race package exactly once (a
-// split package: each of its parts once), none of ci/race_excluded_packages.tsv, and the providersync slice on every leg.
+// split package: each of its parts once), none of ci/race_excluded_packages.tsv, and the providersync slice on every leg but the
+// legs of a part of a package of ci/go_race_providersync_off.tsv.
 func TestTheShippedRaceLegsCoverEveryRacePackageOnce(t *testing.T) {
 	t.Parallel()
 	_, races, _ := legCounts(t)
@@ -328,9 +329,14 @@ func TestTheShippedRaceLegsCoverEveryRacePackageOnce(t *testing.T) {
 	if strings.Contains(errs, "WARN race plan:") {
 		t.Errorf("the %d race legs warn (each WARN line names its leg):\n%s", races, errs)
 	}
+	planRows := map[int][]string{}
+	for k := 1; k <= races; k++ {
+		planRows[k] = strings.Split(legs[k], "\n")
+	}
+	sliceLegs := providersyncSliceLegs(t, planRows, races)
 	for k := 1; k <= races; k++ {
 		slice := 0
-		for _, row := range strings.Split(legs[k], "\n") {
+		for _, row := range planRows[k] {
 			f := strings.Split(row, "\t")
 			if len(f) < 3 {
 				continue
@@ -348,8 +354,13 @@ func TestTheShippedRaceLegsCoverEveryRacePackageOnce(t *testing.T) {
 				got[f[2]]++
 			}
 		}
-		if slice != 1 {
-			t.Errorf("race leg %d/%d lists the providersync slice %d time(s), want once", k, races, slice)
+		// A leg that holds a part of a package of ci/go_race_providersync_off.tsv runs no slice.
+		wantSlice := 0
+		if sliceLegs[k] {
+			wantSlice = 1
+		}
+		if slice != wantSlice {
+			t.Errorf("race leg %d/%d lists the providersync slice %d time(s), want %d", k, races, slice, wantSlice)
 		}
 		slices += slice
 	}

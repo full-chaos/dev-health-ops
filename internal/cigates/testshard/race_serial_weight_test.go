@@ -117,9 +117,14 @@ func TestTheRacePlanWeighsPartsAsSerialTimeAndKeepsEveryLegUnderTheLimit(t *test
 func guardPredictions(t *testing.T, env []string, count int, weights map[string]float64) (preds []float64, stderr string) {
 	t.Helper()
 	_, legs, errs := allLegsWithStderr(t, env, "race-shard-plan", count)
+	planRows := map[int][]string{}
 	for k := 1; k <= count; k++ {
-		load, rows := providersyncSliceAtFiveS*5/float64(count), 0
-		for _, row := range strings.Split(legs[k], "\n") {
+		planRows[k] = strings.Split(legs[k], "\n")
+	}
+	sliceLegs := providersyncSliceLegs(t, planRows, count)
+	for k := 1; k <= count; k++ {
+		load, rows := providersyncSliceLoad(sliceLegs, k), 0
+		for _, row := range planRows[k] {
 			f := strings.Split(row, "\t")
 			if len(f) < 3 || f[0] != "." || f[2] == "internal/providersync" {
 				continue

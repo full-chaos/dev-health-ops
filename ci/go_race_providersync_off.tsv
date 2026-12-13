@@ -1,0 +1,9 @@
+# CHAOS-13520: race split packages whose part legs run no providersync slice. Format: one package per row, a package of
+# ci/go_race_splits.tsv; sorted (LC_ALL=C), no repeats (check_go.sh race_providersync_off_rows refuses anything else).
+# Rule: a race leg that holds a part of a listed package runs no providersync slice; the slices go to the other race legs in leg
+# order, and the exact-partition check of check_go.sh still covers every slice. With fewer than 5 other legs every leg runs a
+# slice, as before. A package is listed only when its part legs go over the 12 min bar with a providersync slice.
+# internal/cigates/affected: the clean tip run 49089161232 of ops pull request 7750 (36 race legs) held its 3 parts on
+# race-1/2/3-of-36; race-3-of-36 took 13.6 min with part 3/3 (go test ok 500.0 s) and a providersync slice (go test ok 183.2 s).
+# Without the slice about 10.5 min; the 33 other legs share the 3 slices (about +10 s each, race-21-of-36 11.8 -> about 11.9 min).
+internal/cigates/affected

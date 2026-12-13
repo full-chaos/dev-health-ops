@@ -715,7 +715,8 @@ usage() {
   race-shard-plan SHARD COUNT
          Print the packages (module, import path, weights key) the SHARD-th of
          COUNT race legs runs: its weight-balanced slice, its solo packages and
-         internal/providersync (a test-name slice in every race leg).
+         internal/providersync (a test-name slice in every race leg but those
+         that hold a part of a package of ci/go_race_providersync_off.tsv).
   race-excluded-shard-plan SHARD COUNT
          Print the rows of ci/race_excluded_tests.tsv that the SHARD-th of COUNT
          test legs checks without -race: the rows whose package is in the plan of that
@@ -2046,6 +2047,9 @@ GO_RACE_SOLO="${GO_RACE_SOLO:-${ROOT}/ci/go_race_solo.tsv}"
 # and prints the row to add; DEV_HEALTH_GO_RACE_UNWEIGHTED_FAIL_SECONDS, CHAOS-14277) (shardplan unweighted-slow).
 GO_RACE_SPLITS="${GO_RACE_SPLITS:-${ROOT}/ci/go_race_splits.tsv}"
 GO_RACE_SPLIT_WEIGHTS="${GO_RACE_SPLIT_WEIGHTS:-${ROOT}/ci/go_race_split_weights.tsv}"
+# CHAOS-13520: the race split packages whose part legs run no providersync slice (ci/go_race_providersync_off.tsv, one package per
+# row; race_providersync_off_legs, providersync_race_slice).
+GO_RACE_PROVIDERSYNC_OFF="${GO_RACE_PROVIDERSYNC_OFF:-${ROOT}/ci/go_race_providersync_off.tsv}"
 # CHAOS-13958: the race plan weighs a leg's race parts and solo packages as serial time after its parallel batch (shardplan plan
 # rserial=1). 0 = the old sum weighting; only the planner's red/green cell (internal/cigates/testshard) sets it.
 GO_RACE_SERIAL_WEIGHTING="${GO_RACE_SERIAL_WEIGHTING-1}"
@@ -2079,15 +2083,22 @@ if [ -n "${GO_RACE_LEG_WEIGHT_CAP+set}" ] && ! [[ "${GO_RACE_LEG_WEIGHT_CAP}" =~
   printf 'ERROR: GO_RACE_LEG_WEIGHT_CAP must be a non-negative decimal (0 = off), got %s\n' "${GO_RACE_LEG_WEIGHT_CAP}" >&2
   exit 2
 fi
-# check_providersync_race_shard SHARD COUNT (CHAOS-8166): internal/providersync is one test binary of ~1,460 sequential tests that took
+# check_providersync_race_shard SHARD COUNT [OFF_LEGS] (CHAOS-8166): internal/providersync is one test binary of ~1,460 sequential tests that took
 # 509 s under -race on an idle host (565 s in CI, 94% of the 600 s go test timeout), so its race run is split BY TEST NAME across the
-# race legs: every leg runs the SHARD-th of COUNT weight-balanced test slices, weights ci/go_providersync_race_weights.tsv, shardplan providersync.
+# race legs: a leg runs the RANK-th of N weight-balanced test slices (providersync_race_slice: the N legs not in OFF_LEGS, in leg
+# order, CHAOS-13520), weights ci/go_providersync_race_weights.tsv, shardplan providersync. A leg in OFF_LEGS runs none.
 # The test set comes from `go test -list` (never hand-listed). The slices must partition it exactly (each test in exactly one shard,
 # no shard empty); anything else fails before a test runs. The race signal stays: nothing here is `!race`.
 check_providersync_race_shard() {
-  local shard="$1" count="$2" listing other all names selected_names s total=0 regex
+  local shard="$1" count="$2" off_legs="${3:-}" listing other all names selected_names s total=0 regex rank slices
   local weights="${GO_PROVIDERSYNC_RACE_WEIGHTS:-${ROOT}/ci/go_providersync_race_weights.tsv}"
   local planner
+  read -r rank slices <<<"$(providersync_race_slice "${shard}" "${count}" "${off_legs}")"
+  if [ "${rank}" -eq 0 ]; then
+    printf 'providersync race slice: none on race leg %s/%s (it holds a part of a package of %s); %s slices run on the other legs\n' \
+      "${shard}" "${count}" "${GO_RACE_PROVIDERSYNC_OFF#"${ROOT}/"}" "${slices}"
+    return 0
+  fi
   shardplan_bin >/dev/null
   planner="${SHARDPLAN_BIN}"
   # GO_PROVIDERSYNC_RACE_SHARD_CMD names another slicer (the planted-planner cells of internal/cigates/testshard): one program that
@@ -2105,21 +2116,21 @@ check_providersync_race_shard() {
     || die "providersync lists a name that is not Test* and that no race shard would run: $(printf '%s' "${other}" | tr '\n' ' ')"
   all="$(printf '%s\n' "${listing}" | grep '^Test' || true)"
   [ -n "${all}" ] || die "go test -list reported no providersync test"
-  [ "${count}" -le "$(printf '%s\n' "${all}" | wc -l)" ] \
-    || die "providersync race shards: ${count} legs for fewer listed tests: a shard would select zero tests"
+  [ "${slices}" -le "$(printf '%s\n' "${all}" | wc -l)" ] \
+    || die "providersync race shards: ${slices} legs for fewer listed tests: a shard would select zero tests"
   names=""
-  for ((s = 1; s <= count; s++)); do
-    selected_names="$(printf '%s\n' "${all}" | "${slicer[@]}" -shard "${s}" -count "${count}" -weights "${weights}")" \
+  for ((s = 1; s <= slices; s++)); do
+    selected_names="$(printf '%s\n' "${all}" | "${slicer[@]}" -shard "${s}" -count "${slices}" -weights "${weights}")" \
       || die "shardplan providersync failed"
-    [ -n "${selected_names}" ] || die "providersync race shard ${s}/${count} selected zero tests"
+    [ -n "${selected_names}" ] || die "providersync race shard ${s}/${slices} selected zero tests"
     total=$((total + $(printf '%s\n' "${selected_names}" | wc -l)))
     names+="${selected_names}"$'\n'
-    if [ "${s}" -eq "${shard}" ]; then regex="^($(printf '%s\n' "${selected_names}" | paste -sd'|' -))\$"; fi
+    if [ "${s}" -eq "${rank}" ]; then regex="^($(printf '%s\n' "${selected_names}" | paste -sd'|' -))\$"; fi
   done
   [ "${total}" -eq "$(printf '%s\n' "${all}" | wc -l)" ] \
     && [ "$(printf '%s' "${names}" | LC_ALL=C sort)" = "$(printf '%s\n' "${all}" | LC_ALL=C sort)" ] \
     || die "providersync race shards are not an exact partition of the ${total} listed tests"
-  printf 'go test -race%s providersync shard %s/%s: %s of %s tests\n' "${MERGE_GROUP_FRESH:+ -count=1}" "${shard}" "${count}" "$(printf '%s\n' "${regex}" | tr -cd '|' | wc -c | awk '{print $1 + 1}')" "${total}"
+  printf 'go test -race%s providersync shard %s/%s: %s of %s tests (race leg %s/%s)\n' "${MERGE_GROUP_FRESH:+ -count=1}" "${rank}" "${slices}" "$(printf '%s\n' "${regex}" | tr -cd '|' | wc -c | awk '{print $1 + 1}')" "${total}" "${shard}" "${count}"
   # CHAOS-10481: -json goes to a per-leg file (the leg number is in the name); jq turns it back into the plain go test log, and
   # pipefail keeps go test's exit code. The guard runs after a failed run too, so a timeout names the test that never ended.
   command -v jq >/dev/null 2>&1 || die "providersync race shards need jq to print the go test -json log"
@@ -2191,10 +2202,69 @@ race_shard_packages() {
         -splits "${GO_RACE_SPLITS}" -tests "${GO_RACE_SPLIT_WEIGHTS}" -rserial "${GO_RACE_SERIAL_WEIGHTING}" -rk "${GO_RACE_BATCH_OVERLAP}" -apart "$(if [ "${module_dir}" = "." ]; then printf '%s' "${GO_RACE_APART}"; fi)" -rcap "$(if [ "${module_dir}" = "." ]; then race_leg_weight_cap "${count}"; else printf '0\n'; fi)"
 }
 
+# race_providersync_off_rows (CHAOS-13520): the packages of ci/go_race_providersync_off.tsv, one per line. A row is one race split
+# package (ci/go_race_splits.tsv); the rows are sorted (C locale) with no repeat. Anything else fails.
+race_providersync_off_rows() {
+  local LC_ALL=C line prev="" splits=$'\n' table="${GO_RACE_PROVIDERSYNC_OFF#"${ROOT}/"}"
+  [ -f "${GO_RACE_PROVIDERSYNC_OFF}" ] || die "race legs need ${GO_RACE_PROVIDERSYNC_OFF}"
+  while IFS= read -r line || [ -n "${line}" ]; do
+    case "${line}" in "" | "#"*) continue ;; esac
+    splits+="${line%%$'\t'*}"$'\n'
+  done <"${GO_RACE_SPLITS}"
+  while IFS= read -r line || [ -n "${line}" ]; do
+    case "${line}" in "" | "#"*) continue ;; esac
+    case "${line}" in *[[:space:]]*) die "${table}: bad row '${line}': one race split package per row" ;; esac
+    case "${splits}" in *$'\n'"${line}"$'\n'*) ;; *) die "${table}: ${line} is no race split package (${GO_RACE_SPLITS#"${ROOT}/"})" ;; esac
+    [ -z "${prev}" ] || [[ "${prev}" < "${line}" ]] || die "${table}: ${line} after ${prev}: the rows are sorted (LC_ALL=C) with no repeat"
+    prev="${line}"
+    printf '%s\n' "${line}"
+  done <"${GO_RACE_PROVIDERSYNC_OFF}"
+}
+
+# race_providersync_off_legs COUNT MODPATH (CHAOS-13520): the race legs of COUNT (one number per line) whose root-module race plan
+# (race_shard_packages) holds a part of a package of ci/go_race_providersync_off.tsv. A table with no row plans nothing.
+race_providersync_off_legs() {
+  local count="$1" modpath="$2" off s plan pkg spart own=""
+  off="$(race_providersync_off_rows)" || exit 2
+  [ -n "${off}" ] || return 0
+  # One go list for the COUNT plans (the all-legs form passes its own cache).
+  local TEST_LEG_LIST_CACHE="${TEST_LEG_LIST_CACHE:-}"
+  if [ -z "${TEST_LEG_LIST_CACHE}" ]; then
+    TEST_LEG_LIST_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/dev-health-race-off.XXXXXX")" || die "no temp directory for the providersync off-leg scan"
+    own=1
+  fi
+  for ((s = 1; s <= count; s++)); do
+    plan="$(race_shard_packages "${s}" "${count}" . "${modpath}")" \
+      || die "race plan failed for . (race shard ${s}/${count}, providersync off-leg scan): see the shardplan plan or go list error above"
+    while IFS=$'\t' read -r pkg spart _; do
+      [ -n "${spart}" ] || continue
+      case $'\n'"${off}"$'\n' in *$'\n'"${pkg#"${modpath}/"}"$'\n'*) printf '%s\n' "${s}"; break ;; esac
+    done <<<"${plan}"
+  done
+  [ -z "${own}" ] || rm -rf -- "${TEST_LEG_LIST_CACHE}"
+}
+
+# providersync_race_slice SHARD COUNT OFF_LEGS (CHAOS-13520): "RANK N": race leg SHARD of COUNT runs providersync slice RANK of N
+# (RANK 0: none). The N slices go to the legs not in OFF_LEGS (one leg number per line), in leg order. With fewer than 5 such legs
+# every leg runs one (N = COUNT), so no leg takes most of the tests.
+providersync_race_slice() {
+  local shard="$1" count="$2" off="$3" s n=0 rank=0
+  for ((s = 1; s <= count; s++)); do
+    case $'\n'"${off}"$'\n' in *$'\n'"${s}"$'\n'*) continue ;; esac
+    n=$((n + 1))
+    [ "${s}" -ne "${shard}" ] || rank="${n}"
+  done
+  if [ "${n}" -lt 5 ]; then
+    n="${count}"
+    rank="${shard}"
+  fi
+  printf '%s %s\n' "${rank}" "${n}"
+}
+
 # check_race_shard_plan SHARD COUNT: one "module<TAB>package<TAB>key" line per package the SHARD-th race leg runs, and one
 # "module<TAB>package<TAB>key<TAB>part<TAB>parts" line per part of a race split package (CHAOS-13833).
 check_race_shard_plan() {
-  local shard="${1:-}" count="${2:-}" module_dir modpath pkg key spart sparts plan_pkgs plan_solo
+  local shard="${1:-}" count="${2:-}" module_dir modpath pkg key spart sparts plan_pkgs plan_solo off_legs ps_rank ps_row
   check_race_shard_args "${shard}" "${count}"
   load_quality_selection
   for module_dir in "${MODULE_DIRS[@]}"; do
@@ -2204,8 +2274,16 @@ check_race_shard_plan() {
       || die "race plan failed for ${module_dir} (race shard ${shard}/${count}): see the shardplan plan or go list error above"
     plan_solo="$(race_shard_packages "${shard}" "${count}" "${module_dir}" "${modpath}" solo)" \
       || die "race solo plan failed for ${module_dir} (race shard ${shard}/${count}): see the shardplan plan or go list error above"
+    ps_row=""
+    if [ "${module_dir}" = "." ] && quality_selected . internal/providersync; then
+      # CHAOS-13520: no providersync row on a leg that holds a part of a package of ci/go_race_providersync_off.tsv.
+      off_legs="$(test_leg_listed "race-providersync-off|${count}" race_providersync_off_legs "${count}" "${modpath}")" \
+        || die "the providersync off-leg scan failed (race shard ${shard}/${count})"
+      read -r ps_rank _ <<<"$(providersync_race_slice "${shard}" "${count}" "${off_legs}")"
+      [ "${ps_rank}" -eq 0 ] || ps_row="${modpath}/internal/providersync"
+    fi
     {
-      if [ "${module_dir}" = "." ] && quality_selected . internal/providersync; then printf '%s\n' "${modpath}/internal/providersync"; fi
+      [ -z "${ps_row}" ] || printf '%s\n' "${ps_row}"
       printf '%s\n' "${plan_pkgs}" "${plan_solo}"
     } | while IFS=$'\t' read -r pkg spart sparts; do
       [ -n "${pkg}" ] || continue
@@ -2221,7 +2299,7 @@ check_race_shard_plan() {
 }
 
 check_race_shard() {
-  local shard="${1:-}" count="${2:-}" module_dir modpath pkg selected=0 missing racelog legjson ps_json="" spart sparts key names chunks partjson plan_pkgs plan_solo planner
+  local shard="${1:-}" count="${2:-}" module_dir modpath pkg selected=0 missing racelog legjson ps_json="" spart sparts key names chunks partjson plan_pkgs plan_solo planner off_legs ps_rank
   check_race_shard_args "${shard}" "${count}"
   load_quality_selection
   shardplan_bin >/dev/null
@@ -2275,10 +2353,16 @@ check_race_shard() {
     fi
     printf 'go test -race%s (shard %s/%s): %s: %d package(s), %d solo\n' "${MERGE_GROUP_FRESH:+ -count=1}" "${shard}" "${count}" "${module_dir}" "${#pkgs[@]}" "${#solo_pkgs[@]}"
     if [ "${module_dir}" = "." ] && quality_selected . internal/providersync; then
-      # CHAOS-8166: internal/providersync runs in EVERY race leg, one test-name shard each (it is not in pkgs above).
-      selected=$((selected + 1))
-      check_providersync_race_shard "${shard}" "${count}"
-      ps_json="${GO_TEST_JSON_DIR:-${ROOT}/go-test-json}/providersync-race-${shard}.json"
+      # CHAOS-8166: internal/providersync runs as test-name slices over the race legs (it is not in pkgs above). CHAOS-13520: none
+      # on a leg that holds a part of a package of ci/go_race_providersync_off.tsv.
+      off_legs="$(race_providersync_off_legs "${count}" "${modpath}")" \
+        || die "the providersync off-leg scan failed (race shard ${shard}/${count})"
+      read -r ps_rank _ <<<"$(providersync_race_slice "${shard}" "${count}" "${off_legs}")"
+      check_providersync_race_shard "${shard}" "${count}" "${off_legs}"
+      if [ "${ps_rank}" -gt 0 ]; then
+        selected=$((selected + 1))
+        ps_json="${GO_TEST_JSON_DIR:-${ROOT}/go-test-json}/providersync-race-${shard}.json"
+      fi
     fi
     if [ "${#pkgs[@]}" -gt 0 ]; then
       selected=$((selected + ${#pkgs[@]}))

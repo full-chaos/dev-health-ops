@@ -2158,6 +2158,9 @@ check_race_shard_args() {
     || die "race shard ${shard} is outside 1..${count}"
   [ -d "${GO_RACE_WEIGHTS_DIR}" ] || die "race shards need ${GO_RACE_WEIGHTS_DIR}"
   [ -f "${GO_RACE_EXCLUDED_PACKAGES}" ] || die "race shards need ${GO_RACE_EXCLUDED_PACKAGES}"
+  # CHAOS-15450: every race leg call refuses a bad ci/go_race_providersync_off.tsv row, also on a selection without
+  # internal/providersync, where the off-leg scan below never reads the table.
+  race_providersync_off_rows >/dev/null
 }
 
 # CHAOS-11413: packages the race legs do not run (ci/race_excluded_packages.tsv, proven by internal/cigates/racescope). The test legs

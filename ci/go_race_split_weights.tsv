@@ -48,6 +48,8 @@
 # 49101667238 (race-5-of-36, 45.19 s) and 49103895442 (race-5-of-36, 53.52 s) of ops pull request 7752.
 # internal/cigates/docs: the largest of the go-test-timings-race-18-of-32 and race-14-of-32 artifacts of main push runs 49063466008,
 # 49059375043 and 49056649599 (the legs that held the package whole).
+# internal/cigates/testshard TestABadProvidersyncOffRowFailsEveryRaceLegCallWhoseSelectionHasNoProvidersync (CHAOS-15450): no local run (the package is CI only);
+# 20 s, its largest subtest time (19.16 s) in test-3-of-20 of Go quality run 49180420152 of ops pull request 7756, rounded up; the first hosted race run re-times it.
 # Sorted (LC_ALL=C) by package, then test.
 internal/api/policy	TestACellThatIsOffAsksNothingAndKeepsTheLegacyAnswer	1
 internal/api/policy	TestAClassRowCannotNameTheAcceptAheadReasonButAStarRowCovers	1
@@ -1660,6 +1662,7 @@ internal/cigates/scripts	TestVenueWorkflowWiresTheLastVenueRunScript	1
 internal/cigates/scripts	TestWorkloadSessionIssueK3sRefusesASubjectThatIsNotAWirePrincipalId	1
 internal/cigates/scripts	TestWorkloadSessionIssueK3sSeedsMakesTheSecretAndExportsTheSubject	1
 internal/cigates/scripts	TestWorkloadSessionIssueK3sShape	1
+internal/cigates/testshard	TestABadProvidersyncOffRowFailsEveryRaceLegCallWhoseSelectionHasNoProvidersync	20
 internal/cigates/testshard	TestACachedPackageInTheTestLegsOwnEventsFailsOnlyTheMergeGroupLeg	37
 internal/cigates/testshard	TestACachedPackageWithNoTestsToRunIsAllowedAndIsNotCounted	5
 internal/cigates/testshard	TestACachedProvidersyncRaceSliceFailsOnlyTheMergeGroupRaceLeg	20

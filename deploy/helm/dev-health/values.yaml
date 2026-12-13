@@ -684,7 +684,7 @@ authService:
   #    roll: the same roll sets it false again and reads that the Job is gone.
   backfill:
     enabled: false
-    # -- users-backfill (the seed tool) or users-reconcile (read-only: the gap read and the platform-roles gate). orgs-backfill is removed.
+    # -- users-backfill (the seed tool) or users-reconcile (read-only gap read; the platform-roles gate runs by hand with dho -platform-roles-gate). orgs-backfill is removed.
     verb: ""
     # -- true: read and report, write nothing. A real run needs an explicit false.
     dryRun: true

@@ -22,6 +22,7 @@ part	internal/auth/authapi	2
 part	internal/auth/authapi	3
 part	internal/cigates/affected	1
 part	internal/cigates/affected	2
+part	internal/cigates/affected	3
 part	internal/cigates/docs	1
 part	internal/cigates/docs	2
 part	internal/cigates/testshard	1

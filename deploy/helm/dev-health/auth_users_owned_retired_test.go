@@ -6,58 +6,69 @@ import (
 	"testing"
 )
 
-// CHAOS-13360 (child of CHAOS-13351): authService.usersOwnedStage is retired. Phase 4 alone means users owned, so
-// the key accepts owned as a no-op at every phase, reads unset and empty as owned, and refuses any other value.
+// Phase 4 alone means users owned. authService.usersOwnedStage is retired: the chart refuses the key present with any
+// value, with or without the schema check, and an absent key renders at every phase.
 
-func prodShapeArgs(extra ...string) []string {
-	sets := []string{
-		"--set", "goApi.enabled=true",
-		"--set", "authService.platformRolesOwned=true",
-		"--set", "authService.ssoProvidersOwned=true",
+const usersOwnedStageRefusal = "authService.usersOwnedStage is retired: remove the key"
+
+func TestUsersOwnedStageKeyIsRefusedWithAnyValue(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name string
+		sets []string
+	}{
+		{"owned", []string{"--set", "authService.usersOwnedStage=owned"}},
+		{"empty string", []string{"--set", "authService.usersOwnedStage="}},
+		{"other string", []string{"--set", "authService.usersOwnedStage=goApi"}},
+		{"false", []string{"--set", "authService.usersOwnedStage=false"}},
+		{"zero", []string{"--set", "authService.usersOwnedStage=0"}},
+		{"empty list", []string{"--set-json", "authService.usersOwnedStage=[]"}},
+		{"empty map", []string{"--set-json", "authService.usersOwnedStage={}"}},
+	} {
+		for _, skip := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s skip schema %v", c.name, skip), func(t *testing.T) {
+				t.Parallel()
+
+				args := phaseArgs(4, c.sets...)
+				if skip {
+					args = append(args, "--skip-schema-validation")
+				}
+				_, out, err := renderAuth(t, args...)
+				if err == nil {
+					t.Fatalf("the key with value %q rendered", c.name)
+				}
+				if !strings.Contains(out, usersOwnedStageRefusal) {
+					t.Fatalf("the refusal does not say the key is retired: %.600s", out)
+				}
+			})
+		}
 	}
-	return phaseArgs(4, append(sets, extra...)...)
 }
 
-func TestUsersOwnedStageOwnedIsANoOpAtEveryPhase(t *testing.T) {
+func TestUsersOwnedStageKeyIsRefusedBelowPhase4(t *testing.T) {
+	t.Parallel()
+
+	for phase := 0; phase <= 3; phase++ {
+		t.Run(fmt.Sprintf("phase %d", phase), func(t *testing.T) {
+			t.Parallel()
+
+			_, out, err := renderAuth(t, phaseArgs(phase, "--set", "authService.usersOwnedStage=owned", "--skip-schema-validation")...)
+			if err == nil || !strings.Contains(out, usersOwnedStageRefusal) {
+				t.Fatalf("phase %d with the key rendered or gave another refusal: err=%v %.600s", phase, err, out)
+			}
+		})
+	}
+}
+
+func TestUsersOwnedStageKeyAbsentRendersAtEveryPhase(t *testing.T) {
 	t.Parallel()
 
 	for phase := 0; phase <= 4; phase++ {
 		t.Run(fmt.Sprintf("phase %d", phase), func(t *testing.T) {
 			t.Parallel()
 
-			unset := renderAuthText(t, phaseArgs(phase, "--set", "authService.usersOwnedStage="))
-			owned := renderAuthText(t, phaseArgs(phase, "--set", "authService.usersOwnedStage=owned"))
-			if unset != owned {
-				t.Fatalf("phase %d: the render with the key unset differs from the render with owned", phase)
-			}
+			renderAuthText(t, phaseArgs(phase))
 		})
-	}
-}
-
-func TestUsersOwnedStageRefusesEveryOtherValue(t *testing.T) {
-	t.Parallel()
-
-	for _, bad := range []string{"goApi", "notowned"} {
-		t.Run(bad, func(t *testing.T) {
-			t.Parallel()
-
-			_, out, err := renderAuth(t, phaseArgs(4, "--set", "authService.usersOwnedStage="+bad)...)
-			if err == nil {
-				t.Fatalf("stage %q rendered", bad)
-			}
-			if !strings.Contains(out, "usersOwnedStage") || !strings.Contains(out, "owned") {
-				t.Fatalf("stage %q: the refusal does not name usersOwnedStage and owned: %.600s", bad, out)
-			}
-		})
-	}
-}
-
-func TestProdShapeRendersTheSameWithTheKeyOwnedOrRemoved(t *testing.T) {
-	t.Parallel()
-
-	owned := renderAuthText(t, prodShapeArgs("--set", "authService.usersOwnedStage=owned"))
-	removed := renderAuthText(t, prodShapeArgs("--set", "authService.usersOwnedStage=null"))
-	if owned != removed {
-		t.Fatal("the prod-shape render with usersOwnedStage owned differs from the render with the key removed")
 	}
 }

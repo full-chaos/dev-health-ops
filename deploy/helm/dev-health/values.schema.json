@@ -195,11 +195,6 @@
           "type": "string",
           "enum": ["", "authService", "goApi"]
         },
-        "usersOwnedStage": {
-          "description": "CHAOS-13360: retired no-op. Phase 4 alone is users owned; owned or empty at every phase, any other value is refused.",
-          "type": "string",
-          "enum": ["", "owned"]
-        },
         "sso": {
           "description": "OIDC and SAML sign-in through auth-service. A switch on needs phase >= 2, secretName and every key name its protocol reads.",
           "type": "object",

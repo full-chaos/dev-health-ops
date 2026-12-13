@@ -22,16 +22,12 @@ var goAPIPhase4Inputs = func() []string {
 	out = append(out, authTrusted...)
 	out = append(out, phase3Secrets...)
 	out = append(out, roleEnv("devhealth_query")...)
-	return append(out, "--set", "authService.phase=4", "--set", "authService.usersOwnedStage=owned")
+	return append(out, "--set", "authService.phase=4")
 }()
 
-// goAPIOwned renders go-api at phase 4 with every precondition auth-service needs there. An extra
-// that names another phase drops the retired stage key, so a refusal case renders the check it names.
+// goAPIOwned renders go-api at phase 4 with every precondition auth-service needs there.
 func goAPIOwned(extra ...string) []string {
 	out := append([]string{"--set", "goApi.enabled=true"}, goAPIPhase4Inputs...)
-	if slices.ContainsFunc(extra, func(a string) bool { return strings.HasPrefix(a, "authService.phase=") && a != "authService.phase=4" }) {
-		out = append(out, "--set", "authService.usersOwnedStage=")
-	}
 	return append(out, extra...)
 }
 
@@ -69,18 +65,12 @@ func TestGoAPIRefusedBelowPhase4(t *testing.T) {
 func TestGoAPIRendersAtPhase4(t *testing.T) {
 	t.Parallel()
 
-	for _, stage := range []string{"owned", ""} {
-		t.Run("stage "+stage, func(t *testing.T) {
-			t.Parallel()
-
-			docs, out, err := renderAuth(t, goAPIOwned("--set", "authService.usersOwnedStage="+stage)...)
-			if err != nil {
-				t.Fatalf("go-api at phase 4 stage %q: %v\n%.600s", stage, err, out)
-			}
-			if authDoc(docs, "Deployment", "a-dev-health-go-api") == nil {
-				t.Fatalf("phase 4 stage %q rendered no go-api Deployment", stage)
-			}
-		})
+	docs, out, err := renderAuth(t, goAPIOwned()...)
+	if err != nil {
+		t.Fatalf("go-api at phase 4: %v\n%.600s", err, out)
+	}
+	if authDoc(docs, "Deployment", "a-dev-health-go-api") == nil {
+		t.Fatal("phase 4 rendered no go-api Deployment")
 	}
 }
 

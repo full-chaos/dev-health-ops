@@ -31,7 +31,7 @@ func TestAuthServicePodCarriesTheUsersOwnedLabelAtPhase4Only(t *testing.T) {
 			t.Errorf("phase %s: pod label %s=%v; want it absent", phase, usersOwnedLabel, value)
 		}
 	}
-	if value := authServicePodLabels(t, "4", "--set", "authService.usersOwnedStage=owned")[usersOwnedLabel]; value != "true" {
+	if value := authServicePodLabels(t, "4")[usersOwnedLabel]; value != "true" {
 		t.Errorf("phase 4: pod label %s=%v; want \"true\"", usersOwnedLabel, value)
 	}
 }

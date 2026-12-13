@@ -788,9 +788,8 @@ public.memberships stay the authority), refuses AUTH_ORGS_OWNED in every extraEn
 {{- if not (regexMatch "^https://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:[0-9]{1,5})?$" $origin) }}{{- fail "goApi.authProxy.oauth needs authService.extraEnv AUTH_OAUTH_WEB_ORIGIN (the exact name; the last entry with that name must be a literal https origin, not valueFrom: a lowercase host, no path, trailing slash, userinfo or query): auth-service refuses an authorize with no redirect, and does not start on a value of any other form" }}{{- end }}
 {{- end -}}
 {{- if ge (int $p) 5 }}{{- fail (printf "authService.phase %d: phase 5 (orgs owned) is cancelled (D6651): public.organizations and public.memberships stay the authority, so phase 4 is the highest phase; set authService.phase to 4 or lower" (int $p)) }}{{- end -}}
-{{- /* CHAOS-13360: phase 4 alone is users owned; the key is a retired no-op, owned or empty. */ -}}
-{{- $stage := toString (default "" $v.authService.usersOwnedStage) -}}
-{{- if not (has $stage (list "" "owned")) }}{{- fail (printf "authService.usersOwnedStage is retired and owned is the only state: set it to owned or remove the key, got %q" $stage) }}{{- end -}}
+{{- /* Phase 4 alone is users owned. The key is refused with any value (schema validation may be skipped, and authService is an open object). */ -}}
+{{- if hasKey $v.authService "usersOwnedStage" }}{{- fail "authService.usersOwnedStage is retired: remove the key (phase 4 alone is users owned)" }}{{- end -}}
 {{- $loginStage := toString (default "" $v.authService.loginStage) -}}
 {{- if not (has $loginStage (list "" "authService" "goApi")) }}{{- fail (printf "authService.loginStage must be authService or goApi, got %q" $loginStage) }}{{- end -}}
 {{- if and (eq (int $p) 3) (eq $loginStage "") }}{{- fail "authService.phase 3 needs authService.loginStage: authService first (auth-service mounts the login route and the social clients, go-api still logs in locally), then goApi (go-api forwards login and social once every auth-service pod serves them); a rollback runs the other way, goApi to authService, then phase 2 with no stage (docs/contribute/architecture/auth-control-plane-deployment.md)" }}{{- end -}}

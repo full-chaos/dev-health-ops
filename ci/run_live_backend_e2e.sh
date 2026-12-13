@@ -378,7 +378,7 @@ export E2E_ISSUER_URL E2E_ISSUER_KEY_FILE E2E_ISSUER_CA_FILE
 echo "==> [CHAOS-7039] building dho for the api process"
 build_go_binaries
 
-# CHAOS-13356: users are owned by auth-service on this leg, as prod (phase 4, usersOwnedStage owned). go-api refuses AUTH_USERS_OWNED
+# CHAOS-13356: users are owned by auth-service on this leg, as prod (phase 4). go-api refuses AUTH_USERS_OWNED
 # without the sessions, local login and credentials proxies, so a real auth-service runs here: the web live e2e's auth stack
 # (ci/live_e2e_auth_stack.sh, the flags of ci/live_e2e_auth_flags.tsv). Its issuer is the CI issuer stub: the stack's signing
 # key directory IS the stub's, so auth-service signs with the key the stub serves and the e2e tokens minted below verify as before.

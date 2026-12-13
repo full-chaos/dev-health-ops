@@ -7,8 +7,7 @@ import (
 
 // CHAOS-13356: auth-service reads go-api's AUTH_REGISTER_LIMIT (internal/auth/authapi/register.go). Only the live e2e
 // stack script sets it (ci/live_e2e_auth_stack.sh); prod runs the 3/hour default, so the chart renders no such key
-// for the auth-service container. Phase 4 with usersOwnedStage owned is prod's render (values.prod.yaml); the lower
-// phases are checked too.
+// for the auth-service container. Phase 4 is prod's render (values.prod.yaml); the lower phases are checked too.
 func TestAuthServiceProdRenderHasNoRegisterLimit(t *testing.T) {
 	t.Parallel()
 

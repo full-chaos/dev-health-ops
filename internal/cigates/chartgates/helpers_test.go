@@ -230,11 +230,11 @@ func setJSON(kv ...string) []string {
 	return out
 }
 
-// goAPIPhase4 is every auth-service input of authService.phase 4, stage owned: the chart refuses goApi.enabled=true
+// goAPIPhase4 is every auth-service input of authService.phase 4: the chart refuses goApi.enabled=true
 // below phase 4 (CHAOS-13357), so a render with go-api names them.
 var goAPIPhase4 = join(
 	set(
-		"authService.phase=4", "authService.usersOwnedStage=owned",
+		"authService.phase=4",
 		"authService.database.secretName=auth-db", "authService.signingKey.secretName=auth-key",
 		"authService.signingKey.keyId=auth-2026-10", "authService.migrate.secretName=auth-migrate-db",
 		"authService.migrate.secretKey=MIGRATION_URI", "authService.sessionKeys.successor.secretName=auth-session",

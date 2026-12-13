@@ -103,7 +103,7 @@ func TestPlatformRolesOwnedCannotBeSetThroughExtraEnv(t *testing.T) {
 
 func platformRolesBackfillArgs(sets ...string) []string {
 	args := withSets(append(append([]string{}, backfillOn...), phase3Secrets...), append([]string{"authService.backfill.verb=users-reconcile",
-		"authService.phase=4", "authService.usersOwnedStage=owned", "goApi.enabled=true"}, sets...)...)
+		"authService.phase=4", "goApi.enabled=true"}, sets...)...)
 	return append(append(append(args, sessionReaders...), sessionSuccessor...), authTrusted...)
 }
 

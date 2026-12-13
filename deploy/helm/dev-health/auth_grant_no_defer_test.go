@@ -39,10 +39,9 @@ func TestNoAuthJobDefersTheGrantNarrowing(t *testing.T) {
 	}
 	for name, docs := range map[string][]map[string]any{
 		"phase 3": renderPhase(t, 3, "--set", "authService.migrate.acknowledgeGrantNarrowing="+ackDigest),
-		"phase 4 stage owned": renderPhase(t, 4, "--set", "authService.usersOwnedStage=owned",
-			"--set", "authService.migrate.acknowledgeGrantNarrowing="+ackDigest),
-		"phase 4 stage owned, narrowAfterFlipBack set": renderPhase(t, 4, "--set", "authService.usersOwnedStage=owned",
-			"--set", "authService.migrate.acknowledgeGrantNarrowing="+ackDigest, "--set", "authService.migrate.narrowAfterFlipBack=true"),
+		"phase 4": renderPhase(t, 4, "--set", "authService.migrate.acknowledgeGrantNarrowing="+ackDigest),
+		"phase 4, narrowAfterFlipBack set": renderPhase(t, 4, "--set", "authService.migrate.acknowledgeGrantNarrowing="+ackDigest,
+			"--set", "authService.migrate.narrowAfterFlipBack=true"),
 	} {
 		if got := ackJobs(t, docs); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: Jobs with the acknowledgement = %v, want %v", name, got, want)

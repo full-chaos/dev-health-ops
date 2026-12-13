@@ -22,7 +22,7 @@
 #   bash ci/live_e2e_auth_stack.sh grant-platform-admin STATE_DIR EMAIL  test setup only: give one user an active platform_admin
 #                                                          row in auth.platform_role_assignments (written directly, as the bigboy fixture)
 # SIDE is go-api, query-api, auth-service or web. The flags are ci/live_e2e_auth_flags.tsv (the prod flag set).
-# CHAOS-13356: users are owned by auth-service, as prod (phase 4, usersOwnedStage owned): `up` copies the users the
+# CHAOS-13356: users are owned by auth-service, as prod (phase 4): `up` copies the users the
 # caller already seeded into the auth schema with the seed tool (`dho auth users-backfill -insert-only`) before
 # auth-service starts; enable-mail switches credentials mail from console to a loopback capture sink.
 # CHAOS-13636: auth-service owns the SSO providers, as prod (the AUTH_SSO_PROVIDERS_OWNED and AUTH_MEMBERSHIP_ROUTES rows of

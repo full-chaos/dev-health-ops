@@ -13,10 +13,10 @@ import (
 )
 
 // CHAOS-13356 (PR-V of CHAOS-13351): every venue and CI leg runs with users owned by auth-service, as prod does
-// (deploy values.prod.yaml: phase 4, usersOwnedStage owned). No venue file may set AUTH_USERS_OWNED to false: not a
+// (deploy values.prod.yaml: phase 4). No venue file may set AUTH_USERS_OWNED to false: not a
 // compose value, an override default (${AUTH_USERS_OWNED:-false}), a one-shot `-e AUTH_USERS_OWNED=false`, a flag
 // table row, or a secret file named false. The seed tool (`dho auth users-backfill -insert-only`) runs owned.
-// The chart (deploy/helm) is out of this cell: its usersOwnedStage key is a retired no-op (CHAOS-13360).
+// The chart (deploy/helm) is out of this cell: phase 4 alone is users owned there, and its usersOwnedStage key is refused.
 
 // venueRoots are the trees that hold venues and CI legs: the compose files at the root, the CI scripts, overrides
 // and tables, the drill scripts, the image build inputs and the workflows.

@@ -114,7 +114,7 @@ func TestAuthOrgsOwnedOneKeyAllConsumers(t *testing.T) {
 					args = append(append(args, sessionReaders...), sessionSuccessor...)
 				}
 				if phase == "4" {
-					args = append(withSets(args, "authService.usersOwnedStage=owned", "goApi.enabled=true"), authTrusted...)
+					args = append(withSets(args, "goApi.enabled=true"), authTrusted...)
 				}
 				service, job := renderBackfill(t, args)
 				if err := ownedSwitchesAgree(t, service, job); err != nil {

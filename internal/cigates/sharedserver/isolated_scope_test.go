@@ -32,10 +32,12 @@ var scopeStatements = scopeStatementList()
 
 func scopeStatementList() []struct {
 	name    string
+	words   []string
 	pattern *regexp.Regexp
 } {
 	var out []struct {
 		name    string
+		words   []string
 		pattern *regexp.Regexp
 	}
 	for _, statement := range serverWide {

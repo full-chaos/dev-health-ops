@@ -1,0 +1,7 @@
+AFFECTED 6
+internal/cigates/docs
+internal/cigates/racescope
+internal/jobs/report
+internal/pythonparity
+internal/queryapi/server
+internal/testsupport/goldenscan/treegate

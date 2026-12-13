@@ -1,4 +1,10 @@
 # Every file under internal/cigates/testshard/testdata: sha256, kind, path. Written by `go run ./internal/testsupport/recordedfiles/manifest`; never edit it by hand.
 # python-recorded set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
 # header-before-stamp set: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (0 files)
-3f3643fa8ca30e58553b8f56d2eeeb0f18aa930b88571ec9b76c6d51c8cfc30a	hand-written	race_cap_pileup/weights.tsv
+7b72c9c97b8bee0ceb0df5c48b61a5794c15951431036a2dbfabd668c177fde0	hand-written	race_cap_pileup/selection.txt
+6a78ece8ae776d18f073fad2450356fb9dc6506a0eeac3403af859e52b2866fa	hand-written	race_cap_pileup/weights.tsv
+7f8d3f6d1dbcb0d38fde70a82f958cfee6978a627e1ff0037842f382592ce1e4	hand-written	race_serial_pileup/selection.txt
+ab3fd69e9b6598161d6a2e43dd590c46d3accacddb7d60fe7bed05b6b798ca9d	hand-written	race_serial_pileup/solo.tsv
+7826bcd5152c1bb6b9ff5c3f08bbb6f086937b125349b32136ec08c8ef4d0f6c	hand-written	race_serial_pileup/split_weights.tsv
+92b76a342a09c97462a4fa543ea0aa596b70c29cbf989415b0724bba978cbc3f	hand-written	race_serial_pileup/splits.tsv
+f9ab90f99798e43f3c94275258cd7d520023959fb14a254ac7dcf04d83199f45	hand-written	race_serial_pileup/weights/weights.tsv

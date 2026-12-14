@@ -809,6 +809,45 @@ func TestTheProvidersyncOffTableHoldsSortedRaceSplitPackagesOnce(t *testing.T) {
 	}
 }
 
+// A bad row of the providersync off table fails every race leg call before any go test runs, also on a go-quality selection
+// without internal/providersync, where no leg plans a providersync slice.
+func TestABadProvidersyncOffRowFailsEveryRaceLegCallWhoseSelectionHasNoProvidersync(t *testing.T) {
+	t.Parallel()
+	count := strconv.Itoa(providersyncOffLegCount)
+	selection := providersyncWrite(t, "selection.txt", "AFFECTED 1\ninternal/cigates/docs\n")
+	t.Run("shipped", func(t *testing.T) {
+		t.Parallel()
+		out, errs, err := checkGo(t, []string{"GO_QUALITY_SELECTION_FILE=" + selection}, "race-shard-plan", "1", count)
+		if err != nil {
+			t.Fatalf("the shipped table: race-shard-plan 1 %s failed: %v\n%s", count, err, errs)
+		}
+		if strings.Contains(out, "\tinternal/providersync\n") {
+			t.Errorf("race-shard-plan 1 %s planned internal/providersync on a selection without it:\n%s", count, out)
+		}
+	})
+	for _, c := range []struct{ name, rows, want string }{
+		{"not sorted", "internal/cigates/docs\ninternal/cigates/affected\n", "internal/cigates/affected after internal/cigates/docs"},
+		{"repeat", "internal/cigates/affected\ninternal/cigates/affected\n", "internal/cigates/affected after internal/cigates/affected"},
+		{"no split package", "internal/providersync\n", "internal/providersync is no race split package"},
+		{"two fields", "internal/cigates/affected\t3\n", "bad row"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			env := []string{"GO_QUALITY_SELECTION_FILE=" + selection, "GO_RACE_PROVIDERSYNC_OFF=" + providersyncWrite(t, "off.tsv", "# planted\n"+c.rows)}
+			if _, errs, err := checkGo(t, env, "race-shard-plan", "1", count); err == nil || !strings.Contains(errs, c.want) {
+				t.Errorf("race-shard-plan 1 %s: err=%v, want a refusal naming %q\n%s", count, err, c.want, errs)
+			}
+			r := runCheckGo(t, env, false, "ci-leg", "race", "1", count)
+			if r.Err == nil || !strings.Contains(r.Stderr, c.want) {
+				t.Errorf("ci-leg race 1 %s: err=%v, want a refusal naming %q\n%s%s", count, r.Err, c.want, r.Stderr, r.Stdout)
+			}
+			if len(r.Calls) != 0 {
+				t.Errorf("ci-leg race 1 %s ran go test before the refusal: %q", count, r.Calls)
+			}
+		})
+	}
+}
+
 // planCountingPlanner stands for the built planner: it logs each plan call (one line) to PLAN_CALL_LOG, then runs the real one.
 const planCountingPlanner = `#!/usr/bin/env bash
 [ "${1:-}" != plan ] || printf '%s\n' "$*" >>"${PLAN_CALL_LOG}"

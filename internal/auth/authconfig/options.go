@@ -301,6 +301,10 @@ var optionRegistry = []Option{
 		Usage: "\"true\" lets a federated sign-in join a known account to the provider's organization and create a new account. A provider row must allow it too (auto_provision_users)",
 	},
 	{
+		Flag: "sso-saml", Env: EnvSSOSAML, Kind: KindString, Default: "", Group: GroupSession,
+		Usage: "\"true\" mounts the SAML sign-in routes when their settings are present, \"false\" never mounts them; unset or empty leaves the settings alone to decide",
+	},
+	{
 		Flag: "platform-roles-owned", Env: rule.OwnedEnv, Kind: KindString, Default: "false", Group: GroupSession,
 		Usage: "true when auth-service owns the platform roles: the sign-in state reads is_superuser from the auth platform role assignments. Mounts no route",
 	},

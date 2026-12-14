@@ -338,7 +338,8 @@ authService:
   #    names the key otherwise. auth-service gets AUTH_SSO_STATE_KEY, APP_BASE_URL, SETTINGS_ENCRYPTION_KEY and
   #    SETTINGS_ENCRYPTION_SALT by secretKeyRef from that Secret, never a value. The encryption key and salt must be
   #    go-api's own (it encrypted the provider secrets). The salt key may be absent from the Secret: the pod then derives the
-  #    key with the built-in default salt, as go-api does. Both switches off (the default) render nothing.
+  #    key with the built-in default salt, as go-api does. With either switch on, auth-service also gets AUTH_SSO_SAML from
+  #    saml ("true" or "false"), so oidc on with saml off does not mount SAML. Both switches off (the default) render nothing.
   sso:
     oidc: false
     saml: false

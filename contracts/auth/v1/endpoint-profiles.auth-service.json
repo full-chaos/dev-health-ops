@@ -2697,7 +2697,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authruntime/sso.go",
-        "line": 103
+        "line": 109
       },
       "surface_kind": "rest"
     },
@@ -2731,7 +2731,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authruntime/sso.go",
-        "line": 104
+        "line": 110
       },
       "surface_kind": "rest"
     },
@@ -2748,7 +2748,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authruntime/sso.go",
-        "line": 105
+        "line": 111
       },
       "surface_kind": "rest"
     },
@@ -2765,7 +2765,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authruntime/sso.go",
-        "line": 106
+        "line": 112
       },
       "surface_kind": "rest"
     },
@@ -2799,7 +2799,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authruntime/sso.go",
-        "line": 107
+        "line": 113
       },
       "surface_kind": "rest"
     },
@@ -2816,7 +2816,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authruntime/sso.go",
-        "line": 146
+        "line": 152
       },
       "surface_kind": "rest"
     },
@@ -2833,7 +2833,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authruntime/sso.go",
-        "line": 147
+        "line": 153
       },
       "surface_kind": "rest"
     },
@@ -2867,7 +2867,7 @@
       "service": "dev-health-auth-service",
       "source": {
         "file": "internal/auth/authruntime/sso.go",
-        "line": 148
+        "line": 154
       },
       "surface_kind": "rest"
     },

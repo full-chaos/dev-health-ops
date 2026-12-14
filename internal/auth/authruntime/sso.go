@@ -46,13 +46,19 @@ func ssoRoutes(
 	} else {
 		logger.Info("OIDC and OAuth sign-in routes are not mounted: their settings are incomplete")
 	}
-	if cfg.SSO.SAMLEnabled() {
+	if cfg.SSO.SAML == authconfig.SAMLSwitchUnset {
+		logger.Info("SAML sign-in switch is unset: the settings decide", "switch", authconfig.EnvSSOSAML, "mounted", cfg.SSO.SAMLEnabled())
+	}
+	switch {
+	case cfg.SSO.SAMLEnabled():
 		service, err := samlService(cfg, logger, pool, schema, identities)
 		if err != nil {
 			return nil, err
 		}
 		routes = append(routes, samlRoutes(service, sessions, logger)...)
-	} else {
+	case cfg.SSO.SAML == authconfig.SAMLSwitchOff:
+		logger.Info("SAML sign-in routes are not mounted: the switch is off", "switch", authconfig.EnvSSOSAML)
+	default:
 		logger.Info("SAML sign-in routes are not mounted: their settings are incomplete")
 	}
 	return routes, nil

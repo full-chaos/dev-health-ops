@@ -128,6 +128,9 @@ func TestSSOCompleteSetRendersSecretRefsAndProxyFlags(t *testing.T) {
 			if v := goAPIProxyFlag(t, docs, "AUTH_PROXY_SAML"); v != tc.saml {
 				t.Errorf("go-api AUTH_PROXY_SAML=%s; want %s", v, tc.saml)
 			}
+			if got := envNamed(env, "AUTH_SSO_SAML"); len(got) != 1 || got[0]["value"] != tc.saml {
+				t.Errorf("auth-service AUTH_SSO_SAML: %v; want one value %s", got, tc.saml)
+			}
 		})
 	}
 }
@@ -141,7 +144,7 @@ func TestSSOOffRendersNothing(t *testing.T) {
 		t.Fatalf("render: %v\n%.400s", err, out)
 	}
 	env := ssoEnv(t, docs)
-	for _, name := range []string{"AUTH_SSO_STATE_KEY", "SETTINGS_ENCRYPTION_KEY", "SETTINGS_ENCRYPTION_SALT"} {
+	for _, name := range []string{"AUTH_SSO_STATE_KEY", "AUTH_SSO_SAML", "SETTINGS_ENCRYPTION_KEY", "SETTINGS_ENCRYPTION_SALT"} {
 		if len(envNamed(env, name)) != 0 {
 			t.Errorf("%s rendered with both switches off", name)
 		}
@@ -248,11 +251,11 @@ func TestSSOEgress(t *testing.T) {
 	}
 }
 
-// The four names have one source, the chart values.
+// The SSO names have one source, the chart values.
 func TestSSOExtraEnvCannotSetTheSettings(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"AUTH_SSO_STATE_KEY", "APP_BASE_URL", "SETTINGS_ENCRYPTION_KEY", "SETTINGS_ENCRYPTION_SALT"} {
+	for _, name := range []string{"AUTH_SSO_STATE_KEY", "AUTH_SSO_SAML", "APP_BASE_URL", "SETTINGS_ENCRYPTION_KEY", "SETTINGS_ENCRYPTION_SALT"} {
 		_, out, err := renderAuth(t, ssoPhaseArgs(ssoSets([]string{"oidc"}, "--set-json", fmt.Sprintf(`authService.extraEnv=[{"name":%q,"valueFrom":{"secretKeyRef":{"name":"x","key":"y"}}}]`, name))...)...)
 		if err == nil || !strings.Contains(out, "authService.extraEnv must not set "+name) {
 			t.Errorf("%s: rendered or wrong refusal: err=%v out=%.300s", name, err, out)
@@ -310,6 +313,34 @@ func TestSSOChartRequiredSetMatchesTheLoader(t *testing.T) {
 				if enabled(load(name)) {
 					t.Errorf("dropping %s leaves %s mounted: the loader does not need it", name, mode)
 				}
+			}
+		})
+	}
+}
+
+// oidc on with saml off renders AUTH_SSO_SAML "false", and auth-service then mounts no SAML route although the shared
+// settings are present; both on renders "true" and mounts SAML.
+func TestSSOOIDCOnlyDoesNotMountSAML(t *testing.T) {
+	for name, tc := range map[string]struct {
+		modes []string
+		saml  bool
+	}{"oidc only": {[]string{"oidc"}, false}, "both": {[]string{"oidc", "saml"}, true}} {
+		t.Run(name, func(t *testing.T) {
+			docs, out, err := renderAuth(t, ssoPhaseArgs(ssoSets(tc.modes)...)...)
+			if err != nil {
+				t.Fatalf("render: %v\n%.300s", err, out)
+			}
+			service := authDoc(docs, "Deployment", "a-dev-health-auth-service")
+			lookup := withDefaultIssuer(containerLookup(t, service, "auth-service"))
+			cfg, err := authconfig.Load(authconfig.Spec{Overrides: authServiceOverrides(t, service), LookupEnv: lookup})
+			if err != nil {
+				t.Fatalf("auth-service refuses the rendered settings: %v", err)
+			}
+			if !cfg.SSO.OIDCEnabled() {
+				t.Fatal("OIDC is not mounted: the cell would not show SAML off beside it")
+			}
+			if got := cfg.SSO.SAMLEnabled(); got != tc.saml {
+				t.Errorf("SAML mounted = %v, want %v (switch %q)", got, tc.saml, cfg.SSO.SAML)
 			}
 		})
 	}

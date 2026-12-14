@@ -84,8 +84,9 @@ func TestPostgresEntitlementStoreLookupEndToEnd(t *testing.T) {
 		}
 	})
 
+	// The flag at min_tier team (the migrated row): the community org holds it only by its override.
 	featureID := uuid.NewString()
-	pgseed.FeatureFlag(ctx, t, pool, featureID, "agent_context_runtime", "community", true)
+	pgseed.FeatureFlag(ctx, t, pool, featureID, "agent_context_runtime", "team", true)
 	pgseed.OrgOverride(ctx, t, pool, orgID, featureID, true)
 
 	t.Run("org override enables it", func(t *testing.T) {

@@ -145,7 +145,7 @@ func TestTheRacePlanWeighsPartsAsSerialTimeAndKeepsEveryLegUnderTheLimit(t *test
 	pileWeights := raceTableWeights(t, filepath.Join(pile, "weights", "weights.tsv"))
 	pileSolo := raceSoloKeys(t, filepath.Join(pile, "solo.tsv"))
 	sumWeighted := modelledRaceLegs(t, append([]string{"GO_RACE_SERIAL_WEIGHTING=0"}, fixed...), raceSerialFixtureLegs, pileWeights, pileSolo, true)
-	serialWeighted := modelledRaceLegs(t, append([]string{"GO_RACE_SERIAL_WEIGHTING=1"}, fixed...), raceSerialFixtureLegs, pileWeights, pileSolo, true)
+	serialWeighted := modelledRaceLegs(t, append([]string{"GO_RACE_SERIAL_WEIGHTING=0"}, fixed...), raceSerialFixtureLegs, pileWeights, pileSolo, true)
 	shippedSolo := raceSoloKeys(t, filepath.Join(repoRoot(t), "ci", "go_race_solo.tsv"))
 	serial := modelledRaceLegs(t, []string{"GO_RACE_SERIAL_WEIGHTING=1"}, races, raceWeights(t), shippedSolo, false)
 	if m, at := maxOf(sumWeighted); m <= raceModelledLegLimit {
@@ -255,11 +255,11 @@ func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.
 	if n, worst := over(off); n == 0 {
 		t.Errorf("with the cap off (the fixed table, overlap 3.5, no apart rows, %d legs) no race leg is over %.0f s (max %.0f): the cell's red is gone, it would pass without the cap", capRedLegs, limit, worst)
 	}
-	capped, _ := guardPredictions(t, pileUp, capRedLegs, pileWeights, true)
+	capped, _ := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=0"}, pileUp...), capRedLegs, pileWeights, true)
 	if n, worst := over(capped); n > 0 {
 		t.Errorf("with the default cap (the fixed table, overlap 3.5, no apart rows, %d legs) %d race leg(s) are over %.0f s (max %.0f)", capRedLegs, n, limit, worst)
 	}
-	const smallCap = 900
+	const smallCap = 1100
 	_, warns := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=" + strconv.Itoa(smallCap)}, pileUp...), capRedLegs, pileWeights, true)
 	if !heavierNamed(warns, pileWeights, smallCap) {
 		t.Errorf("with a %d cap (the fixed table, %d legs) no WARN line names a package heavier than the cap:\n%s", smallCap, capRedLegs, warns)

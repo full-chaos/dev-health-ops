@@ -95,6 +95,9 @@ func TestAgentContextRuntimeComesWithAPaidPlan(t *testing.T) {
 	}
 }
 
+// TestAgentContextRuntimeRegistryTierIsTeam: the registry row is at team, and
+// the tier default features (a signed license's "features") never hold it:
+// Decide opens it by plan from the feature_flags row.
 func TestAgentContextRuntimeRegistryTierIsTeam(t *testing.T) {
 	minTier := ""
 	for _, feature := range standardFeatures {
@@ -108,7 +111,7 @@ func TestAgentContextRuntimeRegistryTierIsTeam(t *testing.T) {
 	for _, tier := range []struct {
 		name string
 		want bool
-	}{{"community", false}, {"team", true}, {"enterprise", true}} {
+	}{{"community", false}, {"team", false}, {"enterprise", false}} {
 		got, found := false, false
 		for _, feature := range FeaturesForTier(tier.name) {
 			if feature.Key == "agent_context_runtime" {

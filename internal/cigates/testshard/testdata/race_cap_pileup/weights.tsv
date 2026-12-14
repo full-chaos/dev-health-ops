@@ -1,6 +1,6 @@
 # A fixed race-weights table: at 3 legs the two heaviest take a leg each and the other three stack on the remaining leg.
-cmd/dho	850
-internal/gqlgenguard	800
-deploy/helm/dev-health	750
-internal/apiservice	750
-internal/goapiproof	750
+cmd/dho	1000
+deploy/helm/dev-health	900
+internal/apiservice	900
+internal/goapiproof	900
+internal/gqlgenguard	950

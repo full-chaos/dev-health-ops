@@ -11,25 +11,27 @@ import (
 
 // CHAOS-13958: a race leg runs its packages in one parallel go test, then each race part and each solo package alone, so its
 // wall is about max(largest package, package sum / 3.5) + its parts and solo packages. The race plan weighs a leg that way
-// (shardplan plan -rserial 1). This cell plans the race legs both ways on the committed tables and models each leg from the
-// rows alone: at raceSerialRedLegCount the old sum weighting must put a leg over raceModelledLegLimit (the red) and the serial
-// weighting none, and at the shipped leg count the serial weighting must put none over it either.
+// (shardplan plan -rserial 1). This cell plans a fixed table (testdata/race_serial_pileup: its rows, its solo and split tables
+// and a go-quality selection of its packages, so a refresh of the shipped tables cannot move it) both ways at
+// raceSerialFixtureLegs legs and models each leg from the rows alone: the old sum weighting must put a leg over
+// raceModelledLegLimit (the red) and the serial weighting none. At the shipped leg count the serial weighting must put no leg
+// of the shipped plan over it either.
 // The rows are the largest hosted race times, so a modelled leg reads above a warm median: the plan of record (PLAN-13958-6)
 // models 985 here as a 797 s warm wall with the measured overhead, against the 900 s median goal.
 // 1000 = the rows model (the largest hosted times, not a wall); a red here means re-cut the race legs, not a flake.
 const (
 	raceModelledLegLimit = 1000.0
 	raceBatchOverlap     = 3.5 // a many-package batch's measured overlap (GO_RACE_BATCH_OVERLAP, the plan's default)
+	raceDefaultWeight    = 2.0 // the weight the race plan gives a package with no row (shardplan defw)
 )
 
-// raceSerialRedLegCount is the race leg count the serial weighting was cut at: there the sum weighting stacks a leg over
-// raceModelledLegLimit, so the red half of the cell keeps a count where it can fail at any shipped count. It was 16, then 18;
-// with the race weights re-timed the sum weighting stacks no leg over the limit at 13 or from 15 legs up, so the red count is 10.
-const raceSerialRedLegCount = 10
+// raceSerialFixtureLegs: at this count the fixed table puts a solo package or a part beside a batch package with the sum
+// weighting, and each alone with the serial weighting.
+const raceSerialFixtureLegs = 4
 
-func raceSoloKeys(t *testing.T) map[string]bool {
+func raceSoloKeys(t *testing.T, path string) map[string]bool {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(repoRoot(t), "ci", "go_race_solo.tsv"))
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,12 +44,55 @@ func raceSoloKeys(t *testing.T) map[string]bool {
 	return solo
 }
 
-// modelledRaceLegs plans every race leg of count with GO_RACE_SERIAL_WEIGHTING=weighting and returns each leg's modelled wall
-// (rows, no setup or providersync slice: both are the same for every placement).
-func modelledRaceLegs(t *testing.T, weighting string, count int, weights map[string]float64, solo map[string]bool) []float64 {
+// raceTableWeights reads one race weights table: package -> seconds.
+func raceTableWeights(t *testing.T, path string) map[string]float64 {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	weights := map[string]float64{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Split(l, "\t"); len(f) == 2 && !strings.HasPrefix(l, "#") {
+			v, perr := strconv.ParseFloat(f[1], 64)
+			if perr != nil {
+				t.Fatalf("%s: row %q: %v", path, l, perr)
+			}
+			weights[f[0]] = v
+		}
+	}
+	return weights
+}
+
+// raceNoRows writes a race table with no rows and returns its path.
+func raceNoRows(t *testing.T) string {
+	t.Helper()
+	none := filepath.Join(t.TempDir(), "none.tsv")
+	if err := os.WriteFile(none, []byte("# no rows\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return none
+}
+
+// raceRowWeight is the weight the race plan gives a planned package: its row, or the plan's default. A fixed table plans
+// only its own packages, so there a package with no row fails the cell.
+func raceRowWeight(t *testing.T, weights map[string]float64, key string, fixture bool) float64 {
+	t.Helper()
+	if w, ok := weights[key]; ok {
+		return w
+	}
+	if fixture {
+		t.Fatalf("the race plan of the fixed table holds %s, which has no row in it", key)
+	}
+	return raceDefaultWeight
+}
+
+// modelledRaceLegs plans every race leg of count with env and returns each leg's modelled wall (rows, no setup or
+// providersync slice: both are the same for every placement).
+func modelledRaceLegs(t *testing.T, env []string, count int, weights map[string]float64, solo map[string]bool, fixture bool) []float64 {
 	t.Helper()
 	var walls []float64
-	_, legs := allLegs(t, []string{"GO_RACE_SERIAL_WEIGHTING=" + weighting}, "race-shard-plan", count)
+	_, legs := allLegs(t, env, "race-shard-plan", count)
 	for k := 1; k <= count; k++ {
 		var largest, sum, serial float64
 		for _, row := range strings.Split(legs[k], "\n") {
@@ -55,10 +100,7 @@ func modelledRaceLegs(t *testing.T, weighting string, count int, weights map[str
 			if len(f) < 3 || f[0] != "." || f[2] == "internal/providersync" {
 				continue
 			}
-			w, ok := weights[f[2]]
-			if !ok {
-				w = 1
-			}
+			w := raceRowWeight(t, weights, f[2], fixture)
 			switch {
 			case len(f) == 5:
 				parts, perr := strconv.Atoi(f[4])
@@ -81,8 +123,6 @@ func modelledRaceLegs(t *testing.T, weighting string, count int, weights map[str
 func TestTheRacePlanWeighsPartsAsSerialTimeAndKeepsEveryLegUnderTheLimit(t *testing.T) {
 	t.Parallel()
 	_, races, _ := legCounts(t)
-	weights := raceWeights(t)
-	solo := raceSoloKeys(t)
 	maxOf := func(v []float64) (m float64, at int) {
 		for i, x := range v {
 			if x > m {
@@ -91,15 +131,29 @@ func TestTheRacePlanWeighsPartsAsSerialTimeAndKeepsEveryLegUnderTheLimit(t *test
 		}
 		return m, at
 	}
-	sumWeighted := modelledRaceLegs(t, "0", raceSerialRedLegCount, weights, solo)
-	serialAtRed := modelledRaceLegs(t, "1", raceSerialRedLegCount, weights, solo)
-	serial := modelledRaceLegs(t, "1", races, weights, solo)
-	if m, at := maxOf(sumWeighted); m <= raceModelledLegLimit {
-		t.Errorf("the sum weighting puts no race leg over %.0f at %d legs (max %.0f, leg %d): the cell's red is gone, it would pass without the serial weighting", raceModelledLegLimit, raceSerialRedLegCount, m, at)
+	pile := filepath.Join(repoRoot(t), "internal", "cigates", "testshard", "testdata", "race_serial_pileup")
+	fixed := []string{
+		"GO_RACE_WEIGHTS_DIR=" + filepath.Join(pile, "weights"),
+		"GO_RACE_SOLO=" + filepath.Join(pile, "solo.tsv"),
+		"GO_RACE_SPLITS=" + filepath.Join(pile, "splits.tsv"),
+		"GO_RACE_SPLIT_WEIGHTS=" + filepath.Join(pile, "split_weights.tsv"),
+		"GO_QUALITY_SELECTION_FILE=" + filepath.Join(pile, "selection.txt"),
+		"GO_RACE_APART=" + raceNoRows(t),
+		"GO_RACE_PROVIDERSYNC_OFF=" + raceNoRows(t),
+		"GO_RACE_BATCH_OVERLAP=3.5",
 	}
-	for k, w := range serialAtRed {
+	pileWeights := raceTableWeights(t, filepath.Join(pile, "weights", "weights.tsv"))
+	pileSolo := raceSoloKeys(t, filepath.Join(pile, "solo.tsv"))
+	sumWeighted := modelledRaceLegs(t, append([]string{"GO_RACE_SERIAL_WEIGHTING=0"}, fixed...), raceSerialFixtureLegs, pileWeights, pileSolo, true)
+	serialWeighted := modelledRaceLegs(t, append([]string{"GO_RACE_SERIAL_WEIGHTING=1"}, fixed...), raceSerialFixtureLegs, pileWeights, pileSolo, true)
+	shippedSolo := raceSoloKeys(t, filepath.Join(repoRoot(t), "ci", "go_race_solo.tsv"))
+	serial := modelledRaceLegs(t, []string{"GO_RACE_SERIAL_WEIGHTING=1"}, races, raceWeights(t), shippedSolo, false)
+	if m, at := maxOf(sumWeighted); m <= raceModelledLegLimit {
+		t.Errorf("the sum weighting puts no leg of the fixed table over %.0f at %d legs (max %.0f, leg %d): the cell's red is gone, it would pass without the serial weighting", raceModelledLegLimit, raceSerialFixtureLegs, m, at)
+	}
+	for k, w := range serialWeighted {
 		if w > raceModelledLegLimit {
-			t.Errorf("race leg %d/%d: modelled %.0f with the serial weighting, over %.0f", k+1, raceSerialRedLegCount, w, raceModelledLegLimit)
+			t.Errorf("the fixed table, race leg %d/%d: modelled %.0f with the serial weighting, over %.0f", k+1, raceSerialFixtureLegs, w, raceModelledLegLimit)
 		}
 	}
 	for k, w := range serial {
@@ -107,14 +161,16 @@ func TestTheRacePlanWeighsPartsAsSerialTimeAndKeepsEveryLegUnderTheLimit(t *test
 			t.Errorf("race leg %d/%d: modelled %.0f with the serial weighting, over %.0f", k+1, races, w, raceModelledLegLimit)
 		}
 	}
-	ms, _ := maxOf(serial)
 	mw, _ := maxOf(sumWeighted)
-	t.Logf("race legs %d: modelled max %.0f (serial weighting); %d legs: %.0f (sum weighting)", races, ms, raceSerialRedLegCount, mw)
+	mf, _ := maxOf(serialWeighted)
+	ms, _ := maxOf(serial)
+	t.Logf("the fixed table at %d legs: modelled max %.0f with the sum weighting (%.0f over %.0f), %.0f with the serial weighting (%.0f under); race legs %d: %.0f (serial weighting)",
+		raceSerialFixtureLegs, mw, mw-raceModelledLegLimit, raceModelledLegLimit, mf, raceModelledLegLimit-mf, races, ms)
 }
 
-// guardPredictions plans every race leg of count with env and predicts each leg as the CHAOS-12462 budget guard does
+// guardPredictions plans every race leg of count with env and predicts each leg as the budget guard does
 // (race_leg_budget_test.go: its own constants), from the rows and the plan output.
-func guardPredictions(t *testing.T, env []string, count int, weights map[string]float64) (preds []float64, stderr string) {
+func guardPredictions(t *testing.T, env []string, count int, weights map[string]float64, fixture bool) (preds []float64, stderr string) {
 	t.Helper()
 	_, legs, errs := allLegsWithStderr(t, env, "race-shard-plan", count)
 	planRows := map[int][]string{}
@@ -130,10 +186,7 @@ func guardPredictions(t *testing.T, env []string, count int, weights map[string]
 				continue
 			}
 			rows++
-			w, ok := weights[f[2]]
-			if !ok {
-				w = 1
-			}
+			w := raceRowWeight(t, weights, f[2], fixture)
 			if len(f) == 5 {
 				parts, perr := strconv.Atoi(f[4])
 				if perr != nil || parts < 2 {
@@ -153,9 +206,10 @@ func guardPredictions(t *testing.T, env []string, count int, weights map[string]
 
 // CHAOS-13958: the serial weighting alone piles package sums on the legs whose wall is one large package, past the budget guard;
 // the race plan caps a leg's row weight (race_leg_weight_cap of ci/check_go.sh, from the guard's constants). The pile-up is a
-// fixed weights table (testdata/race_cap_pileup, so the shipped rows cannot take the red away) planned at a batch overlap of 3.5
-// with no apart rows at capRedLegs legs: there, off = a leg over the guard's limit (the red), default = none. The shipped plan
-// (ci/go_race_apart.tsv, the shipped leg count) stays under it and must not warn.
+// fixed table (testdata/race_cap_pileup: its rows and a go-quality selection of its packages, no solo, split or apart rows, so
+// the shipped tables cannot move it) planned at a batch overlap of 3.5 at capRedLegs legs: there, off = a leg over the guard's
+// limit (the red), default = none, and a cap under its heaviest row warns naming a package heavier than the cap. The shipped
+// plan (ci/go_race_apart.tsv, the shipped leg count) stays under the limit and must not warn.
 // A package no leg can take under the cap still lands, and the plan says so.
 func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.T) {
 	t.Parallel()
@@ -171,60 +225,57 @@ func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.
 		}
 		return n, worst
 	}
-	none := filepath.Join(t.TempDir(), "apart.tsv")
-	if err := os.WriteFile(none, []byte("# no rows\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	pile := filepath.Join(repoRoot(t), "internal", "cigates", "testshard", "testdata", "race_cap_pileup")
-	b, err := os.ReadFile(filepath.Join(pile, "weights.tsv"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pileWeights := map[string]float64{}
-	for _, l := range strings.Split(string(b), "\n") {
-		if f := strings.Split(l, "\t"); len(f) == 2 && !strings.HasPrefix(l, "#") {
-			v, perr := strconv.ParseFloat(f[1], 64)
-			if perr != nil {
-				t.Fatalf("%s: row %q: %v", pile, l, perr)
+	heavierNamed := func(warns string, rows map[string]float64, ceiling float64) bool {
+		for _, l := range strings.Split(warns, "\n") {
+			if !strings.HasPrefix(l, "WARN race plan: ") || !strings.Contains(l, " over the leg weight cap on leg ") {
+				continue
 			}
-			pileWeights[f[0]] = v
+			key := strings.TrimPrefix(strings.Fields(strings.TrimPrefix(l, "WARN race plan: "))[0], "github.com/full-chaos/dev-health-ops/")
+			if rows[key] > ceiling {
+				return true
+			}
 		}
+		return false
 	}
+	none := raceNoRows(t)
+	pile := filepath.Join(repoRoot(t), "internal", "cigates", "testshard", "testdata", "race_cap_pileup")
+	pileWeights := raceTableWeights(t, filepath.Join(pile, "weights.tsv"))
 	const capRedLegs = 3
-	pileUp := []string{"GO_RACE_WEIGHTS_DIR=" + pile, "GO_RACE_BATCH_OVERLAP=3.5", "GO_RACE_APART=" + none}
-	off, _ := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=0"}, pileUp...), capRedLegs, pileWeights)
+	pileUp := []string{
+		"GO_RACE_WEIGHTS_DIR=" + pile,
+		"GO_QUALITY_SELECTION_FILE=" + filepath.Join(pile, "selection.txt"),
+		"GO_RACE_SOLO=" + none,
+		"GO_RACE_SPLITS=" + none,
+		"GO_RACE_SPLIT_WEIGHTS=" + none,
+		"GO_RACE_BATCH_OVERLAP=3.5",
+		"GO_RACE_APART=" + none,
+		"GO_RACE_PROVIDERSYNC_OFF=" + none,
+	}
+	off, _ := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=0"}, pileUp...), capRedLegs, pileWeights, true)
 	if n, worst := over(off); n == 0 {
 		t.Errorf("with the cap off (the fixed table, overlap 3.5, no apart rows, %d legs) no race leg is over %.0f s (max %.0f): the cell's red is gone, it would pass without the cap", capRedLegs, limit, worst)
 	}
-	capped, _ := guardPredictions(t, pileUp, capRedLegs, pileWeights)
+	capped, _ := guardPredictions(t, pileUp, capRedLegs, pileWeights, true)
 	if n, worst := over(capped); n > 0 {
 		t.Errorf("with the default cap (the fixed table, overlap 3.5, no apart rows, %d legs) %d race leg(s) are over %.0f s (max %.0f)", capRedLegs, n, limit, worst)
 	}
-	def, warns := guardPredictions(t, nil, races, weights)
+	const smallCap = 900
+	_, warns := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=" + strconv.Itoa(smallCap)}, pileUp...), capRedLegs, pileWeights, true)
+	if !heavierNamed(warns, pileWeights, smallCap) {
+		t.Errorf("with a %d cap (the fixed table, %d legs) no WARN line names a package heavier than the cap:\n%s", smallCap, capRedLegs, warns)
+	}
+	def, warns := guardPredictions(t, nil, races, weights, false)
 	if n, worst := over(def); n > 0 {
 		t.Errorf("with the default cap %d race leg(s) are over %.0f s (max %.0f)", n, limit, worst)
 	}
 	if strings.Contains(warns, "WARN race plan:") {
 		t.Errorf("the default cap leaves a package with no leg: %s", warns)
 	}
-	const smallCap = 400.0
-	_, warns = guardPredictions(t, []string{"GO_RACE_LEG_WEIGHT_CAP=400"}, races, weights)
-	named := false
-	for _, l := range strings.Split(warns, "\n") {
-		if !strings.HasPrefix(l, "WARN race plan: ") || !strings.Contains(l, " over the leg weight cap on leg ") {
-			continue
-		}
-		key := strings.TrimPrefix(strings.Fields(strings.TrimPrefix(l, "WARN race plan: "))[0], "github.com/full-chaos/dev-health-ops/")
-		if weights[key] > smallCap {
-			named = true
-		}
-	}
-	if !named {
-		t.Errorf("with a %v cap no WARN line names a package heavier than the cap:\n%s", smallCap, warns)
-	}
 	_, offMax := over(off)
+	_, cappedMax := over(capped)
 	_, defMax := over(def)
-	t.Logf("race legs %d: guard max %.0f s with the cap; the fixed table at %d legs: %.0f s without it", races, defMax, capRedLegs, offMax)
+	t.Logf("the fixed table at %d legs: guard max %.0f s without the cap (%.0f over %.0f), %.0f s with it (%.0f under); race legs %d: guard max %.0f s with the cap",
+		capRedLegs, offMax, offMax-limit, limit, cappedMax, limit-cappedMax, races, defMax)
 }
 
 // CHAOS-13958: the race plan knobs take only their documented values (GO_RACE_SERIAL_WEIGHTING: unset, 0, 1;

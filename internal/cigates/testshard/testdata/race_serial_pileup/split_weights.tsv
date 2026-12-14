@@ -1,0 +1,3 @@
+# The fixed table's test rows of its split package (the ci/go_race_split_weights.tsv form).
+internal/cigates/docs	TestInternalTextAllowlistAndExclusion	650
+internal/cigates/docs	TestPublishedPagesCarryNoInternalText	650

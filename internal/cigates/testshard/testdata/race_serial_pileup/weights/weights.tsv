@@ -1,0 +1,7 @@
+# A fixed race-weights table: 1 solo package and 2 parts of 650 serial, 4 batch packages of 500.
+internal/cigates/docs	1300
+internal/cigates/racescope	500
+internal/jobs/report	500
+internal/pythonparity	500
+internal/queryapi/server	500
+internal/testsupport/goldenscan/treegate	650

@@ -39,17 +39,9 @@ type TierFeature struct {
 	Enabled bool
 }
 
-// decisionOnlyFeatures are standard features a tier's default feature set
-// never holds, though Decide opens them by tier: agent_context_runtime comes
-// with the team plan through its feature_flags row (owner rule "paid plans
-// only"), while the tier defaults, and so a signed license's "features",
-// stay as the frozen Python registry printed them.
-var decisionOnlyFeatures = map[string]bool{"agent_context_runtime": true}
-
 // FeaturesForTier is get_features_for_tier: every standard feature, in
 // registry order, enabled when the tier reaches its minimum tier and it is
-// neither an explicit-purchase nor a decision-only feature. An unknown tier
-// ranks as community.
+// not an explicit-purchase feature. An unknown tier ranks as community.
 func FeaturesForTier(tier string) []TierFeature {
 	tierRank, ok := TierRank(tier)
 	if !ok {
@@ -58,7 +50,7 @@ func FeaturesForTier(tier string) []TierFeature {
 	out := make([]TierFeature, len(standardFeatures))
 	for index, feature := range standardFeatures {
 		minRank, _ := TierRank(feature.minTier)
-		out[index] = TierFeature{Key: feature.key, Enabled: tierRank >= minRank && !explicitPurchaseFeatures[feature.key] && !decisionOnlyFeatures[feature.key]}
+		out[index] = TierFeature{Key: feature.key, Enabled: tierRank >= minRank && !explicitPurchaseFeatures[feature.key]}
 	}
 	return out
 }

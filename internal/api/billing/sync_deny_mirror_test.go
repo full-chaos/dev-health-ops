@@ -72,14 +72,15 @@ func rewrittenLicenseJSON(t *testing.T, bundleFeatures string) []byte {
 }
 
 // decision is licensing.LoadState and licensing.Decide over one org_feature_overrides row (nil enabled = no row), the
-// flag row and the license JSON, the same engine the three ACR decision sites call.
+// flag row and the license JSON, the same engine the three ACR decision sites call. The flag's min_tier (team) is above
+// the community license, so no tier opens a key: the license JSON and the override row are the only openers.
 func decision(t *testing.T, feature string, overrideEnabled *bool, licenseJSON []byte) bool {
 	t.Helper()
 	var enabled any
 	if overrideEnabled != nil {
 		enabled = *overrideEnabled
 	}
-	row := stateRow{values: []any{"community", true, enabled, nil, nil, "team", licenseJSON, "team"}}
+	row := stateRow{values: []any{"team", true, enabled, nil, nil, "community", licenseJSON, "community"}}
 	state, err := licensing.LoadState(context.Background(), stateQueryer{row: row}, "00000000-0000-4000-8000-000000000001", feature, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +94,9 @@ func decision(t *testing.T, feature string, overrideEnabled *bool, licenseJSON [
 func TestSyncRewriteOfAnMCPBundleOpensAgentContextRuntimeNotAskDev(t *testing.T) {
 	licenseJSON := rewrittenLicenseJSON(t, `["git_sync", "agent_context_runtime"]`)
 	deny := false
+	if decision(t, "agent_context_runtime", nil, nil) {
+		t.Fatal("agent_context_runtime is open for a community organization with no license JSON: the rewrite would not be the opener")
+	}
 	if !decision(t, "agent_context_runtime", nil, licenseJSON) {
 		t.Fatalf("the rewrite %s does not open agent_context_runtime for an organization with no override row", licenseJSON)
 	}

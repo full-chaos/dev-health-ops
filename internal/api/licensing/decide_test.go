@@ -16,15 +16,14 @@ func baseState() State {
 	}
 }
 
-// TestDecideExplicitPurchaseFeatureNeverEnabledByTierAlone is the money
-// test for CHAOS-6244: agent_context_runtime (an EXPLICIT_PURCHASE_FEATURES
-// member) must be CLOSED with no override, even though its min_tier is
-// COMMUNITY and every org clears that bar -- the exact branch
+// TestDecideExplicitPurchaseFeatureNeverEnabledByTierAlone: an
+// EXPLICIT_PURCHASE_FEATURES member must be CLOSED with no override, even
+// for an enterprise org that clears its min_tier -- the exact branch
 // providersync's decideCanonicalIncidentFeature does not need, because
 // canonical_incident_ingestion is NOT an explicit-purchase feature.
 func TestDecideExplicitPurchaseFeatureNeverEnabledByTierAlone(t *testing.T) {
 	for _, key := range []string{
-		"agent_context_runtime", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
+		"ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
 		"acr_service_model", "platform_model_fallback",
 	} {
 		t.Run(key, func(t *testing.T) {
@@ -147,7 +146,7 @@ func TestDecideFullMatrix(t *testing.T) {
 			allowed: false, reason: ReasonGlobalDisabled,
 		},
 		{
-			name: "org override enabled, explicit-purchase feature", featureKey: "agent_context_runtime",
+			name: "org override enabled", featureKey: "agent_context_runtime",
 			state: func() State {
 				state := baseState()
 				state.OrgOverride = &Override{Enabled: true}
@@ -165,7 +164,26 @@ func TestDecideFullMatrix(t *testing.T) {
 			allowed: false, reason: ReasonOrgOverrideDisabled,
 		},
 		{
-			name: "expired org override falls back to explicit purchase required", featureKey: "agent_context_runtime",
+			name: "expired org override falls back to the tier", featureKey: "agent_context_runtime",
+			state: func() State {
+				state := baseState()
+				expiry := evaluatedAt.Add(-time.Hour)
+				state.OrgOverride = &Override{Enabled: true, ExpiresAt: &expiry}
+				return state
+			},
+			allowed: true, reason: ReasonEnabledByTier,
+		},
+		{
+			name: "org override expiring exactly at evaluation time counts as expired", featureKey: "agent_context_runtime",
+			state: func() State {
+				state := baseState()
+				state.OrgOverride = &Override{Enabled: true, ExpiresAt: &evaluatedAt}
+				return state
+			},
+			allowed: true, reason: ReasonEnabledByTier,
+		},
+		{
+			name: "expired org override falls back to explicit purchase required", featureKey: "ask_dev",
 			state: func() State {
 				state := baseState()
 				expiry := evaluatedAt.Add(-time.Hour)
@@ -175,7 +193,7 @@ func TestDecideFullMatrix(t *testing.T) {
 			allowed: false, reason: ReasonExplicitPurchaseRequired,
 		},
 		{
-			name: "org override expiring exactly at evaluation time counts as expired", featureKey: "agent_context_runtime",
+			name: "explicit-purchase org override expiring exactly at evaluation time counts as expired", featureKey: "ask_dev",
 			state: func() State {
 				state := baseState()
 				state.OrgOverride = &Override{Enabled: true, ExpiresAt: &evaluatedAt}

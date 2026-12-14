@@ -42,7 +42,7 @@ var StandardFeatures = []Feature{
 	{Key: "webhooks", Name: "Webhooks", Category: "integrations", MinTier: "team", Description: "Webhook ingestion"},
 	{Key: "customer_push_ingest", Name: "Customer Push Ingest", Category: "integrations", MinTier: "team", Description: "Customer-owned external ingestion runners"},
 	{Key: "canonical_incident_ingestion", Name: "Canonical Incident Ingestion", Category: "integrations", MinTier: "community", Description: "Canonical operational incident ingestion and consumption"},
-	{Key: "agent_context_runtime", Name: "Agent Context Runtime", Category: "integrations", MinTier: "community", Description: "Hosted evidence-backed context for authorized coding agents"},
+	{Key: "agent_context_runtime", Name: "Agent Context Runtime", Category: "integrations", MinTier: "team", Description: "Hosted evidence-backed context for authorized coding agents"},
 	{Key: "ask_dev", Name: "Ask Dev", Category: "analytics", MinTier: "community", Description: "Evidence-backed conversational interaction with Context Fabric"},
 	{Key: "ask_dev_contextual_entrypoints", Name: "Ask Dev Contextual Entrypoints", Category: "analytics", MinTier: "community", Description: "Typed Ask Dev handoffs from approved product surfaces"},
 	{Key: "ask_dev_wave_3_1", Name: "Ask Dev Wave 3.1", Category: "analytics", MinTier: "community", Description: "Server-owned question intent and named-subject preflight"},

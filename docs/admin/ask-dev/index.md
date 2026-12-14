@@ -29,7 +29,7 @@ Ask Dev needs entitlement flags, a model for the organization, and an Ask Dev se
 | Flag | What it does | Default |
 | --- | --- | --- |
 | `ask_dev` | The in-app Ask Dev layer, and admission by the Ask Dev service | Off until enabled for an organization or license |
-| `agent_context_runtime` | Hosted MCP / ACR for coding agents. A separate entitlement: it does not admit browser (chat) calls, and `ask_dev` does not grant it. A grant written for it is stored on `agent_context_runtime` | Off until enabled |
+| `agent_context_runtime` | Hosted MCP / ACR for coding agents. A separate entitlement: it does not admit browser (chat) calls, and `ask_dev` does not grant it. A grant written for it is stored on `agent_context_runtime` | On for the team and enterprise plans; a community organization needs a grant. An organization override can still turn it off |
 | `ask_dev_contextual_entrypoints` | The page-context chips on product pages | Off until enabled |
 | `ask_dev_wave_3_1` | Registered in the feature registry. No Ask Dev runtime reader for it was found on main, so enabling it has no effect on Ask Dev today | Off until enabled |
 
@@ -37,7 +37,7 @@ See [Feature flags and availability](../../reference/configuration/feature-flags
 
 ### The two gates differ
 
-For a browser call, which is what the web app makes, the Ask Dev service requires `ask_dev`. Dev Health serves `agent_context_runtime` from its own grant only, so `ask_dev` does not open hosted MCP and `agent_context_runtime` does not open the chat. The web app shows the Ask Dev button when `ask_dev` is on in its feature map. An organization that wants both the chat and hosted MCP holds both grants.
+For a browser call, which is what the web app makes, the Ask Dev service requires `ask_dev`. Dev Health serves `agent_context_runtime` from its own decision only (the plan or its own grant), so `ask_dev` does not open hosted MCP and `agent_context_runtime` does not open the chat. The web app shows the Ask Dev button when `ask_dev` is on in its feature map. An organization that wants both the chat and hosted MCP holds `ask_dev` and `agent_context_runtime` (a team or enterprise plan holds `agent_context_runtime`).
 
 ## The model
 

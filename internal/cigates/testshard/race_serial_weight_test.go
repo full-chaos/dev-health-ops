@@ -139,6 +139,7 @@ func TestTheRacePlanWeighsPartsAsSerialTimeAndKeepsEveryLegUnderTheLimit(t *test
 		"GO_RACE_SPLIT_WEIGHTS=" + filepath.Join(pile, "split_weights.tsv"),
 		"GO_QUALITY_SELECTION_FILE=" + filepath.Join(pile, "selection.txt"),
 		"GO_RACE_APART=" + raceNoRows(t),
+		"GO_RACE_PROVIDERSYNC_OFF=" + raceNoRows(t),
 		"GO_RACE_BATCH_OVERLAP=3.5",
 	}
 	pileWeights := raceTableWeights(t, filepath.Join(pile, "weights", "weights.tsv"))
@@ -248,6 +249,7 @@ func TestTheRaceLegWeightCapKeepsTheBudgetGuardAndWarnsWhenNoLegFits(t *testing.
 		"GO_RACE_SPLIT_WEIGHTS=" + none,
 		"GO_RACE_BATCH_OVERLAP=3.5",
 		"GO_RACE_APART=" + none,
+		"GO_RACE_PROVIDERSYNC_OFF=" + none,
 	}
 	off, _ := guardPredictions(t, append([]string{"GO_RACE_LEG_WEIGHT_CAP=0"}, pileUp...), capRedLegs, pileWeights, true)
 	if n, worst := over(off); n == 0 {

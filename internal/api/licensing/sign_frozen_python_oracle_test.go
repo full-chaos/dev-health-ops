@@ -1,6 +1,7 @@
 package licensing
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -14,6 +15,66 @@ import (
 
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/programoracle"
 )
+
+// The frozen Python build signed agent_context_runtime false at every tier (an explicit-purchase feature there); the
+// owner rule "paid plans only" makes a team or enterprise license say true. acrTrue and acrFalse are the two spellings
+// of that member in a signed payload (compact JSON, hashform.ModelV1).
+const (
+	acrTrue  = `"agent_context_runtime":true`
+	acrFalse = `"agent_context_runtime":false`
+)
+
+// frozenAcrTwin is the named divergence of the signed-license goldens: the Go-signed license with agent_context_runtime
+// false in its payload, signed again with the same seed (Ed25519 is deterministic). It is the license the frozen build
+// signed, so every other byte of the Go license still compares with the frozen digest.
+func frozenAcrTwin(t *testing.T, seedB64, license string) string {
+	t.Helper()
+	payloadB64, _, ok := strings.Cut(license, ".")
+	payload, err := base64.StdEncoding.DecodeString(payloadB64)
+	if !ok || err != nil {
+		t.Fatalf("license %q is not payload.signature: %v", license, err)
+	}
+	switch strings.Count(string(payload), acrTrue) {
+	case 0:
+		return license
+	case 1:
+	default:
+		t.Fatalf("payload %s holds agent_context_runtime more than once", payload)
+	}
+	seed, err := pythonB64Decode(seedB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frozen := []byte(strings.Replace(string(payload), acrTrue, acrFalse, 1))
+	return base64.StdEncoding.EncodeToString(frozen) + "." + base64.StdEncoding.EncodeToString(ed25519.Sign(ed25519.NewKeyFromSeed(seed), frozen))
+}
+
+// TestSignedLicenseCarriesAgentContextRuntimeByPlan pins the new value the
+// frozen comparisons set aside: a team or enterprise license says
+// agent_context_runtime true, a community license false.
+func TestSignedLicenseCarriesAgentContextRuntimeByPlan(t *testing.T) {
+	zero := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	for tier, want := range map[string]bool{"community": false, "team": true, "enterprise": true} {
+		license, err := SignLicense(zero, LicenseRequest{OrgID: "o", Tier: tier, IssuedAt: 1790000000, LicenseID: "l"})
+		if err != nil {
+			t.Fatalf("%s: %v", tier, err)
+		}
+		payloadB64, _, _ := strings.Cut(license, ".")
+		raw, err := base64.StdEncoding.DecodeString(payloadB64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload struct {
+			Features map[string]bool `json:"features"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := payload.Features["agent_context_runtime"]; !ok || got != want {
+			t.Errorf("%s license: agent_context_runtime = %v (present %v), want %v", tier, got, ok, want)
+		}
+	}
+}
 
 // digestOf is the digest a golden holds for text.
 func digestOf(text string) textDigest {
@@ -119,7 +180,7 @@ func TestSignLicenseMatchesFrozenPython(t *testing.T) {
 		}
 		digests[index] = digest
 	}
-	mismatches, signed := 0, 0
+	mismatches, signed, twinned := 0, 0, 0
 	for index, c := range cases {
 		licenseID := c.licenseID
 		if licenseID == "" {
@@ -139,9 +200,13 @@ func TestSignLicenseMatchesFrozenPython(t *testing.T) {
 			}
 		case err == nil && !pythonRefused:
 			signed++
-			if digestOf(got) != *digests[index] {
+			frozen := frozenAcrTwin(t, c.key, got)
+			if frozen != got {
+				twinned++
+			}
+			if digestOf(frozen) != *digests[index] {
 				mismatches++
-				t.Errorf("case %d %+v: the Go license is not the Python license:\n go     %s (%+v)\n python %+v", index, c, got, digestOf(got), *digests[index])
+				t.Errorf("case %d %+v: the Go license (agent_context_runtime as frozen) is not the Python license:\n go     %s (%+v)\n python %+v", index, c, frozen, digestOf(frozen), *digests[index])
 			}
 		default:
 			mismatches++
@@ -150,6 +215,9 @@ func TestSignLicenseMatchesFrozenPython(t *testing.T) {
 	}
 	if signed < 60 {
 		t.Fatalf("only %d cases signed on both planes; the comparison measured too little", signed)
+	}
+	if twinned == 0 {
+		t.Fatal("no Go license held agent_context_runtime true: the frozen twin set nothing aside")
 	}
 	t.Logf("%d cases, %d signed on both planes, %d mismatches", len(cases), signed, mismatches)
 }
@@ -269,6 +337,7 @@ func TestBigDurationLicensesAreThePythonLicensesAndPythonAcceptsThem(t *testing.
 			t.Fatalf("%s days: %v", d, err)
 		}
 		answer := answers[index]
+		license = frozenAcrTwin(t, zero, license)
 		if digestOf(license) != answer.digest {
 			t.Errorf("%s days: the Go-signed license is not the Python-signed license: go %s (%+v), python %+v", d, license, digestOf(license), answer.digest)
 		}

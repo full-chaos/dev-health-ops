@@ -263,6 +263,38 @@ func compareBundles(t *testing.T, got, want []bundleResult, wantName string) {
 	}
 }
 
+// The frozen build signed agent_context_runtime false at every tier (an explicit-purchase feature there); the owner
+// rule "paid plans only" makes a team or enterprise license say true. acrTrue and acrFalse are its two spellings in a
+// printed license's layout and fields lines (compact JSON).
+const (
+	acrTrue  = `"agent_context_runtime":true`
+	acrFalse = `"agent_context_runtime":false`
+)
+
+// frozenAcrStdout is the named divergence of a printed license: a Go license of a team or enterprise tier must say
+// agent_context_runtime true in its layout and its fields line (any other tier never), and the comparison reads both
+// as false, so every other byte of the step still compares with the frozen output.
+func frozenAcrStdout(t *testing.T, step bundleResult) string {
+	t.Helper()
+	if !strings.HasPrefix(step.Stdout, "signature valid=") {
+		return step.Stdout
+	}
+	tier := ""
+	for index, arg := range step.Args {
+		if arg == "--tier" && index+1 < len(step.Args) {
+			tier = strings.ToLower(step.Args[index+1])
+		}
+	}
+	want := 0
+	if tier == "team" || tier == "enterprise" {
+		want = 2
+	}
+	if got := strings.Count(step.Stdout, acrTrue); got != want {
+		t.Errorf("step %s: the printed license says agent_context_runtime true %d times, want %d", strings.Join(step.Args, " "), got, want)
+	}
+	return strings.ReplaceAll(step.Stdout, acrTrue, acrFalse)
+}
+
 // TestBundlesMatchTheFrozenPythonOutput runs the script and compares every step (exit, stdout, the rows
 // left) with what the REAL `dev-hops admin licenses|bundles` verbs did. The answers were executed once on
 // adminPythonBuild and are frozen in testdata/golden/bundles.json; the script is part of the golden's key. A printed license is stored in its normalized form
@@ -282,7 +314,18 @@ func TestBundlesMatchTheFrozenPythonOutput(t *testing.T) {
 	if err := json.Unmarshal(raw, &frozen); err != nil {
 		t.Fatal(err)
 	}
-	compareBundles(t, bundleSession(t), frozen, "frozen Python")
+	got := bundleSession(t)
+	twinned := 0
+	for index := range got {
+		if frozenStdout := frozenAcrStdout(t, got[index]); frozenStdout != got[index].Stdout {
+			got[index].Stdout = frozenStdout
+			twinned++
+		}
+	}
+	if twinned == 0 {
+		t.Fatal("no printed license held agent_context_runtime true: the named divergence set nothing aside")
+	}
+	compareBundles(t, got, frozen, "frozen Python")
 	created, refused := 0, 0
 	for _, item := range frozen {
 		if strings.HasPrefix(item.Stdout, "Created") || strings.HasPrefix(item.Stdout, "Assigned") || strings.HasPrefix(item.Stdout, "signature valid=true") {

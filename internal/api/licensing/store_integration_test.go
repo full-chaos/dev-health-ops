@@ -23,10 +23,9 @@ func schemaFor(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 }
 
 // TestPostgresStoreDecideEndToEnd proves the real query against a real
-// Postgres for an explicit-purchase feature (agent_context_runtime): org
-// registered/enabled with no override must be CLOSED, and an org override
-// enables it -- the property CHAOS-6244 exists to prove, now against the
-// shared engine every future route reuses.
+// Postgres for agent_context_runtime: the migrated row opens it for a team or
+// enterprise plan and not for a community one; registered/enabled with no
+// override a community org is CLOSED, and an org override enables it.
 func TestPostgresStoreDecideEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -47,6 +46,39 @@ func TestPostgresStoreDecideEndToEnd(t *testing.T) {
 	}
 	defer pool.Close()
 	schemaFor(ctx, t, pool)
+
+	// The migrated row is the tier bar Decide reads: min_tier team (migration 0177).
+	t.Run("migrated row: a team or enterprise plan holds it, a community plan does not", func(t *testing.T) {
+		var minTier string
+		if err := pool.QueryRow(ctx, `SELECT min_tier FROM feature_flags WHERE key = 'agent_context_runtime'`).Scan(&minTier); err != nil {
+			t.Fatal(err)
+		}
+		if minTier != "team" {
+			t.Fatalf("migrated agent_context_runtime min_tier = %q, want team", minTier)
+		}
+		store := PostgresStore{Pool: pool, Now: func() time.Time { return evaluatedAt }}
+		for _, plan := range []struct {
+			tier    string
+			allowed bool
+			reason  string
+		}{
+			{"community", false, ReasonTierRequired},
+			{"team", true, ReasonEnabledByTier},
+			{"enterprise", true, ReasonEnabledByTier},
+		} {
+			org := uuid.NewString()
+			pgseed.Org(ctx, t, pool, org, plan.tier)
+			decision, err := store.Decide(ctx, org, "agent_context_runtime")
+			if err != nil {
+				t.Fatalf("%s: unexpected error: %v", plan.tier, err)
+			}
+			if decision.Allowed != plan.allowed || decision.Reason != plan.reason {
+				t.Errorf("%s org, no grant: {Allowed:%v Reason:%q}, want {Allowed:%v Reason:%q}",
+					plan.tier, decision.Allowed, decision.Reason, plan.allowed, plan.reason)
+			}
+		}
+	})
+
 	// The migrations already register agent_context_runtime as a feature flag. This test walks
 	// the unregistered -> registered -> overridden transitions, so it starts from the state
 	// before the flag existed; the hand-written schema hid that the flag is pre-seeded.
@@ -69,18 +101,18 @@ func TestPostgresStoreDecideEndToEnd(t *testing.T) {
 
 	pgseed.Org(ctx, t, pool, orgID, "community")
 	featureID := uuid.NewString()
-	pgseed.FeatureFlag(ctx, t, pool, featureID, "agent_context_runtime", "community", true)
+	pgseed.FeatureFlag(ctx, t, pool, featureID, "agent_context_runtime", "team", true)
 
-	t.Run("registered, enabled, no override: explicit purchase required", func(t *testing.T) {
+	t.Run("registered, enabled, no override: a community organization needs the team plan", func(t *testing.T) {
 		decision, err := store.Decide(ctx, orgID, "agent_context_runtime")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if decision.Allowed {
-			t.Fatal("Allowed = true, want false: no override exists and agent_context_runtime is explicit-purchase")
+			t.Fatal("Allowed = true, want false: no override exists and the community plan is below min_tier team")
 		}
-		if decision.Reason != ReasonExplicitPurchaseRequired {
-			t.Fatalf("Reason = %q, want %q", decision.Reason, ReasonExplicitPurchaseRequired)
+		if decision.Reason != ReasonTierRequired {
+			t.Fatalf("Reason = %q, want %q", decision.Reason, ReasonTierRequired)
 		}
 	})
 

@@ -22,7 +22,7 @@ import (
 // CHAOS-14926 (owner decision on CHAOS-14922: hosted MCP and Ask Dev are two entitlements): the entitlement route's
 // agent_context_runtime is the agent_context_runtime grant only, decided through the real licensing read on migrated
 // tables: each org holds an org override for none, one or both keys. ask_dev alone does not open it. The route body
-// carries the same value.
+// carries the same value. Those orgs are on the community plan; a team org with no override holds it by its plan.
 func TestPostgresEntitlementStoreLookupFollowsTheAgentContextRuntimeGrantOnly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -84,4 +84,25 @@ func TestPostgresEntitlementStoreLookupFollowsTheAgentContextRuntimeGrantOnly(t 
 			}
 		})
 	}
+	t.Run("team plan, no override: agent_context_runtime comes with the plan", func(t *testing.T) {
+		org := uuid.NewString()
+		pgseed.Org(ctx, t, pool, org, "team")
+		got, err := store.Lookup(ctx, org)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.AgentContextRuntime {
+			t.Fatal("AgentContextRuntime = false for a team org with no override, want true by its plan")
+		}
+		response, err := getAuthed(server.URL + "/api/v1/internal/acr/entitlements/" + org)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		want := fmt.Sprintf(`"org_id":%q,"agent_context_runtime":true,`, org)
+		if response.StatusCode != http.StatusOK || !strings.Contains(string(raw), want) {
+			t.Fatalf("status %d body %s, want 200 with %s", response.StatusCode, raw, want)
+		}
+	})
 }

@@ -16,6 +16,17 @@ import (
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
 )
 
+// featureFlagsListPath is the superuser feature-flags list route.
+const featureFlagsListPath = "/api/v1/admin/feature-flags"
+
+// planTierFlagGo is the agent_context_runtime row of a feature-flags list at min_tier team (migration 0177, owner rule
+// "paid plans only"); the frozen Python plane listed it at community (planTierFlagFrozen). Inspect requires Go's lists
+// to hold team, the comparison reads it as community, and the rest of every row still compares.
+const (
+	planTierFlagGo     = `"key":"agent_context_runtime","name":"Agent Context Runtime","description":null,"category":"integrations","min_tier":"team"`
+	planTierFlagFrozen = `"key":"agent_context_runtime","name":"Agent Context Runtime","description":null,"category":"integrations","min_tier":"community"`
+)
+
 // TestGovernanceRoutesVenueOracle is the venue-oracle proof for the
 // governance admin routes: audit logs, feature flags and overrides, the IP
 // allowlist, and platform stats. The real Python api and the Go api answer
@@ -443,6 +454,7 @@ VALUES ($1, $2, (SELECT id FROM feature_flags ORDER BY key LIMIT 1), true, NULL,
 	}
 
 	pin := venueoracle.OpenGoPin(t, venueoracle.GoPinSpec{Path: "testdata/governance/governance.go-pin.json", SHA256: governancePinSHA256, Ruling: governanceRuling})
+	planTierListsInspected := 0
 	var createdLedger createdByLedger
 	users := map[string]uuid.UUID{"ent": adminEnt, "comm": adminComm, "ovr": adminOvr, "tier": adminTier, "bogus": adminBogus, "none": adminNoLicense}
 	receipt := venueoracle.Diff(t, goBase, compared, pythonCompared, venueoracle.DiffOptions{
@@ -468,6 +480,12 @@ VALUES ($1, $2, (SELECT id FROM feature_flags ORDER BY key LIMIT 1), true, NULL,
 		// checked here instead: the Go response must carry a valid UUID that
 		// names the row it inserted.
 		Inspect: func(request venueoracle.Request, response venueoracle.Response) {
+			if request.Method == "GET" && request.Path == featureFlagsListPath && response.Status == 200 {
+				planTierListsInspected++
+				if !strings.Contains(response.Body, planTierFlagGo) {
+					t.Errorf("%s: the agent_context_runtime row does not hold min_tier team: %s", request.Name, response.Body)
+				}
+			}
 			table := ""
 			switch {
 			case request.Method == "POST" && strings.HasSuffix(request.Path, "/ip-allowlist"):
@@ -502,6 +520,7 @@ VALUES ($1, $2, (SELECT id FROM feature_flags ORDER BY key LIMIT 1), true, NULL,
 			}
 		},
 		Normalize: func(request venueoracle.Request, body string) string {
+			body = strings.Replace(body, planTierFlagGo, planTierFlagFrozen, 1)
 			body = blankCreatedBy(body)
 			body = normalizeAuditLogDisplayNames(t, request, body)
 			if strings.HasPrefix(request.Name, "W ") {
@@ -511,6 +530,9 @@ VALUES ($1, $2, (SELECT id FROM feature_flags ORDER BY key LIMIT 1), true, NULL,
 		},
 	})
 	t.Log(receipt)
+	if planTierListsInspected == 0 {
+		t.Error("no feature-flags list was inspected for the agent_context_runtime min_tier")
+	}
 	venueoracle.FinishPins(t, pin)
 	createdLedger.verifyThenReset(t, ctx, venue.AdminURI(t, venue.GoDB), "org_ip_allowlist")
 

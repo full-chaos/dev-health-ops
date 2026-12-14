@@ -166,7 +166,7 @@ func TestVerifierMatchesFrozenPythonLicenseValidator(t *testing.T) {
 	// (its text arrives only after the sign step, so these are built from a
 	// Go-signed twin: licensing.SignLicense is byte-identical to sign_license,
 	// pinned by TestSignLicenseMatchesLivePython).
-	good := key.license(t, "enterprise", issued, 365)
+	good := frozenAcrTwin(t, key.seedB64(), key.license(t, "enterprise", issued, 365))
 	payloadB64, signatureB64, _ := strings.Cut(good, ".")
 	payload, _ := base64.StdEncoding.DecodeString(payloadB64)
 	signature, _ := base64.StdEncoding.DecodeString(signatureB64)
@@ -267,9 +267,15 @@ func TestVerifierMatchesFrozenPythonLicenseValidator(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sign case %d: %v", index, err)
 		}
+		// The Go license of a team or enterprise plan says agent_context_runtime true, and its verifier reads it so.
+		signer := keys[index/(len(signs)/len(keys))]
+		if wantACR := s.tier != "community"; !strings.Contains(goJudgement(signer.publicB64(), text, s.issued), fmt.Sprintf("%q:%v", "agent_context_runtime", wantACR)) {
+			t.Errorf("sign case %d (%s): the verified Go license does not hold agent_context_runtime %v", index, s.tier, wantACR)
+		}
+		text = frozenAcrTwin(t, s.seed, text)
 		sum := sha256.Sum256([]byte(text))
 		if hex.EncodeToString(sum[:]) != answer.Signed[index].SHA256 || len(text) != answer.Signed[index].Length {
-			t.Fatalf("sign case %d (%s, %d days): the Go-signed license is not the Python-signed license (go %s, length %d; python sha256 %s, length %d)",
+			t.Fatalf("sign case %d (%s, %d days): the Go-signed license (agent_context_runtime as frozen) is not the Python-signed license (go %s, length %d; python sha256 %s, length %d)",
 				index, s.tier, s.days, text, len(text), answer.Signed[index].SHA256, answer.Signed[index].Length)
 		}
 		signedTexts[index] = text
@@ -316,6 +322,33 @@ var verifierGoldens = programoracle.Set{
 	Pins: map[string]string{
 		"license-verifier.golden.json": "ef24930f4da7843b34874367780476a43350c2f7df1442641e766f2921fe6d69",
 	},
+}
+
+// frozenAcrTwin is the named divergence of the Go-signed twins: the frozen build signed agent_context_runtime false at
+// every tier (an explicit-purchase feature there), and the owner rule "paid plans only" makes a team or enterprise
+// license say true. The twin is the Go license with that one member false, signed again with the same seed (Ed25519 is
+// deterministic): the license the frozen build signed, so every other byte still compares and the frozen judgements
+// still read the same text.
+func frozenAcrTwin(t *testing.T, seedB64, license string) string {
+	t.Helper()
+	const acrTrue, acrFalse = `"agent_context_runtime":true`, `"agent_context_runtime":false`
+	payloadB64, _, ok := strings.Cut(license, ".")
+	payload, err := base64.StdEncoding.DecodeString(payloadB64)
+	if !ok || err != nil {
+		t.Fatalf("license %q is not payload.signature: %v", license, err)
+	}
+	switch strings.Count(string(payload), acrTrue) {
+	case 0:
+		return license
+	case 1:
+	default:
+		t.Fatalf("payload %s holds agent_context_runtime more than once", payload)
+	}
+	seed, err := base64.StdEncoding.DecodeString(seedB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return testKey{seed: seed}.signRaw([]byte(strings.Replace(string(payload), acrTrue, acrFalse, 1)))
 }
 
 // goJudgement is Install's verification for one pair, in the oracle's shape.

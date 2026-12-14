@@ -37,6 +37,21 @@ func TestSeedRefusesBeforeConnecting(t *testing.T) {
 	}
 }
 
+// TestAgentContextRuntimeSeedsAtTheTeamTier pins the value the frozen-registry
+// comparisons set aside: agent_context_runtime comes with the team plan
+// (owner rule "paid plans only"), so its seeded row is at team.
+func TestAgentContextRuntimeSeedsAtTheTeamTier(t *testing.T) {
+	for _, feature := range StandardFeatures {
+		if feature.Key == "agent_context_runtime" {
+			if feature.MinTier != "team" {
+				t.Fatalf("agent_context_runtime MinTier = %q, want team", feature.MinTier)
+			}
+			return
+		}
+	}
+	t.Fatal("StandardFeatures holds no agent_context_runtime row")
+}
+
 // Every key is unique, and every category and tier is one the Python enums
 // define.
 func TestStandardFeaturesAreWellFormed(t *testing.T) {

@@ -76,6 +76,10 @@ func newGrantFixture(t *testing.T) *grantFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.conn.Close(context.Background()) })
+	// The copy's classification has no tier path: it predates the owner rule that agent_context_runtime comes with a
+	// paid plan. A min_tier above every tier these cells seed keeps the engine's tier path closed, so the cells compare
+	// grants with grants; the copy reads min_tier only as a valid tier.
+	f.exec(t, "UPDATE public.feature_flags SET min_tier = 'enterprise' WHERE key = $1", legacyKey)
 	return f
 }
 

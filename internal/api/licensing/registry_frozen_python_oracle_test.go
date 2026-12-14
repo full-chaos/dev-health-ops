@@ -16,6 +16,13 @@ import (
 // The frozen answer must not hold them, so this allowance cannot hide a drift.
 var goOnlyDecisionKeys = map[string]bool{"acr_service_model": true, "platform_model_fallback": true}
 
+// planTierFeatures are tier features the frozen build enabled at no tier
+// (agent_context_runtime was an explicit-purchase feature there) and the owner
+// rule "paid plans only" enables from the tier named here. The frozen answer
+// must hold false at every tier and Go true exactly from that tier, so the
+// allowance cannot hide a drift; every other feature compares as before.
+var planTierFeatures = map[string]string{"agent_context_runtime": TierTeam}
+
 // TestTierFeaturesMatchFrozenPython holds the Go registry, limits and
 // decision keys to the frozen Python ones, value and order.
 func TestTierFeaturesMatchFrozenPython(t *testing.T) {
@@ -37,6 +44,15 @@ func TestTierFeaturesMatchFrozenPython(t *testing.T) {
 			t.Fatalf("%s: %d features, python %d", tier, len(got), len(want.Features[tier]))
 		}
 		for index, feature := range got {
+			frozen := want.Features[tier][index]
+			if from, planned := planTierFeatures[feature.Key]; planned && feature.Key == frozen[0] {
+				tierRank, _ := TierRank(tier)
+				fromRank, _ := TierRank(from)
+				if frozen[1] != false || feature.Enabled != (tierRank >= fromRank) {
+					t.Errorf("%s #%d: go %v, python %v; want python false and go enabled from %s", tier, index, feature, frozen, from)
+				}
+				continue
+			}
 			if feature.Key != want.Features[tier][index][0] || feature.Enabled != want.Features[tier][index][1] {
 				t.Errorf("%s #%d: go %v, python %v", tier, index, feature, want.Features[tier][index])
 			}

@@ -326,6 +326,9 @@ func TestVenueOracleBillingLedger(t *testing.T) {
 				t.Fatalf("frozen python answer %q holds %s, so it is not Go-only", requests[index].Name, key)
 			}
 		}
+		if planAcrEntitlement(requests[index], answer.Body) && !strings.Contains(answer.Body, `"agent_context_runtime":false`) {
+			t.Fatalf("frozen python answer %q of a team or enterprise plan does not hold agent_context_runtime false", requests[index].Name)
+		}
 	}
 	// The reconciliation must have read the fake Stripe lists: a
 	// comparison of two empty Stripe sides would also read SAME.
@@ -340,7 +343,7 @@ func TestVenueOracleBillingLedger(t *testing.T) {
 		"reconcile: all orgs": {`"stripe_id":"in_B1","field":"status","local_value":"void","stripe_value":"uncollectible"`,
 			`"stripe_id":"sub_C","field":"status","local_value":"active","stripe_value":null`, `"sub_stripe_only"`, `"re_stripe_only"`},
 	}
-	inspected, entitlementsInspected, stripeFailures := 0, 0, 0
+	inspected, entitlementsInspected, stripeFailures, planAcrInspected := 0, 0, 0, 0
 	var orglessRefused []string
 	pin := venueoracle.OpenGoPin(t, venueoracle.GoPinSpec{Path: "testdata/billing-ledger.go-pin.json", SHA256: ledgerPinSHA256, Ruling: overflowPageRuling})
 	// The two other non-member rows ("ent: token names another org", "ent: token org without membership") compare to
@@ -360,8 +363,11 @@ func TestVenueOracleBillingLedger(t *testing.T) {
 		// The Python answers are reduced before Diff, so the lengths of the reduced and the
 		// original Stripe 502 bodies differ; the raw Go body is checked in Inspect.
 		SkipContentLength: func(request venueoracle.Request) bool { return request.Name == "void: stripe fails" },
-		Normalize: func(_ venueoracle.Request, body string) string {
+		Normalize: func(request venueoracle.Request, body string) string {
 			dropped, _ := dropGoOnlyFeature(normalize(body))
+			if planAcrEntitlement(request, dropped) {
+				dropped = strings.Replace(dropped, `"agent_context_runtime":true`, `"agent_context_runtime":false`, 1)
+			}
 			return dropped
 		},
 		Inspect: func(request venueoracle.Request, goResponse venueoracle.Response) {
@@ -371,6 +377,12 @@ func TestVenueOracleBillingLedger(t *testing.T) {
 				stripeFailures++
 				if goResponse.Status != 502 || strings.TrimSpace(goResponse.Body) != `{"detail":"Failed to void invoice"}` {
 					t.Errorf("%s: go answered %d %s, want 502 with the fixed lead and no Stripe text", request.Name, goResponse.Status, goResponse.Body)
+				}
+			}
+			if goResponse.Status == 200 && planAcrEntitlement(request, goResponse.Body) {
+				planAcrInspected++
+				if !strings.Contains(goResponse.Body, `"agent_context_runtime":true`) {
+					t.Errorf("%s: the entitlements of a team or enterprise plan lack agent_context_runtime true: %s", request.Name, goResponse.Body)
 				}
 			}
 			if strings.HasPrefix(request.Name, "ent: ") && goResponse.Status == 200 {
@@ -399,6 +411,9 @@ func TestVenueOracleBillingLedger(t *testing.T) {
 	}
 	if entitlementsInspected == 0 {
 		t.Error("no go entitlements answer was inspected for the Go-only member")
+	}
+	if planAcrInspected == 0 {
+		t.Error("no entitlements answer of a team or enterprise plan was inspected for agent_context_runtime")
 	}
 	if inspected != len(reconcileWants) {
 		t.Errorf("inspected %d reconcile answers, want %d", inspected, len(reconcileWants))
@@ -442,6 +457,24 @@ func TestVenueOracleBillingLedger(t *testing.T) {
 	t.Log("\n" + receipt)
 	venueoracle.FinishPins(t, pin)
 	golden.Finish(t)
+}
+
+// planAcrTiers mark an entitlements answer for a team or enterprise plan. agent_context_runtime comes with those plans
+// (owner rule "paid plans only"), where the frozen Python build answered it false as an explicit-purchase feature. Such
+// a Go answer must hold it true (Inspect) and the frozen one false (checked before Diff); the comparison then reads the
+// Go value as false, and every other answer compares as it is.
+var planAcrTiers = []string{`"tier":"team"`, `"tier":"enterprise"`}
+
+func planAcrEntitlement(request venueoracle.Request, body string) bool {
+	if !strings.HasPrefix(request.Name, "ent: ") {
+		return false
+	}
+	for _, tier := range planAcrTiers {
+		if strings.Contains(body, tier) {
+			return true
+		}
+	}
+	return false
 }
 
 // goOnlyEntitlementKeys are decision keys added after the frozen Python build

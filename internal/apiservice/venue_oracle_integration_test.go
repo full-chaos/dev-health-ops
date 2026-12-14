@@ -128,6 +128,12 @@ func TestVenueOracleProtectedRoutes(t *testing.T) {
 	requests := venueRequests(seed, venue.Tokens)
 	var receipt strings.Builder
 	pythonResponses := golden.Python(t, venue, requests)
+	for index, answer := range pythonResponses {
+		if planAcrEntitlement(requests[index], answer.Body) && !strings.Contains(answer.Body, `"agent_context_runtime":false`) {
+			t.Fatalf("frozen answer %q of a team or enterprise plan does not hold agent_context_runtime false", requests[index].Name)
+		}
+	}
+	planAcrInspected := 0
 	golden.RetireRows(t, "python provider requests", teamsRuling)
 	var orglessRefused []string
 	var goStreamDeltas []requestEntries
@@ -149,6 +155,12 @@ func TestVenueOracleProtectedRoutes(t *testing.T) {
 		// exception for it.
 		Normalize: normalizeProtected,
 		Inspect: func(request venueoracle.Request, goResponse venueoracle.Response) {
+			if goResponse.Status == http.StatusOK && planAcrEntitlement(request, goResponse.Body) {
+				planAcrInspected++
+				if !strings.Contains(goResponse.Body, `"agent_context_runtime":true`) {
+					t.Errorf("%s: the entitlements of a team or enterprise plan lack agent_context_runtime true: %s", request.Name, goResponse.Body)
+				}
+			}
 			if strings.HasPrefix(request.Name, "report: ") && goResponse.Status == http.StatusOK {
 				assertPerTableCounts(t, ctx, venue.AdminURI(t, venue.GoDB), goResponse.Body)
 			}
@@ -174,6 +186,9 @@ func TestVenueOracleProtectedRoutes(t *testing.T) {
 	}))
 	if len(orglessRefused) != 2 {
 		t.Errorf("org-less refusals declared: %v, want exactly 2", orglessRefused)
+	}
+	if planAcrInspected == 0 {
+		t.Error("no entitlements answer of a team or enterprise plan was inspected for agent_context_runtime")
 	}
 	// publicRowRuling: the stranger-org telemetry event Go accepts lands on no stream (it is dropped).
 	for _, delta := range goStreamDeltas {
@@ -595,7 +610,31 @@ func pinMark(same bool) string {
 	return "PIN-DIFF"
 }
 
+// licensingEntitlementsPath is the licensing entitlements route the "ent:" requests read.
+const licensingEntitlementsPath = "/api/v1/licensing/entitlements/"
+
+// planAcrTiers mark an entitlements answer for a team or enterprise plan. agent_context_runtime comes with those plans
+// (owner rule "paid plans only"), where the frozen Python build answered it false as an explicit-purchase feature. Such
+// a Go answer must hold it true (Inspect) and the frozen one false (checked before Diff); the comparison then reads the
+// Go value as false, and every other answer compares as it is.
+var planAcrTiers = []string{`"tier":"team"`, `"tier":"enterprise"`}
+
+func planAcrEntitlement(request venueoracle.Request, body string) bool {
+	if !strings.HasPrefix(request.Path, licensingEntitlementsPath) {
+		return false
+	}
+	for _, tier := range planAcrTiers {
+		if strings.Contains(body, tier) {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeProtected(request venueoracle.Request, body string) string {
+	if planAcrEntitlement(request, body) {
+		body = strings.Replace(body, `"agent_context_runtime":true`, `"agent_context_runtime":false`, 1)
+	}
 	body = normalizeRuled(body)
 	body = timestampFieldPattern.ReplaceAllString(body, `"$1":"<time>"`)
 	body = importedDiscoveredAtPattern.ReplaceAllString(body, `"discovered_at":"<time>"`)

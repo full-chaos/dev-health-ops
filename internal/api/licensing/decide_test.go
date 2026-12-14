@@ -16,18 +16,22 @@ func baseState() State {
 	}
 }
 
-// TestDecideExplicitPurchaseFeatureNeverEnabledByTierAlone is the money
-// test for CHAOS-6244: agent_context_runtime (an EXPLICIT_PURCHASE_FEATURES
-// member) must be CLOSED with no override, even though its min_tier is
-// COMMUNITY and every org clears that bar -- the exact branch
+// TestDecideExplicitPurchaseFeatureNeverEnabledByTierAlone: an
+// EXPLICIT_PURCHASE_FEATURES member must be CLOSED with no override, even
+// for an enterprise org that clears its min_tier -- the exact branch
 // providersync's decideCanonicalIncidentFeature does not need, because
 // canonical_incident_ingestion is NOT an explicit-purchase feature.
 func TestDecideExplicitPurchaseFeatureNeverEnabledByTierAlone(t *testing.T) {
-	for _, key := range []string{"agent_context_runtime", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1"} {
+	for _, key := range []string{
+		"ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
+		"acr_service_model", "platform_model_fallback",
+	} {
 		t.Run(key, func(t *testing.T) {
-			decision := Decide(key, baseState())
+			state := baseState()
+			state.OrgTier = "enterprise"
+			decision := Decide(key, state)
 			if decision.Allowed || decision.Reason != ReasonExplicitPurchaseRequired {
-				t.Fatalf("Decide(%q, base) = {Allowed:%v Reason:%q}, want closed explicit_purchase_required",
+				t.Fatalf("Decide(%q, enterprise org) = {Allowed:%v Reason:%q}, want closed explicit_purchase_required",
 					key, decision.Allowed, decision.Reason)
 			}
 		})
@@ -44,6 +48,77 @@ func TestDecideNonExplicitPurchaseFeatureEnabledByTier(t *testing.T) {
 	decision := Decide("canonical_incident_ingestion", baseState())
 	if !decision.Allowed || decision.Reason != ReasonEnabledByTier {
 		t.Fatalf("decision = %+v, want enabled_by_tier", decision)
+	}
+}
+
+// TestAgentContextRuntimeComesWithAPaidPlan pins the owner rule "paid plans
+// only": agent_context_runtime opens by tier for team and enterprise orgs,
+// stays closed for community orgs, and an org or license grant still opens
+// it (and an org deny still closes it) at any tier.
+func TestAgentContextRuntimeComesWithAPaidPlan(t *testing.T) {
+	enabled := true
+	tests := []struct {
+		name            string
+		orgTier         string
+		orgOverride     *Override
+		licenseOverride *bool
+		allowed         bool
+		reason          string
+	}{
+		{name: "team org, no override", orgTier: "team", allowed: true, reason: ReasonEnabledByTier},
+		{name: "enterprise org, no override", orgTier: "enterprise", allowed: true, reason: ReasonEnabledByTier},
+		{name: "community org, no override", orgTier: "community", allowed: false, reason: ReasonTierRequired},
+		{
+			name: "community org, active enabled org override", orgTier: "community",
+			orgOverride: &Override{Enabled: true}, allowed: true, reason: ReasonEnabledByOrgOverride,
+		},
+		{
+			name: "community org, license override true", orgTier: "community",
+			licenseOverride: &enabled, allowed: true, reason: ReasonEnabledByLicenseOverride,
+		},
+		{
+			name: "team org, active disabled org override", orgTier: "team",
+			orgOverride: &Override{Enabled: false}, allowed: false, reason: ReasonOrgOverrideDisabled,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			state := baseState()
+			state.MinTier, state.OrgTier = "team", test.orgTier
+			state.OrgOverride, state.LicenseOverride = test.orgOverride, test.licenseOverride
+			decision := Decide("agent_context_runtime", state)
+			if decision.Allowed != test.allowed || decision.Reason != test.reason {
+				t.Fatalf("Decide(\"agent_context_runtime\", %s) = {Allowed:%v Reason:%q}, want {Allowed:%v Reason:%q}",
+					test.name, decision.Allowed, decision.Reason, test.allowed, test.reason)
+			}
+		})
+	}
+}
+
+func TestAgentContextRuntimeRegistryTierIsTeam(t *testing.T) {
+	minTier := ""
+	for _, feature := range standardFeatures {
+		if feature.key == "agent_context_runtime" {
+			minTier = feature.minTier
+		}
+	}
+	if minTier != "team" {
+		t.Errorf("registry min_tier of agent_context_runtime = %q, want %q", minTier, "team")
+	}
+	for _, tier := range []struct {
+		name string
+		want bool
+	}{{"community", false}, {"team", true}, {"enterprise", true}} {
+		got, found := false, false
+		for _, feature := range FeaturesForTier(tier.name) {
+			if feature.Key == "agent_context_runtime" {
+				got, found = feature.Enabled, true
+			}
+		}
+		if !found || got != tier.want {
+			t.Errorf("FeaturesForTier(%q) agent_context_runtime = {found:%v enabled:%v}, want {found:true enabled:%v}",
+				tier.name, found, got, tier.want)
+		}
 	}
 }
 
@@ -71,7 +146,7 @@ func TestDecideFullMatrix(t *testing.T) {
 			allowed: false, reason: ReasonGlobalDisabled,
 		},
 		{
-			name: "org override enabled, explicit-purchase feature", featureKey: "agent_context_runtime",
+			name: "org override enabled", featureKey: "agent_context_runtime",
 			state: func() State {
 				state := baseState()
 				state.OrgOverride = &Override{Enabled: true}
@@ -89,7 +164,26 @@ func TestDecideFullMatrix(t *testing.T) {
 			allowed: false, reason: ReasonOrgOverrideDisabled,
 		},
 		{
-			name: "expired org override falls back to explicit purchase required", featureKey: "agent_context_runtime",
+			name: "expired org override falls back to the tier", featureKey: "agent_context_runtime",
+			state: func() State {
+				state := baseState()
+				expiry := evaluatedAt.Add(-time.Hour)
+				state.OrgOverride = &Override{Enabled: true, ExpiresAt: &expiry}
+				return state
+			},
+			allowed: true, reason: ReasonEnabledByTier,
+		},
+		{
+			name: "org override expiring exactly at evaluation time counts as expired", featureKey: "agent_context_runtime",
+			state: func() State {
+				state := baseState()
+				state.OrgOverride = &Override{Enabled: true, ExpiresAt: &evaluatedAt}
+				return state
+			},
+			allowed: true, reason: ReasonEnabledByTier,
+		},
+		{
+			name: "expired org override falls back to explicit purchase required", featureKey: "ask_dev",
 			state: func() State {
 				state := baseState()
 				expiry := evaluatedAt.Add(-time.Hour)
@@ -99,7 +193,7 @@ func TestDecideFullMatrix(t *testing.T) {
 			allowed: false, reason: ReasonExplicitPurchaseRequired,
 		},
 		{
-			name: "org override expiring exactly at evaluation time counts as expired", featureKey: "agent_context_runtime",
+			name: "explicit-purchase org override expiring exactly at evaluation time counts as expired", featureKey: "ask_dev",
 			state: func() State {
 				state := baseState()
 				state.OrgOverride = &Override{Enabled: true, ExpiresAt: &evaluatedAt}

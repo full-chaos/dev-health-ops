@@ -1,6 +1,7 @@
 package providersync
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -16,8 +17,8 @@ import (
 //
 // canonicalIncidentFeatureDecision (this package) and licensing.Decision are
 // different, independently-defined types on purpose: the two pairs decide
-// different feature keys with different EXPLICIT_PURCHASE_FEATURES
-// membership, and sharing a decision TYPE across them would invite silently
+// different feature keys that the frozen build split by
+// EXPLICIT_PURCHASE_FEATURES membership, and sharing a decision TYPE across them would invite silently
 // reusing one key's oracle cases for the other's tail branch, which is
 // exactly the difference this pair exists to prove.
 type acrEntitlementDecisionForOracle struct {
@@ -74,15 +75,11 @@ func acrEntitlementOracleCases() []oracleCase {
 		return result
 	}
 	return []oracleCase{
-		// The money case: agent_context_runtime is an explicit-purchase
-		// feature, so registered + globally enabled + tier-eligible, with NO
-		// override at all, must still be closed -- unlike
-		// canonical_incident_ingestion's identically-shaped "tier_enabled"
-		// case in incident_entitlement_oracle_test.go, which is Allowed=true.
-		// A variant of licensing.Decide missing the explicit-purchase branch
-		// (falling straight to the tier check like the incident feature
-		// does) would report Allowed=true here and fail this exact case
-		// against the frozen Python answer.
+		// The money case of the frozen build: agent_context_runtime was an
+		// explicit-purchase feature there, so registered + globally enabled +
+		// tier-eligible, with NO override at all, was closed. The owner rule
+		// "paid plans only" took it out of that set: planEnabledAcrCases holds
+		// these inputs to Go's enabled_by_tier and to the frozen closed answer.
 		{ID: "no_override_is_explicit_purchase_required", Input: base()},
 		{ID: "enterprise_org_tier_still_explicit_purchase_required", Input: with(map[string]any{
 			"min_tier": "community", "org_tier": "enterprise",
@@ -104,9 +101,41 @@ func acrEntitlementOracleCases() []oracleCase {
 	}
 }
 
+// planEnabledAcrCases are the frozen cases whose answer the owner rule "paid
+// plans only" changed: with no grant and a tier at or above min_tier, Go opens
+// agent_context_runtime by tier, where the frozen build answered
+// explicit_purchase_required. Every other case stays compared field by field.
+var planEnabledAcrCases = map[string]bool{
+	"no_override_is_explicit_purchase_required":                 true,
+	"enterprise_org_tier_still_explicit_purchase_required":      true,
+	"expired_override_falls_back_to_explicit_purchase_required": true,
+}
+
+// TestGenericOracleMatchesFrozenPythonForAcrEntitlement compares every case
+// with the frozen Python answer and requires the plan-enabled cases to differ
+// in exactly allowed and reason, with the frozen reason still
+// explicit_purchase_required and Go's answer enabled_by_tier.
 func TestGenericOracleMatchesFrozenPythonForAcrEntitlement(t *testing.T) {
-	compareRowsAgainstPythonOracle(
-		t, "acr/entitlements/agent-context-runtime", acrEntitlementOracleCases(),
-		buildAcrEntitlementDecisionForOracle, nil,
-	)
+	cases := acrEntitlementOracleCases()
+	divergences := oracleDivergences(t, "acr/entitlements/agent-context-runtime", cases,
+		func(t *testing.T, input map[string]any) any { return buildAcrEntitlementDecisionForOracle(t, input) }, nil)
+	var expected []divergenceRead
+	for _, c := range cases {
+		if !planEnabledAcrCases[c.ID] {
+			continue
+		}
+		expected = append(expected, divergenceRead{c.ID, "allowed"}, divergenceRead{c.ID, "reason"})
+		if got := buildAcrEntitlementDecisionForOracle(t, c.Input); !got.Allowed || got.Reason != licensing.ReasonEnabledByTier {
+			t.Errorf("case %q: go %+v, want allowed by enabled_by_tier", c.ID, got)
+		}
+	}
+	if len(expected) != 2*len(planEnabledAcrCases) {
+		t.Fatalf("planEnabledAcrCases names %d cases, the case list holds %d of them", len(planEnabledAcrCases), len(expected)/2)
+	}
+	requireDivergencesAre(t, divergences, expected...)
+	for _, message := range divergences {
+		if strings.Contains(message, `, field "reason":`) && !strings.Contains(message, `"explicit_purchase_required"`) {
+			t.Errorf("a plan-enabled case's frozen reason is not explicit_purchase_required: %s", message)
+		}
+	}
 }

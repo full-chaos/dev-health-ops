@@ -38,6 +38,11 @@ func seedGolden(t *testing.T, file, digest string) venueoracle.GoldenSpec {
 	}
 }
 
+// planTierFeatures are the registry rows whose min_tier moved after seedPythonBuild, by the owner rule "paid plans
+// only" (migration 0177): the frozen Python row holds the first tier, Go's row the second. The rest of each row still
+// compares, so the allowance cannot hide another drift.
+var planTierFeatures = map[string][2]string{"agent_context_runtime": {"community", "team"}}
+
 // TestStandardFeaturesMatchThePythonRegistry requires the Go registry to equal Python's,
 // row for row and in order. Python's registry is frozen at seedPythonBuild.
 func TestStandardFeaturesMatchThePythonRegistry(t *testing.T) {
@@ -49,8 +54,19 @@ func TestStandardFeaturesMatchThePythonRegistry(t *testing.T) {
 		t.Fatalf("decode the Python registry: %v", err)
 	}
 	var want []admincli.Feature
+	moved := 0
 	for _, row := range rows {
+		if tiers, ok := planTierFeatures[row[0]]; ok {
+			if row[3] != tiers[0] {
+				t.Fatalf("the frozen Python row of %s has min_tier %q, want %q", row[0], row[3], tiers[0])
+			}
+			row[3] = tiers[1]
+			moved++
+		}
 		want = append(want, admincli.Feature{Key: row[0], Name: row[1], Category: row[2], MinTier: row[3], Description: row[4]})
+	}
+	if moved != len(planTierFeatures) {
+		t.Fatalf("the frozen Python registry holds %d of the %d planTierFeatures rows", moved, len(planTierFeatures))
 	}
 	if len(want) == 0 || !reflect.DeepEqual(admincli.StandardFeatures, want) {
 		t.Fatalf("admincli.StandardFeatures differs from Python's STANDARD_FEATURES:\n  go     %v\n  python %v", admincli.StandardFeatures, want)
@@ -181,6 +197,19 @@ func TestSeedMatchesThePythonProducer(t *testing.T) {
 				t.Fatalf("%s: feature_flags holds %d rows for the Go-only feature %s, want 1", pass, found, feature.Key)
 			}
 			goRows = rest
+		}
+		// A planTierFeatures row holds Go's new min_tier (the migrated row); the frozen Python row the old one.
+		for index, row := range goRows {
+			fields := strings.Split(row, "|")
+			tiers, ok := planTierFeatures[fields[0]]
+			if !ok {
+				continue
+			}
+			if fields[4] != tiers[1] {
+				t.Fatalf("%s: dho's %s row has min_tier %q, want %q", pass, fields[0], fields[4], tiers[1])
+			}
+			fields[4] = tiers[0]
+			goRows[index] = strings.Join(fields, "|")
 		}
 		if !reflect.DeepEqual(goRows, pythonRows) {
 			var differing []string

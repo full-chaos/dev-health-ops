@@ -26,8 +26,11 @@ import (
 // feature's membership here wrong the "not a member" direction makes an
 // unpurchased org wrongly entitled the moment its tier clears the feature's
 // min_tier.
+//
+// agent_context_runtime left the frozen Python set by the owner rule "paid
+// plans only": it opens by tier (feature_flags min_tier team), so a team or
+// enterprise org holds it by its plan and a community org only by a grant.
 var explicitPurchaseFeatures = map[string]bool{
-	"agent_context_runtime":          true,
 	"ask_dev":                        true,
 	"ask_dev_contextual_entrypoints": true,
 	"ask_dev_wave_3_1":               true,

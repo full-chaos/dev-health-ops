@@ -19,6 +19,8 @@ import (
 // The self-service acr_service_model toggle's precondition is agent_context_runtime
 // only (CHAOS-14926; owner decision, CHAOS-14922, 2026-12-05): ask_dev alone does not open it.
 // Through the real state load on migrated tables. The refusal reason keeps its wire string.
+// agent_context_runtime comes with the team plan, so an org without it here is one that holds
+// a deny override; a team org with no override at all holds it by its plan.
 func TestServiceModelACRPreconditionIsAgentContextRuntimeOnly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -53,9 +55,7 @@ func TestServiceModelACRPreconditionIsAgentContextRuntimeOnly(t *testing.T) {
 			if tc.askDev {
 				pgseed.OrgOverride(ctx, t, pool, org.String(), askDevID, true)
 			}
-			if tc.legacy {
-				pgseed.OrgOverride(ctx, t, pool, org.String(), legacyID, true)
-			}
+			pgseed.OrgOverride(ctx, t, pool, org.String(), legacyID, tc.legacy)
 			state, err := h.loadServiceModelState(ctx, pool, org, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -69,4 +69,15 @@ func TestServiceModelACRPreconditionIsAgentContextRuntimeOnly(t *testing.T) {
 			}
 		})
 	}
+	t.Run("team plan, no override: agent_context_runtime comes with the plan", func(t *testing.T) {
+		org := uuid.New()
+		pgseed.Org(ctx, t, pool, org.String(), "team")
+		state, err := h.loadServiceModelState(ctx, pool, org, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !state.acrAllowed || state.ineligibleReason() != "" {
+			t.Fatalf("acrAllowed = %v, ineligibleReason = %q, want true and eligible", state.acrAllowed, state.ineligibleReason())
+		}
+	})
 }

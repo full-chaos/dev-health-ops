@@ -219,6 +219,32 @@ func licenseClaims(t *testing.T, key string) string {
 	return fmt.Sprintf("valid=%t %s", ed25519.Verify(public, payload, signature), encoded)
 }
 
+// frozenAcrLicenseRows is the named divergence of the stored licenses: the frozen build signed agent_context_runtime
+// false at every tier (an explicit-purchase feature there), and the owner rule "paid plans only" makes a team or
+// enterprise license say true. Each Go row whose decoded claims name a team or enterprise tier must say true exactly
+// once (and any other tier never); the comparison reads it as false, so every other byte of the row still compares.
+func frozenAcrLicenseRows(t *testing.T, rows string) string {
+	t.Helper()
+	const acrTrue, acrFalse = `"agent_context_runtime":true`, `"agent_context_runtime":false`
+	lines := strings.Split(rows, "\n")
+	planned := 0
+	for index, line := range lines {
+		want := 0
+		if strings.Contains(line, `"tier":"team"`) || strings.Contains(line, `"tier":"enterprise"`) {
+			want = 1
+			planned++
+		}
+		if got := strings.Count(line, acrTrue); got != want {
+			t.Errorf("org_licenses row says agent_context_runtime true %d times, want %d: %s", got, want, line)
+		}
+		lines[index] = strings.ReplaceAll(line, acrTrue, acrFalse)
+	}
+	if planned == 0 {
+		t.Error("no stored team or enterprise license: the named divergence set nothing aside")
+	}
+	return strings.Join(lines, "\n")
+}
+
 // webhookEnv is the configuration both planes run with.
 func webhookEnv() map[string]string {
 	env := map[string]string{
@@ -417,6 +443,9 @@ func TestVenueOracleBillingWebhook(t *testing.T) {
 		goRows := normalize(tables[name](venue.AdminURI(t, venue.GoDB)))
 		if blank {
 			goRows = blankTrialKeys(goRows)
+		}
+		if name == "org_licenses" {
+			goRows = frozenAcrLicenseRows(t, goRows)
 		}
 		pyRows := golden.CompareRows(t, "rows:"+name, goRows)
 		same := pyRows == goRows && pyRows != ""

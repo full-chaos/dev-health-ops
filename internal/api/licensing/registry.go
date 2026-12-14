@@ -14,7 +14,7 @@ var standardFeatures = []standardFeature{
 	{"capacity_forecast", "team"}, {"work_graph", "team"}, {"quadrant_analysis", "team"},
 	{"linear_integration", "team"}, {"llm_categorization", "team"}, {"webhooks", "team"},
 	{"customer_push_ingest", "team"}, {"canonical_incident_ingestion", "community"},
-	{"agent_context_runtime", "community"}, {"ask_dev", "community"},
+	{"agent_context_runtime", "team"}, {"ask_dev", "community"},
 	{"ask_dev_contextual_entrypoints", "community"}, {"ask_dev_wave_3_1", "community"},
 	{"scheduled_jobs", "team"}, {"sso_saml", "enterprise"}, {"sso_oidc", "enterprise"},
 	{"audit_log", "enterprise"}, {"custom_retention", "enterprise"}, {"ip_allowlist", "enterprise"},
@@ -75,7 +75,8 @@ func DefaultLimits(tier string) (Limits, bool) {
 
 // EntitlementDecisionKeys is get_org_entitlements_from_db's decision_keys:
 // sorted(EXPLICIT_PURCHASE_FEATURES | {canonical_incident_ingestion,
-// customer_push_ingest}).
+// customer_push_ingest}) of the frozen Python set, which still held
+// agent_context_runtime: it stays a decision key now that its plan opens it.
 func EntitlementDecisionKeys() []string {
 	return []string{"acr_service_model", "agent_context_runtime", "ask_dev", "ask_dev_contextual_entrypoints", "ask_dev_wave_3_1",
 		"canonical_incident_ingestion", "customer_push_ingest", "platform_model_fallback"}

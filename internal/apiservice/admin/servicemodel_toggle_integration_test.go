@@ -13,8 +13,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
 	"github.com/full-chaos/dev-health-ops/internal/api/policy"
 	acrroute "github.com/full-chaos/dev-health-ops/internal/apiservice/acr"
+	"github.com/full-chaos/dev-health-ops/internal/llmorgsettings"
 	"github.com/full-chaos/dev-health-ops/internal/testsupport/venueoracle"
 )
 
@@ -68,9 +70,9 @@ func TestServiceModelSelfServiceToggle(t *testing.T) {
 	root := repoRoot(t)
 
 	orgTeam, orgEnterprise, orgCommunity, orgNoACR, orgBilling, orgFresh := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	orgSavedBYO, orgAskDevOnly := uuid.New(), uuid.New()
+	orgSavedBYO, orgAskDevOnly, orgPlanOnly := uuid.New(), uuid.New(), uuid.New()
 	adminID, memberID, superID := uuid.New(), uuid.New(), uuid.New()
-	serviceModelFlag := uuid.New()
+	serviceModelFlag, fallbackFlag := uuid.New(), uuid.New()
 
 	venue := venueoracle.Start(t, ctx, venueoracle.Options{
 		GoOnly: true,
@@ -89,7 +91,7 @@ func TestServiceModelSelfServiceToggle(t *testing.T) {
 			}{
 				"team": {orgTeam, "team"}, "enterprise": {orgEnterprise, "enterprise"}, "community": {orgCommunity, "community"},
 				"noacr": {orgNoACR, "team"}, "billing": {orgBilling, "team"}, "fresh": {orgFresh, "team"},
-				"savedbyo": {orgSavedBYO, "team"}, "askdevonly": {orgAskDevOnly, "team"},
+				"savedbyo": {orgSavedBYO, "team"}, "askdevonly": {orgAskDevOnly, "team"}, "planonly": {orgPlanOnly, "team"},
 			} {
 				exec(`INSERT INTO organizations (id, slug, name, tier, managed_by, is_active, created_at, updated_at)
 VALUES ($1, $2, $2, $3, 'stripe', true, now(), now())`, org.id, "svcmodel-"+slug, org.tier)
@@ -103,6 +105,9 @@ VALUES ($1, 'svcmodel-super@example.com', true, true, true, 0, now(), now())`, s
 			exec(`DELETE FROM feature_flags WHERE key = 'acr_service_model'`)
 			exec(`INSERT INTO feature_flags (id, key, name, description, category, min_tier, is_enabled, is_beta, is_deprecated, created_at, updated_at)
 VALUES ($1, 'acr_service_model', 'ACR Service Model', NULL, 'integrations', 'community', true, false, false, now(), now())`, serviceModelFlag)
+			exec(`DELETE FROM feature_flags WHERE key = 'platform_model_fallback'`)
+			exec(`INSERT INTO feature_flags (id, key, name, description, category, min_tier, is_enabled, is_beta, is_deprecated, created_at, updated_at)
+VALUES ($1, 'platform_model_fallback', 'Platform Model Fallback', NULL, 'integrations', 'community', true, false, false, now(), now())`, fallbackFlag)
 			override := func(org uuid.UUID, key string, enabled bool, reason *string) {
 				t.Helper()
 				tag, err := admin.Exec(ctx, `INSERT INTO org_feature_overrides (id, org_id, feature_id, is_enabled, config, reason, created_at, updated_at)
@@ -115,6 +120,10 @@ SELECT $1, $2, id, $3, '{}'::json, $5, now(), now() FROM feature_flags WHERE key
 				override(org, "agent_context_runtime", true, nil)
 			}
 			override(orgAskDevOnly, "ask_dev", true, nil)
+			// agent_context_runtime comes with the team plan: an org with no grant is one whose admin denied it.
+			for _, org := range []uuid.UUID{orgNoACR, orgAskDevOnly} {
+				override(org, "agent_context_runtime", false, nil)
+			}
 			exec(`INSERT INTO settings (id, org_id, category, key, value, is_encrypted, created_at, updated_at)
 VALUES (gen_random_uuid(), $1, 'llm', 'provider', 'anthropic', false, now(), now())`, orgSavedBYO.String())
 			promo := "billing: annual contract"
@@ -124,7 +133,7 @@ VALUES (gen_random_uuid(), $1, 'llm', 'provider', 'anthropic', false, now(), now
 				"member": {"user_id": memberID.String(), "email": "svcmodel-member@example.com", "org_id": orgTeam.String(), "role": "member"},
 				"super":  {"user_id": superID.String(), "email": "svcmodel-super@example.com", "is_superuser": true},
 			}
-			for slug, org := range map[string]uuid.UUID{"team": orgTeam, "enterprise": orgEnterprise, "community": orgCommunity, "noacr": orgNoACR, "billing": orgBilling, "fresh": orgFresh, "savedbyo": orgSavedBYO, "askdevonly": orgAskDevOnly} {
+			for slug, org := range map[string]uuid.UUID{"team": orgTeam, "enterprise": orgEnterprise, "community": orgCommunity, "noacr": orgNoACR, "billing": orgBilling, "fresh": orgFresh, "savedbyo": orgSavedBYO, "askdevonly": orgAskDevOnly, "planonly": orgPlanOnly} {
 				tokens[slug] = map[string]any{"user_id": adminID.String(), "email": "svcmodel-admin@example.com", "org_id": org.String(), "role": "admin"}
 			}
 			return tokens
@@ -309,6 +318,44 @@ WHERE org_id = $1 AND resource_id = 'acr_service_model' ORDER BY created_at DESC
 		}
 		if _, _, _, found := overrideRow(orgAskDevOnly); found {
 			t.Fatal("a refused PUT wrote an override")
+		}
+	})
+
+	// agent_context_runtime by plan alone makes the toggle eligible, but the toggle grants no model: with no saved
+	// config and no platform_model_fallback the model gate refuses; the platform-admin grant then opens the platform model.
+	t.Run("a team plan with no grant may turn it on, and the model gate still needs a model grant", func(t *testing.T) {
+		resp := doJSONRequest(t, base, http.MethodGet, serviceModelPath, "", auth("planonly"))
+		if got := decodeObject(t, resp); resp.status != 200 || got["eligible"] != true {
+			t.Fatalf("GET planonly: status=%d body=%s, want eligible=true", resp.status, resp.body)
+		}
+		if resp := put("planonly", true); resp.status != 200 {
+			t.Fatalf("PUT planonly on: status=%d body=%s, want 200", resp.status, resp.body)
+		}
+		if !served(orgPlanOnly) {
+			t.Fatal("acr route serves acr_service_model=false after the plan-only toggle")
+		}
+		gate := func() llmorgsettings.Decision {
+			t.Helper()
+			source := llmorgsettings.PgSource{Licensing: licensing.PostgresStore{Pool: pool}, Queryer: pool,
+				Config: llmorgsettings.Store{Pool: pool}.ForPurpose(llmorgsettings.PurposeExplain)}
+			in, err := source.Inputs(ctx, orgPlanOnly.String())
+			if err != nil {
+				t.Fatalf("model gate inputs: %v", err)
+			}
+			if !in.ServiceModelOn || in.Saved {
+				t.Fatalf("model gate inputs %+v, want acr_service_model on and no saved config", in)
+			}
+			return llmorgsettings.Decide(in)
+		}
+		if got := gate(); got.Kind != llmorgsettings.Refuse || got.Code != llmorgsettings.CodeServiceModelNotEntitled {
+			t.Fatalf("model gate with no model grant = %+v, want Refuse %s", got, llmorgsettings.CodeServiceModelNotEntitled)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO org_feature_overrides (id, org_id, feature_id, is_enabled, config, reason, created_at, updated_at)
+VALUES ($1, $2, $3, true, '{}'::json, 'platform grant', now(), now())`, uuid.New(), orgPlanOnly, fallbackFlag); err != nil {
+			t.Fatalf("grant platform_model_fallback: %v", err)
+		}
+		if got := gate(); got.Kind != llmorgsettings.Platform {
+			t.Fatalf("model gate with platform_model_fallback = %+v, want Platform", got)
 		}
 	})
 

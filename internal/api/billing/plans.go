@@ -38,8 +38,10 @@ func (h handlers) nowUTC() time.Time { return h.now().UTC().Truncate(time.Micros
 // listPlans is list_billing_plans.
 func (h handlers) listPlans(w http.ResponseWriter, r *http.Request) {
 	var errs pybody.Errors
-	includeInactive, valid := errs.QueryBool("include_inactive", pybody.LastQueryValue(pybody.Query(r), "include_inactive"), false)
-	if !valid {
+	query := pybody.Query(r)
+	includeInactive, _ := errs.QueryBool("include_inactive", pybody.LastQueryValue(query, "include_inactive"), false)
+	includeDefaults, _ := errs.QueryBool("include_defaults", pybody.LastQueryValue(query, "include_defaults"), false)
+	if len(errs) > 0 {
 		h.write(w, validation(errs))
 		return
 	}
@@ -69,11 +71,21 @@ func (h handlers) listPlans(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Err(); err != nil {
 			return reply{}, err
 		}
+		var defaults map[string]pyjson.Value
+		if includeDefaults && len(plans) > 0 {
+			defaults, err = h.catalogDefaults(r.Context(), tx, plans)
+			if err != nil {
+				return reply{}, err
+			}
+		}
 		out := make([]pyjson.Value, 0, len(plans))
 		for _, plan := range plans {
 			response, err := planResponse(r.Context(), tx, plan, includeInactive)
 			if err != nil {
 				return reply{}, err
+			}
+			if value := defaults[plan.Tier]; value != nil {
+				response.Set("public_defaults", value)
 			}
 			out = append(out, response)
 		}

@@ -925,7 +925,7 @@
       "delegated_bearer": "denied",
       "disclosure_behavior": null,
       "gaps": [
-        "action: the handler admits only a caller holding admin.billing (internal/api/billing/plans.go:428); no organization role holds it; admin.billing is a platform action and this route is org-scoped, so the row keeps no action",
+        "action: the handler admits only a caller holding admin.billing (internal/api/billing/plans.go#handlers.deletePlan`if !holdsBilling(policy.UserFrom(r.Context())) {`); no organization role holds it; admin.billing is a platform action and this route is org-scoped, so the row keeps no action",
         "disclosure_behavior: the by-id or unauthenticated answer of this route is not traced in this record"
       ],
       "graphql_field_name": null,
@@ -14461,7 +14461,7 @@
       "delegated_bearer": "denied",
       "disclosure_behavior": "no path resource id, behaviour today: the route acts only in the caller's organization context; a caller with no organization context answers 403 unless the route is on the org-less list (internal/api/policy/guard.go:198; internal/api/policy/orgless.go:26)",
       "gaps": [
-        "action: the handler admits only a caller holding admin.billing (internal/api/billing/plans.go:137); no organization role holds it; admin.billing is a platform action and this route is org-scoped, so the row keeps no action"
+        "action: the handler admits only a caller holding admin.billing (internal/api/billing/plans.go#handlers.createPlan`if !holdsBilling(policy.UserFrom(r.Context())) {`); no organization role holds it; admin.billing is a platform action and this route is org-scoped, so the row keeps no action"
       ],
       "graphql_field_name": null,
       "id": "POST /api/v1/billing/plans [dev-health-ops-api @api]",
@@ -16129,7 +16129,7 @@
       "delegated_bearer": "denied",
       "disclosure_behavior": null,
       "gaps": [
-        "action: the handler admits only a caller holding admin.billing (internal/api/billing/plans.go:340); no organization role holds it; admin.billing is a platform action and this route is org-scoped, so the row keeps no action",
+        "action: the handler admits only a caller holding admin.billing (internal/api/billing/plans.go#handlers.updatePlan`if !holdsBilling(policy.UserFrom(r.Context())) {`); no organization role holds it; admin.billing is a platform action and this route is org-scoped, so the row keeps no action",
         "disclosure_behavior: the by-id or unauthenticated answer of this route is not traced in this record"
       ],
       "graphql_field_name": null,

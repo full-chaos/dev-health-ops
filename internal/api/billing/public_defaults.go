@@ -21,7 +21,7 @@ type publicDefaults struct {
 
 // Read the public subset once for the whole catalog. No organization, license
 // or request identity enters this lookup.
-func publicTierRows(ctx context.Context, q querier) (map[string][]licensing.TierLimitRow, error) {
+func (h handlers) catalogDefaults(ctx context.Context, q querier, plans []*planRow) (map[string]pyjson.Value, error) {
 	rows, err := q.Query(ctx, `SELECT tier, limit_key, limit_value FROM public.tier_limits
 		WHERE tier IN ('community','team','enterprise')
 		AND limit_key IN ('max_repos','max_users','max_work_items','backfill_days')`)
@@ -38,7 +38,22 @@ func publicTierRows(ctx context.Context, q querier) (map[string][]licensing.Tier
 		}
 		byTier[tier] = append(byTier[tier], r)
 	}
-	return byTier, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	result := make(map[string]pyjson.Value)
+	for _, plan := range plans {
+		if _, ok := result[plan.Tier]; ok {
+			continue
+		}
+		tier := normalizeBillingTier(plan.Tier, "")
+		value, err := pyjson.FromGoModel(h.planDefaults(ctx, tier, byTier[tier]))
+		if err != nil {
+			return nil, err
+		}
+		result[plan.Tier] = value
+	}
+	return result, nil
 }
 
 func (h handlers) planDefaults(ctx context.Context, tier string, rows []licensing.TierLimitRow) *publicDefaults {

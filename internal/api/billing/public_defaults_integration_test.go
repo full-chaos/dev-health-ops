@@ -28,14 +28,14 @@ func TestPlanListPublicDefaults(t *testing.T) {
        (gen_random_uuid(),'team','max_users',NULL),
        (gen_random_uuid(),'team','max_work_items','4567'),
        (gen_random_uuid(),'team','private_limit','12345')`)
-	read := func(user *policy.User) string {
+	read := func(user *policy.User, query string) string {
 		t.Helper()
 		ctx := w.ctx
 		if user != nil {
 			ctx = policy.WithUser(ctx, user)
 		}
 		res := httptest.NewRecorder()
-		h.listPlans(res, httptest.NewRequestWithContext(ctx, http.MethodGet, prefix+"/plans", nil))
+		h.listPlans(res, httptest.NewRequestWithContext(ctx, http.MethodGet, prefix+"/plans"+query, nil))
 		if res.Code != http.StatusOK {
 			t.Fatalf("plan list: %d %s", res.Code, res.Body)
 		}
@@ -63,19 +63,25 @@ func TestPlanListPublicDefaults(t *testing.T) {
 		t.Fatal("missing team plan")
 		return ""
 	}
+	for _, query := range []string{"", "?include_defaults=false", "?include_defaults=true&include_defaults=0"} {
+		if got := read(nil, query); got != "" {
+			t.Fatalf("legacy query %q received defaults %s", query, got)
+		}
+	}
+	const optIn = "?include_defaults=true"
 	const want = `{"max_repos":0,"max_users":null,"max_work_items":4567,"backfill_days":90,"trial_days":21,"priority_support":false}`
-	if got := read(nil); got != want {
+	if got := read(nil, optIn); got != want {
 		t.Fatalf("anonymous defaults: %q, want %s", got, want)
 	}
 	managed := "manual"
 	id := tierOrg(w.ctx, t, w.env, "enterprise", &managed)
 	w.env.License(w.ctx, t, id, "enterprise", "manual")
 	exec(`UPDATE org_licenses SET limits_override='{"max_repos":987}' WHERE org_id=$1`, id)
-	if got := read(&policy.User{OrgID: id.String()}); got != want {
+	if got := read(&policy.User{OrgID: id.String()}, optIn); got != want {
 		t.Fatalf("tenant defaults: %q, want %s", got, want)
 	}
 	exec("UPDATE public.tier_limits SET limit_value='invalid' WHERE tier='team' AND limit_key='max_users'")
-	if got := read(nil); got != "" {
+	if got := read(nil, optIn); got != "" {
 		t.Fatalf("malformed limit published as %s", got)
 	}
 }

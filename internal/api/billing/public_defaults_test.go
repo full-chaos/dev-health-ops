@@ -2,6 +2,9 @@ package billing
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/full-chaos/dev-health-ops/internal/api/licensing"
@@ -29,5 +32,14 @@ func TestPublicDefaultsSkipMalformedCounts(t *testing.T) {
 		if d := h.planDefaults(t.Context(), "team", rows); d != nil {
 			t.Errorf("published %q as %+v", v, d)
 		}
+	}
+}
+
+func TestPublicDefaultsRejectInvalidOptIn(t *testing.T) {
+	h := newHandlers(Deps{})
+	res := httptest.NewRecorder()
+	h.listPlans(res, httptest.NewRequest(http.MethodGet, prefix+"/plans?include_defaults=invalid", nil))
+	if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), "include_defaults") {
+		t.Fatalf("invalid opt-in: %d %s", res.Code, res.Body)
 	}
 }

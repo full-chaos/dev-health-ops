@@ -69,11 +69,23 @@ func (h handlers) listPlans(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Err(); err != nil {
 			return reply{}, err
 		}
+		limits, err := publicTierRows(r.Context(), tx)
+		if err != nil {
+			return reply{}, err
+		}
 		out := make([]pyjson.Value, 0, len(plans))
 		for _, plan := range plans {
 			response, err := planResponse(r.Context(), tx, plan, includeInactive)
 			if err != nil {
 				return reply{}, err
+			}
+			tier := normalizeBillingTier(plan.Tier, "")
+			if defaults := h.planDefaults(r.Context(), tier, limits[tier]); defaults != nil {
+				value, err := pyjson.FromGoModel(defaults)
+				if err != nil {
+					return reply{}, err
+				}
+				response.Set("public_defaults", value)
 			}
 			out = append(out, response)
 		}

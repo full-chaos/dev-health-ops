@@ -100,7 +100,8 @@ func TestAShardTheSelectionLeavesEmptyPassesTheUnweightedGuard(t *testing.T) {
 		if err != nil {
 			t.Fatalf("test-shard-plan %d %d: %v\n%s", i, shardCount, err, errs)
 		}
-		if strings.TrimSpace(out) == "" {
+		// A plan line has tabs; the module header above the plan has none.
+		if !strings.Contains(out, "\t") {
 			shard = i
 		}
 	}

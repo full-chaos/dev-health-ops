@@ -13,16 +13,17 @@ Backend: ingest → metrics → API → jobs. The versioned platform contract (W
 | CLI & workers | [`docs/reference/cli/index.md`](docs/reference/cli/index.md), [`docs/operate/run/workers-and-jobs.md`](docs/operate/run/workers-and-jobs.md) |
 | How to run / test tiers | [`README.md`](README.md), [`ci/check_go.sh`](ci/check_go.sh), [`ci/run_tests.sh`](ci/run_tests.sh) (live-e2e) |
 
-## Source layout (`src/dev_health_ops/`)
+## Source layout
+
+The platform is Go. The Python tree under `src/dev_health_ops/` is gone.
 
 | Dir | Role |
 | --- | --- |
-| `providers/<provider>/` | **Canonical** fetch + normalize. New integrations go here. github, gitlab, jira, linear. Contracts in `providers/base.py`; async REST helpers in `providers/_base.py`. |
-| `connectors/` | **Legacy & frozen.** No new code — compatibility aliases only. |
-| `processors/` | Orchestrate provider calls + persistence. No raw fetch / no provider normalization. |
-| `metrics/` + `metrics/sinks/` | Compute rollups; **sinks are the only persistence path** (`sinks/clickhouse/`). |
-| `workers/` | Job implementations shared with the Go fleet: sync, metrics, reports, team auto-import. The Celery app that used to consume them is retired. |
-| `work_graph/`, `llm/`, `licensing/`, `reports/`, `backfill/`, `sync/` | Investment categorization, LLM calls, billing/licensing, AI reports, backfills, sync orchestration. |
+| `cmd/dho/` | The one binary: api, query-api, worker, scheduler, reconciler, stream-runner, migrations and CLI verbs. |
+| `internal/providerfoundation/`, `internal/providersync/` | Provider fetch, normalization and sync routes. New provider work goes here. |
+| `internal/jobs/` | Metrics, Work Graph, Investment, report and operational jobs. |
+| `internal/api/`, `internal/queryapi/` | REST api and GraphQL query plane. |
+| `internal/storage/`, `internal/chmigrate/`, `internal/pgmigrate/` | Stores and migrations. |
 
 ## North Star (read before changing Ask Dev / Context Fabric behavior)
 
@@ -64,13 +65,12 @@ Checks that bite hardest here: 3, 9, 12, 13, 17 — plus: team is OWNERSHIP only
 - **Comments:** a comment states the rule that holds now and at most one ticket id. Ticket history belongs in the commit message. Apply this to each file you touch; no mass comment rewrites.
 - **Provider boundary:** raw fetch/auth/pagination/retry/rate-limit + normalization stay inside the provider; processors only orchestrate. Hard ban: new code under `connectors/`.
 - **Backend selection:** semantic DB via `--db`/`POSTGRES_URI` (legacy `DATABASE_URI`); analytics via `--analytics-db`/`CLICKHOUSE_URI`; secondary sink `SECONDARY_DATABASE_URI` for `sink='both'`.
-- **aiosqlite** is allowed for test fixtures / local ephemeral dev only — never a production semantic DB, never analytics, never CI long-runs. URL-normalization helpers in `db.py` / `metrics/db_utils.py` are compatibility, not permission.
 - **LLM compute-time:** strict JSON per `work_graph/investment/llm_schema.py`, canonical subcategory keys, extractive evidence quotes, one repair attempt then deterministic fallback, audit fields persisted.
 - **Grafana queries:** table format + stable ordering; normalize null/empty `team_id`; use `WITH … AS` aliasing (not `WITH name = expr`). Don't replatform dashboards incidentally.
 - **Atlassian AGG:** Jira issue listing is REST/JQL; GraphQL is fetch-by-key + worklog/ops-team enrichment. Gate with `ATLASSIAN_GQL_ENABLED`, `JIRA_FETCH_WORKLOGS`, `JIRA_USE_PROVIDER`.
 - **Team attribution source of truth (CHAOS-2600 — governing contract, rolling out CS1–CS7):** ClickHouse is the **only** system of record for teams **and** identity→team membership; there is no Postgres `TeamMapping`/`IdentityMapping` — those models, services, and tables were **deleted in CHAOS-2600 CS6 (CHAOS-2607)** (Alembic `0020` drops the tables), along with the bridge `team_bridge.py` + `team_reconcile.py` (removed CS5), the `sync-team-drift`/`reconcile-team-members` tasks, and the Postgres-backed drift engine (the four admin drift-review endpoints currently stand as HTTP 501 stubs and are being **rebuilt natively on ClickHouse — not deleted — under CHAOS-2622**; the earlier "removed in CS7 with the web caller" intent is superseded and must not be executed). Admin team/identity CRUD goes through `ClickHouseTeamAdminService` / `ClickHouseIdentityStore` (CH `teams` + `identities`); identity membership is edited surgically by facet so Auto Import members survive. Manual mappings are ClickHouse fallback records (`source = manual_fallback`) — never overrides, never outranking WTI-native facts. PR/MR attribution comes from an **actual linked issue donor row**, not an issue-key prefix. Staged precedence + decision tree + off-the-rails matrix: [`docs/contribute/architecture/team-attribution.md`](docs/contribute/architecture/team-attribution.md) §0.
 - **ClickHouse time bounds:** never compare a DateTime64 column with a strict `<` or `>` against a DateTime bound (a positional `?` time.Time, `{x:DateTime}`, `toDateTime(..)`, `now()`): ClickHouse prunes the boundary second wrongly in a sort key, partition key or skip index. Bind `chtime.Micros(t)` as `fromUnixTimestamp64Micro(?, 'UTC')`, use a `{x:DateTime64(3, 'UTC')}` parameter, or use `<=`/`>=`; `internal/cigates/chdatetime` fails the build on keyed columns. It is a best-effort text scan of literal SQL, NOT a proof: a `WITH`/join alias that reuses a column name and SQL assembled at run time (`fmt.Sprintf` arguments, fragments joined with a variable) pass it.
-- **Documentation freshness:** when you change attribution behavior (precedence, WTI normalization, PR/MR issue linking, manual fallback, ClickHouse attribution tables, API provenance), update the matching docs **in the same PR** and make tests assert the documented precedence. The legacy Postgres-path docs (`database-architecture.md`, `cli-reference.md`) are rewritten in the CS that removes that behavior (CS5/CS6). If docs and code disagree, the implementation is incomplete.
+- **Documentation freshness:** when you change attribution behavior (precedence, WTI normalization, PR/MR issue linking, manual fallback, ClickHouse attribution tables, API provenance), update the matching docs **in the same PR** and make tests assert the documented precedence. If docs and code disagree, the implementation is incomplete.
 - **Entity tree:** Repository <> Pull request <> Issue <> Project, for every provider. The issue <> pull request link of record is the table `work_graph_issue_pr` (provenance tier native > explicit_text > heuristic; name the tier, never present a lower one as native; explicit_text and heuristic are a fallback only: a pull request or an issue with a native link gets no lower-tier link, and the work-graph build retracts any it finds, chris 2026-10-15; a pull request work item is never the issue side), never an issue-key prefix, an issue's own `repo_id` or a team's repositories; a team is reached through ownership only. Read the diagram before designing any walk, membership, link or ownership logic: [`docs/contribute/architecture/data-and-storage.md`](docs/contribute/architecture/data-and-storage.md) "Entity tree: repositories, pull requests, issues, projects".
 - **Provider coverage (provider-agnostic contract):** attribution must be tested across the full **provider × entity matrix** — `{jira, gitlab, github, linear} × {teams, projects, members, issues}`. Changes must keep the matrix green; **never add Linear-only coverage** (jira/github/gitlab work items have `native_team_key=None`, so non-Linear attribution rides entirely on the autoimport team/project/member dimension). Live matrix + open gaps: [`docs/contribute/architecture/team-attribution.md`](docs/contribute/architecture/team-attribution.md) §0.4 (gaps tracked in CHAOS-2609).
 
@@ -127,9 +127,7 @@ cluster, they do not apply to you:
   `/var/lib/oci-cache/lane-scratch/tmp` if it exists, else `/tmp`; never `TMPDIR`; an explicit `LOCK_DIR` wins), so runs targeting
   *different* ClickHouse instances never serialize against each other. A lane
   passes a lane-scoped `CH_CONTAINER` and runs beside a Compose-stack gate by
-  construction. (An earlier draft of this section claimed lanes were exempt from
-  a host-wide lock, which was wrong; then claimed the mode did not exist, which
-  became wrong when it did. Both are corrected here — CHAOS-4457.)
+  construction.
 - **Running the gate against a lane's own datastores.** Set
   `CH_TRANSPORT=http` with `CH_HOST`/`CH_HTTP_PORT` pointed at the lane's
   ClickHouse (`CH_HTTP_SCHEME=https` for a TLS endpoint), and a lane-scoped
@@ -140,10 +138,6 @@ cluster, they do not apply to you:
   `worker_job_outbox` and fail against a `backups/`-restored one.
 - **"Never write to the shared Postgres/ClickHouse."** Write freely inside your
   namespace; the blast radius stops at its boundary.
-
-Everything above except the lock row has been executed: two namespaces held
-Alembic 0115 and 0109 at the same instant on one cluster with both stacks
-healthy. The lock row is the one claim this lane could not make good on.
 
 What does NOT change: never touch another lane's namespace, never
 `kiac down`/`delete`/prune a cluster you did not create, and never run
@@ -190,7 +184,7 @@ Operational health is a SEPARATE claim; its Python comparator was retired
 ## PR and CI conventions
 
 - PR title: `<type>(<area>): CHAOS-<n> <description>`, type in feat|bug|enhancement|chore|fix|docs, exactly one id. The `pr-title` check (`.github/workflows/pr-title.yml`, pattern in `ci/pr_title_check.sh`) enforces it, in the merge queue too (it reads the queued PR by REST); `dependabot[bot]` is exempt by author. A PR body Part-of line names the parent, never the id in the title. The check also refuses a title whose ticket owns a live temporary or decision row of `ci/auth_exception_ledger.tsv`: the merge would close the owner while the row stays, so the PR removes the row or re-homes it first (CHAOS-13180).
-- The `governance` check requires `TEST-EVIDENCE` and `RISK-NOTES` markers in the PR body when a change touches `src/dev_health_ops/workers/provider_unit_route.py`. This is a PR-body requirement, not a code requirement. Missing markers cost two lanes a CI round.
+- The `governance` check requires `TEST-EVIDENCE` and `RISK-NOTES` markers in the PR body when a change touches `src/` with no test change. This is a PR-body requirement, not a code requirement.
 
 ## Pre-push validation gate (REQUIRED for every ops change)
 
@@ -207,9 +201,8 @@ It is a LOCAL gate and runs no Python. It MUST be green before `git push`:
    migrates it with `dho migrate clickhouse` (built on demand from this tree) and proves
    the migration status is current. The Go gates themselves run through `ci/check_go.sh`
    and the dedicated Go CI, not through this script.
-2. A **host-wide single-flight lock** (CHAOS-3403): the gate serializes across every
-   worktree on the host, since all worktrees share one ClickHouse container and one
-   host's CPU/RAM. A run that finds the lock already held blocks, waiting up to
+2. A **single-flight lock per `CH_CONTAINER`** (CHAOS-3403): runs that target the same
+   ClickHouse container serialize, since they share it and the host's CPU/RAM. A run that finds the lock already held blocks, waiting up to
    `LOCK_WAIT_SECS` (default 1800s = 30 minutes), then fails with an actionable
    message naming the holder's PID and cwd. `LOCK_WAIT_SECS=0` fails fast instead
    of waiting.
@@ -218,7 +211,7 @@ It is a LOCAL gate and runs no Python. It MUST be green before `git push`:
 
 The local container `dev-health-clickhouse-1` db `default` holds **real dev data**.
 The gate **MUST NOT** create/drop/alter tables in `default`. It isolates everything to
-a scratch db (default `ci_local_validate`) via `CLICKHOUSE_URI=…/ci_local_validate`,
+a scratch db (default `ci_local_validate_<digest of the worktree path>`) via `CLICKHOUSE_URI`,
 and **drops that scratch db on exit (trap cleanup)**. `CLICKHOUSE_URI` must never
 default to `…/default` for any `-m clickhouse` run, migrate, or `ensure_schema(force=True)`
 call. If you must run CH tests by hand, always export the scratch DSN first and unset

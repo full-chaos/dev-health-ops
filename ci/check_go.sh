@@ -1522,7 +1522,14 @@ check_test_shard_unweighted_guard() {
   local shard="${1:-}" count="${2:-}" log="${3:-}" partial="${4:-}" plan planner
   check_test_shard_args "${shard}" "${count}"
   { [ -f "${log}" ] && [ -r "${log}" ]; } || die "test-shard-unweighted-guard needs the shard's go test log as a readable file, got '${log}'"
-  plan="$(check_test_shard_plan "${shard}" "${count}")"
+  # A failed plan ends the guard here: the leg calls it with errexit off, so an empty plan below is never a failed one.
+  plan="$(check_test_shard_plan "${shard}" "${count}")" || exit 2
+  # shardplan test-plan accepts a shard with no package only when the go-quality selection filtered the lists. Such a leg ran no
+  # go test, so its log is empty and there is nothing to time. A log with content and no plan still fails in the planner.
+  if [ -z "${plan}" ] && [ ! -s "${log}" ]; then
+    printf 'test shard %s/%s: the go-quality selection leaves this shard no package; no package time to check\n' "${shard}" "${count}"
+    return 0
+  fi
   shardplan_bin >/dev/null
   planner="${SHARDPLAN_BIN}"
   local out rc=0

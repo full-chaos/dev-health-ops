@@ -89,6 +89,37 @@ func TestTheUnweightedThresholdIsReadFromTheEnvironment(t *testing.T) {
 	}
 }
 
+// A selection smaller than the leg count leaves some legs no package: such a leg passes with an empty log. A log with content
+// and no plan fails, and so does an empty shard that no selection explains.
+func TestAShardTheSelectionLeavesEmptyPassesTheUnweightedGuard(t *testing.T) {
+	t.Parallel()
+	env := []string{"GO_QUALITY_SELECTION_FILE=" + providersyncWrite(t, "selection.txt", "AFFECTED 1\ninternal/cigates/shardplan\n")}
+	shard := 0
+	for i := shardCount; i > 0 && shard == 0; i-- {
+		out, errs, err := checkGo(t, env, "test-shard-plan", fmt.Sprint(i), fmt.Sprint(shardCount))
+		if err != nil {
+			t.Fatalf("test-shard-plan %d %d: %v\n%s", i, shardCount, err, errs)
+		}
+		// A plan line has tabs; the module header above the plan has none.
+		if !strings.Contains(out, "\t") {
+			shard = i
+		}
+	}
+	if shard == 0 {
+		t.Fatal("a selection of one package left no shard empty")
+	}
+	out, errs, err := checkGo(t, env, "test-shard-unweighted-guard", fmt.Sprint(shard), fmt.Sprint(shardCount), writeLog(t, ""))
+	if err != nil || !strings.Contains(out, "leaves this shard no package") {
+		t.Errorf("an empty selected shard with an empty log: err=%v, want a pass that says so\n%s%s", err, out, errs)
+	}
+	if errs, err := unweightedGuardAt(t, env, shard, shardCount, writeLog(t, "ok  \tm/p\t0.010s\n")); err == nil {
+		t.Errorf("an empty selected shard whose log holds a package passed\n%s", errs)
+	}
+	if errs, err := unweightedGuardAt(t, nil, 9999, 9999, writeLog(t, "")); err == nil || !strings.Contains(errs, "selected zero packages") {
+		t.Errorf("an empty shard with no selection: err=%v, want the zero-package failure\n%s", err, errs)
+	}
+}
+
 // Executed through the real test leg: the leg's own go test output (the stand-in prints it) with an unweighted package of the
 // shard at 45 s fails `ci-leg test`, before the wall-time guard; the same output at 31 s or 29 s passes.
 func TestATestLegFailsOnAnUnweightedSlowPackageOfItsOwnLog(t *testing.T) {
